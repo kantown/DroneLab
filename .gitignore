@@ -1,0 +1,25 @@
+# deps / build
+node_modules/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+.vite/
+
+# CMake
+CMakeUserPresets.json
+
+# firmware artifacts
+*.elf
+*.bin
+*.hex
+*.map
+
+# secrets
+.env
+.env.*
+!.env.example
+
+# local
+.DS_Store
+.claude/settings.local.json
