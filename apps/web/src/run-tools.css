@@ -1,0 +1,79 @@
+.disturb,
+.recording-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  margin-top: 16px;
+}
+
+.disturb label {
+  color: var(--text-secondary);
+}
+
+.disturb input {
+  width: 6em;
+  min-height: 36px;
+  padding: 6px 8px;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  background: var(--page);
+  border: 1px solid var(--axis);
+  border-radius: 8px;
+}
+
+.disturb input[aria-invalid='true'] {
+  border-color: var(--critical);
+}
+
+.disturb button,
+.recording button {
+  min-height: 36px;
+  padding: 6px 14px;
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--page);
+  border: 1px solid var(--axis);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.disturb button:hover:not(:disabled),
+.recording button:hover:not(:disabled) {
+  border-color: var(--text-muted);
+}
+
+.disturb button:disabled,
+.recording button:disabled {
+  color: var(--text-muted);
+  border-color: var(--grid);
+  cursor: not-allowed;
+}
+
+.disturb :focus-visible,
+.recording :focus-visible {
+  outline: 2px solid var(--text-secondary);
+  outline-offset: 2px;
+}
+
+.tool-hint {
+  flex-basis: 100%;
+  margin: 8px 0 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.disturb .tool-hint {
+  margin: 0;
+}
+
+.recording {
+  margin-top: 16px;
+}
+
+/* A long mismatch reason wraps; the icon stays on its first line. */
+.recording .verdict {
+  align-items: baseline;
+  overflow-wrap: anywhere;
+}

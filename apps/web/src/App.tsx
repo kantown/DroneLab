@@ -1,14 +1,17 @@
 import { createFlightCore, type FlightCore } from '@dronelab/flight-wasm';
 import wasmUrl from '@dronelab/flight-wasm/wasm/flight_core.wasm?url';
-import { evaluateAxisRun, rollRecovery, type AxisScenario } from '@dronelab/scenarios';
+import { evaluateAxisRun, rollRecovery, type AxisRecording, type AxisScenario } from '@dronelab/scenarios';
 import { useEffect, useMemo, useState } from 'react';
 
 import { everyNth, formatDeg } from './chart';
+import { DisturbControl } from './DisturbControl';
 import { PidChart, PidTable } from './PidChart';
+import { RecordingPanel } from './RecordingPanel';
 import { RollChart } from './RollChart';
 import { RunProgress, Timeline } from './Timeline';
 import { keepTunedGains, TuningPanel } from './TuningPanel';
 import { useAxisSim } from './useAxisSim';
+import { useReplay } from './useReplay';
 import { useTimeline } from './useTimeline';
 
 const DEG = 180 / Math.PI;
@@ -20,18 +23,22 @@ async function loadFlightCore(): Promise<FlightCore> {
   return createFlightCore(await response.arrayBuffer());
 }
 
-export function App({ scenario = rollRecovery }: { scenario?: AxisScenario }) {
+export function App({ scenario: initialScenario = rollRecovery }: { scenario?: AxisScenario }) {
   const [core, setCore] = useState<FlightCore | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [replay, setReplay] = useState<AxisRecording | null>(null);
+  const scenario = replay?.scenario ?? initialScenario;
 
   useEffect(() => {
     loadFlightCore().then(setCore, (e: unknown) => setLoadError(String(e)));
   }, []);
 
   const { live, error: simError } = useAxisSim(scenario, core);
+  const replayCheck = useReplay(live, replay);
   const error = loadError ?? simError;
   const s = scenario;
-  const timeline = useTimeline(live, s.controlDtS, (from) => keepTunedGains(from, s.flight));
+  // During a replay Reset plays the recording again; otherwise it keeps any retune.
+  const timeline = useTimeline(live, s.controlDtS, (from) => replay?.events ?? keepTunedGains(from, s.flight));
 
   const verdict = useMemo(() => (live?.done ? evaluateAxisRun(live.samples, s.criteria) : null), [live, s.criteria]);
   const tableEvery = Math.round(TABLE_EVERY_S / s.controlDtS);
@@ -64,6 +71,7 @@ export function App({ scenario = rollRecovery }: { scenario?: AxisScenario }) {
               <RunProgress playing={timeline.playing} tick={live.tick} controlDtS={s.controlDtS} durationS={s.durationS} />
             )}
             <Timeline controls={timeline} tick={live.tick} done={live.done} controlDtS={s.controlDtS} durationS={s.durationS} />
+            <DisturbControl live={live} />
             <ul className="legend">
               <li>
                 <span className="key series-roll" />
@@ -106,6 +114,7 @@ export function App({ scenario = rollRecovery }: { scenario?: AxisScenario }) {
           </>
         )}
       </section>
+      {live && <RecordingPanel scenario={scenario} live={live} replay={replay} check={replayCheck} onImport={setReplay} />}
     </main>
   );
 }
