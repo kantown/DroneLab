@@ -3,7 +3,7 @@ import type { AxisSample } from '@dronelab/scenarios';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { RollChart } from '../src/RollChart';
+import { RollChart, type RollChartProps } from '../src/RollChart';
 
 const DEG = Math.PI / 180;
 const output = { motorLeft: 0.5, motorRight: 0.5, rollPid: { p: 0, i: 0, d: 0, out: 0 }, flags: 0 };
@@ -15,6 +15,13 @@ const samples: AxisSample[] = Array.from({ length: 101 }, (_, k) => ({
   targetRollRad: 0,
   output,
 }));
+
+const scenario: RollChartProps['scenario'] = {
+  durationS: 1,
+  initial: { rollRad: 10 * DEG, rollRateRadS: 0 },
+  targetRollRad: 0,
+  criteria: { settledFromS: 0.5, maxSettledErrorRad: DEG },
+};
 
 type ResizeCallback = (entries: { contentRect: { width: number } }[]) => void;
 let resize: ResizeCallback | undefined;
@@ -41,7 +48,7 @@ afterEach(() => {
 });
 
 function renderChart() {
-  const view = render(<RollChart samples={samples} settledFromS={0.5} maxSettledErrorRad={DEG} />);
+  const view = render(<RollChart samples={samples} scenario={scenario} />);
   act(() => resize?.([{ contentRect: { width: 600 } }]));
   const svg = view.container.querySelector('svg');
   if (!svg) throw new Error('chart not rendered');
@@ -52,7 +59,7 @@ function renderChart() {
 const readout = (container: HTMLElement) => container.querySelector('.tooltip-time')?.textContent ?? null;
 
 it('renders the plot only once the container has been measured', () => {
-  const { container } = render(<RollChart samples={samples} settledFromS={0.5} maxSettledErrorRad={DEG} />);
+  const { container } = render(<RollChart samples={samples} scenario={scenario} />);
   expect(container.querySelector('svg')).toBeNull();
 
   act(() => resize?.([{ contentRect: { width: 600 } }]));
@@ -100,4 +107,55 @@ it('leaves other keys alone, so Tab still moves focus', () => {
 
   expect(fireEvent.keyDown(svg, { key: 'Tab' })).toBe(true);
   expect(readout(container)).toBe('t = 0.000 s');
+});
+
+it('ignores the pointer over an empty run, so the readout does not appear when samples arrive', () => {
+  const view = render(<RollChart samples={[]} scenario={scenario} />);
+  act(() => resize?.([{ contentRect: { width: 600 } }]));
+  const svg = view.container.querySelector('svg');
+  if (!svg) throw new Error('chart not rendered');
+  svg.getBoundingClientRect = () => ({ left: 100 }) as DOMRect;
+
+  fireEvent.pointerMove(svg, { clientX: 100 + 300 });
+  view.rerender(<RollChart samples={samples} scenario={scenario} />);
+  expect(readout(view.container)).toBeNull();
+});
+
+it('keeps the readout on its sample while the run grows', () => {
+  const view = render(<RollChart samples={samples.slice(0, 30)} scenario={scenario} />);
+  act(() => resize?.([{ contentRect: { width: 600 } }]));
+  const svg = view.container.querySelector('svg');
+  if (!svg) throw new Error('chart not rendered');
+
+  fireEvent.keyDown(svg, { key: 'End' });
+  expect(readout(view.container)).toBe('t = 0.290 s');
+  view.rerender(<RollChart samples={samples} scenario={scenario} />);
+  expect(readout(view.container)).toBe('t = 0.290 s');
+  fireEvent.keyDown(svg, { key: 'End' });
+  expect(readout(view.container)).toBe('t = 1.000 s');
+});
+
+it('extends the lines by the new samples instead of redrawing the run', () => {
+  let reads = 0;
+  const counted = samples.map((s) => {
+    const { tS, ...rest } = s;
+    return Object.defineProperty({ ...rest }, 'tS', {
+      get: () => {
+        reads++;
+        return tS;
+      },
+    }) as AxisSample;
+  });
+  const view = render(<RollChart samples={counted.slice(0, 100)} scenario={scenario} />);
+  act(() => resize?.([{ contentRect: { width: 600 } }]));
+
+  reads = 0;
+  view.rerender(<RollChart samples={counted} scenario={scenario} />);
+  expect(reads).toBeLessThan(10);
+
+  const grown = view.container.querySelector('path.series-roll')?.getAttribute('d');
+  cleanup();
+  const fresh = render(<RollChart samples={samples} scenario={scenario} />);
+  act(() => resize?.([{ contentRect: { width: 600 } }]));
+  expect(fresh.container.querySelector('path.series-roll')?.getAttribute('d')).toBe(grown);
 });

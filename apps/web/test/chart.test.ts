@@ -1,6 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { crosshairKey, everyNth, formatDeg, linePath, linearScale, nearestIndex, niceTicks } from '../src/chart';
+import {
+  crosshairKey,
+  everyNth,
+  formatDeg,
+  growPath,
+  linePath,
+  linearScale,
+  nearestIndex,
+  niceStep,
+  niceTicks,
+  stableDomain,
+} from '../src/chart';
 
 describe('linearScale', () => {
   const scale = linearScale([0, 10], [50, 250]);
@@ -42,6 +53,62 @@ describe('niceTicks', () => {
 
   it('keeps the end tick despite float division and prints it round', () => {
     expect(niceTicks(0, 0.3, 3)).toEqual([0, 0.1, 0.2, 0.3]);
+  });
+});
+
+describe('niceStep', () => {
+  it('rounds up to 1, 2 or 5 x 10^n', () => {
+    expect([0.3, 1, 1.5, 4.6, 5, 7, 23].map(niceStep)).toEqual([0.5, 1, 2, 5, 5, 10, 50]);
+  });
+});
+
+describe('stableDomain', () => {
+  const none = [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY] as const;
+
+  it('rounds the base out to whole units with some headroom', () => {
+    expect(stableDomain([-1, 20], ...none)).toEqual([-5, 25]);
+    const [lo, hi] = stableDomain([-0.1, 0.1], ...none);
+    expect(lo).toBeCloseTo(-0.15, 9);
+    expect(hi).toBeCloseTo(0.15, 9);
+  });
+
+  it('holds still while the data stays inside it', () => {
+    expect(stableDomain([-1, 20], -3.5, 23)).toEqual([-5, 25]);
+  });
+
+  it('grows by whole units of the base once the data leaves it', () => {
+    expect(stableDomain([-1, 20], -4, 20)).toEqual([-10, 25]);
+    expect(stableDomain([-1, 20], -1, 61)).toEqual([-5, 65]);
+  });
+
+  it('gives an empty base a unit to work with', () => {
+    const [lo, hi] = stableDomain([0, 0], ...none);
+    expect(lo).toBeLessThan(0);
+    expect(hi).toBeGreaterThan(0);
+  });
+});
+
+describe('growPath', () => {
+  const items = [0, 1, 2, 3, 4].map((v) => ({ v }));
+  const point = (item: { v: number }) => [item.v, item.v * 2] as const;
+
+  it('draws the same path as linePath', () => {
+    expect(growPath(null, items, point)?.d).toBe(linePath(items.map(point)));
+    expect(growPath(null, [], point)).toBeNull();
+  });
+
+  it('maps only the new items when the list grew at its end', () => {
+    const prev = growPath(null, items.slice(0, 3), point);
+    const spy = vi.fn(point);
+    expect(growPath(prev, items, spy)?.d).toBe(linePath(items.map(point)));
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it('starts over for a new list or a shorter one', () => {
+    const prev = growPath(null, items, point);
+    const fresh = items.map(({ v }) => ({ v: v + 10 }));
+    expect(growPath(prev, fresh, point)?.d).toBe(linePath(fresh.map(point)));
+    expect(growPath(prev, items.slice(0, 2), point)?.d).toBe(linePath(items.slice(0, 2).map(point)));
   });
 });
 

@@ -1,0 +1,67 @@
+import { useEffect, useState } from 'react';
+
+import { advanceClock } from './clock';
+import type { LiveAxisSim } from './useAxisSim';
+
+export interface TimelineControls {
+  // False while there is no sim and once the run is done.
+  playing: boolean;
+  speed: number;
+  togglePlay(): void;
+  // One controller tick; pauses first.
+  step(): void;
+  reset(): void;
+  runToEnd(): void;
+  setSpeed(speed: number): void;
+}
+
+// Plays from the moment a sim is live. Frames only decide how many ticks run between renders; the
+// ticks themselves are the same at any speed.
+export function useTimeline(live: LiveAxisSim | null, controlDtS: number): TimelineControls {
+  const [wantPlay, setWantPlay] = useState(true);
+  const [speed, setSpeed] = useState(1);
+  const done = live?.done ?? false;
+  const stepSim = live?.step;
+  const playing = wantPlay && live !== null && !done;
+
+  useEffect(() => {
+    if (done) setWantPlay(false);
+  }, [done]);
+
+  useEffect(() => {
+    if (!playing || !stepSim) return;
+    let carry = 0;
+    let last: number | undefined;
+    let id = 0;
+    const frame = (now: number) => {
+      const advanced = advanceClock(carry, last === undefined ? 0 : (now - last) / 1000, speed, controlDtS);
+      last = now;
+      carry = advanced.carry;
+      if (advanced.ticks > 0) stepSim(advanced.ticks);
+      id = requestAnimationFrame(frame);
+    };
+    id = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(id);
+  }, [playing, stepSim, speed, controlDtS]);
+
+  return {
+    playing,
+    speed,
+    setSpeed,
+    togglePlay() {
+      if (!done) setWantPlay(!playing);
+    },
+    step() {
+      setWantPlay(false);
+      live?.step(1);
+    },
+    reset() {
+      setWantPlay(false);
+      live?.reset();
+    },
+    runToEnd() {
+      setWantPlay(false);
+      live?.step(Number.POSITIVE_INFINITY);
+    },
+  };
+}
