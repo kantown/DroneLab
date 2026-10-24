@@ -955,6 +955,8 @@ Kryterium scenariusza: wszystkie próbki w t ∈ [5, 10] s mają `|angle| < 1°`
 
 Kontrakt: ręczny, minimalny struct w C i TS + test zgodności. Schema/codegen od M1.
 
+Wejście non-finite (NaN/inf): `flight_update` waliduje sensory przed PID, ustawia flagę failsafe w outpucie, a motor outputs są zawsze skończone i w zakresie. PID tego nie robi (NaN na wejściu → NaN na wyjściu, integrator chroniony).
+
 ## M0.1
 
 Play/pause/step/reset, live tuning PID, ręczne zakłócenie kąta, zapis przebiegu.
