@@ -9,7 +9,7 @@ const MARGIN = { top: 12, right: 16, bottom: 32, left: 48 };
 const KEY_STEP_S = 0.1;
 
 export interface RollChartProps {
-  samples: AxisSample[];
+  samples: readonly AxisSample[];
   settledFromS: number;
   maxSettledErrorRad: number;
 }
