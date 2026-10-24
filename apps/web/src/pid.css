@@ -1,0 +1,189 @@
+/* Categorical slots 1-3 of the dataviz reference palette, validated all-pairs against the light and
+   dark surfaces. Light D (aqua) is below 3:1 on the surface, so the chart ships a table view. */
+:root {
+  --series-p: #2a78d6;
+  --series-i: #eb6834;
+  --series-d: #1baf7a;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --series-p: #3987e5;
+    --series-i: #d95926;
+    --series-d: #199e70;
+  }
+}
+
+.pid-caption {
+  margin: 20px 0 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.legend.pid-legend {
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+
+.plot.pid-plot {
+  min-height: 200px;
+}
+
+.key.series-p {
+  background: var(--series-p);
+}
+
+.key.series-i {
+  background: var(--series-i);
+}
+
+.key.series-d {
+  background: var(--series-d);
+}
+
+.key.gain-change {
+  width: 1px;
+  height: 12px;
+  background: var(--text-muted);
+}
+
+.line.series-p {
+  stroke: var(--series-p);
+}
+
+.line.series-i {
+  stroke: var(--series-i);
+}
+
+.line.series-d {
+  stroke: var(--series-d);
+}
+
+.dot.series-p {
+  fill: var(--series-p);
+}
+
+.dot.series-i {
+  fill: var(--series-i);
+}
+
+.dot.series-d {
+  fill: var(--series-d);
+}
+
+.gain-change-marker {
+  stroke: var(--text-muted);
+  stroke-width: 1;
+}
+
+.tuning {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 48px;
+  align-items: flex-start;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.tuning h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.gains {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.gains legend {
+  margin: 0 0 8px;
+  padding: 0;
+  font-weight: 600;
+}
+
+.gain-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.gain-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gain-field label {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.gain-field .unit {
+  color: var(--text-muted);
+}
+
+.gain-field input {
+  width: 96px;
+  padding: 6px 8px;
+  border: 1px solid var(--axis);
+  border-radius: 6px;
+  background: var(--page);
+  color: var(--text-primary);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.gain-field input[aria-invalid='true'] {
+  border-color: var(--critical);
+  outline-color: var(--critical);
+}
+
+.gain-field input:disabled {
+  border-color: var(--grid);
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.field-error {
+  display: flex;
+  gap: 4px;
+  max-width: 96px;
+  font-size: 12px;
+}
+
+.field-error .icon {
+  color: var(--critical);
+}
+
+.tuning-hint {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.readout dl {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 2px 16px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.readout dt {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--text-secondary);
+}
+
+.readout dd {
+  margin: 0;
+  text-align: right;
+}
+
+.readout .group-start {
+  margin-top: 8px;
+}

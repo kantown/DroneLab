@@ -4,8 +4,10 @@ import { evaluateAxisRun, rollRecovery, type AxisScenario } from '@dronelab/scen
 import { useEffect, useMemo, useState } from 'react';
 
 import { everyNth, formatDeg } from './chart';
+import { PidChart, PidTable } from './PidChart';
 import { RollChart } from './RollChart';
 import { RunProgress, Timeline } from './Timeline';
+import { TuningPanel } from './TuningPanel';
 import { useAxisSim } from './useAxisSim';
 import { useTimeline } from './useTimeline';
 
@@ -73,6 +75,9 @@ export function App({ scenario = rollRecovery }: { scenario?: AxisScenario }) {
               </li>
             </ul>
             <RollChart samples={live.samples} scenario={s} />
+            <PidChart samples={live.samples} events={live.events} durationS={s.durationS} controlDtS={s.controlDtS} />
+            <TuningPanel live={live} />
+            <PidTable samples={live.samples} controlDtS={s.controlDtS} />
             <details>
               <summary>Table (every {TABLE_EVERY_S} s)</summary>
               <table>

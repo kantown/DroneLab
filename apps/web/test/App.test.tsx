@@ -43,6 +43,8 @@ afterEach(() => {
 
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
 const simTime = () => screen.getByText(/^t = /).textContent;
+const tableRows = (summary: string) => screen.getByText(summary).closest('details')?.querySelectorAll('tbody tr') ?? [];
+const readoutP = () => screen.getByText('P', { selector: 'dt' }).nextElementSibling?.textContent;
 
 it('says it is loading until the flight core is in, then shows the live run', async () => {
   serveWasm(200);
@@ -55,14 +57,43 @@ it('says it is loading until the flight core is in, then shows the live run', as
 
 it('runs the scenario to the end and shows Pass with a table row every 0.1 s', async () => {
   serveWasm(200);
-  const { container } = render(<App />);
+  render(<App />);
 
   fireEvent.click(await screen.findByRole('button', { name: 'Run to end' }));
   expect(screen.getByText('Pass')).toBeTruthy();
   expect(screen.getByRole('heading', { name: 'Roll recovery' })).toBeTruthy();
-  const rows = container.querySelectorAll('tbody tr');
+  const rows = tableRows('Table (every 0.1 s)');
   expect(rows).toHaveLength(rollRecovery.durationS / 0.1 + 1);
   expect(rows[1]?.firstElementChild?.textContent).toBe('0.1');
+});
+
+it('retunes the running loop from the gains panel', async () => {
+  serveWasm(200);
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
+  fireEvent.click(button('Step 2 ms'));
+  // At t = 0 the roll is 20° and still: P = -0.26 * 20° in rad.
+  expect(readoutP()).toBe('-0.091');
+
+  const kp = screen.getByLabelText<HTMLInputElement>(/^kp /);
+  fireEvent.change(kp, { target: { value: '0.52' } });
+  fireEvent.keyDown(kp, { key: 'Enter' });
+  fireEvent.click(button('Step 2 ms'));
+  expect(readoutP()).toBe('-0.181');
+
+  fireEvent.click(button('Run to end'));
+  expect(kp.disabled).toBe(true);
+  expect(kp.value).toBe('0.52');
+});
+
+it('shows the P, I, D table under the roll chart', async () => {
+  serveWasm(200);
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Run to end' }));
+
+  const rows = tableRows('P, I, D table (every 0.1 s)');
+  expect(rows).toHaveLength(rollRecovery.durationS / 0.1 + 1);
+  expect([...(rows[0]?.children ?? [])].map((td) => td.textContent)).toEqual(['0.0', '-0.091', '0.000', '0.000']);
 });
 
 it('shows Fail with the reasons for a scenario that does not settle', async () => {
@@ -101,7 +132,7 @@ it('starts playing on load and shows progress, not a verdict, until the run ends
   expect(simTime()).toBe('t = 0.100 s / 10 s');
   expect(screen.getByText('Running… 0 %')).toBeTruthy();
   expect(screen.queryByText(/^Fail/)).toBeNull();
-  expect(screen.getAllByRole('row')).toHaveLength(2);
+  expect(tableRows('Table (every 0.1 s)')).toHaveLength(1);
 });
 
 it('plays to the end by itself, then shows the verdict with Play and Step disabled', async () => {

@@ -87,6 +87,23 @@ it('reset clears the integrator', () => {
   expect(out.rollPid.i).toBe(0);
 });
 
+// Live tuning hands new params to a running core: the PID state must survive, and a new ki must
+// only weight the error from then on.
+it('setParams keeps the integrator, so changing ki does not bump the output', () => {
+  withRoll({ ki: 0.5 });
+  for (let k = 0; k < 10; k++) core.update({ rollRad: 0.1, rollRateRadS: 0 }, toLevel, 0.01);
+  const held = core.update(level, toLevel, 0.01).rollPid;
+  expect(held.i).toBeCloseTo(-0.005, 6);
+
+  withRoll({ ki: 5 });
+  const retuned = core.update(level, toLevel, 0.01).rollPid;
+  expect(retuned.i).toBe(held.i);
+  expect(retuned.out).toBe(held.out);
+
+  const next = core.update({ rollRad: 0.1, rollRateRadS: 0 }, toLevel, 0.01).rollPid;
+  expect(next.i - held.i).toBeCloseTo(5 * -0.1 * 0.01, 6);
+});
+
 it('module instances do not share state', async () => {
   const other = await createFlightCore(wasm);
   other.setParams({ roll: noGains, baseThrottle: 0.5 });
