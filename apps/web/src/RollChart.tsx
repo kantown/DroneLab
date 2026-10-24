@@ -106,7 +106,7 @@ export function RollChartView({ samples, scenario, width, hoverS, onHover }: Rol
 
   const keyStep = Math.max(1, Math.round(KEY_STEP_S / ((samples[1]?.tS ?? 1) - (samples[0]?.tS ?? 0))));
   const hoverIndex = useMemo(() => {
-    if (hoverS === null || samples.length === 0) return null;
+    if (hoverS === null) return null;
     const times = samples.map((s) => s.tS);
     return nearestIndex(times, hoverS);
   }, [samples, hoverS]);

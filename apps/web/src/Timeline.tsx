@@ -36,7 +36,7 @@ export function Timeline({ controls, tick, done, controlDtS, durationS }: Timeli
   // Reset, the one control left that moves the run.
   useLayoutEffect(() => {
     const active = document.activeElement;
-    if (done && active instanceof HTMLButtonElement && active.disabled && group.current?.contains(active)) {
+    if (done && active instanceof HTMLButtonElement && group.current?.contains(active)) {
       reset.current?.focus();
     }
   }, [done]);
