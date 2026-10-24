@@ -29,7 +29,20 @@ describe('advanceClock', () => {
   });
 
   it('does not lose a tick to float division', () => {
-    expect(advanceClock(0, 0.006, 1, DT)).toEqual({ ticks: 3, carry: 0 });
+    expect((0.086 * 1) / DT).toBeLessThan(43);
+    expect(advanceClock(0, 0.086, 1, DT).ticks).toBe(43);
+    expect(advanceClock(0, 0.043, 2, DT).ticks).toBe(43);
+  });
+
+  it('keeps the carry in [0, 1)', () => {
+    expect(advanceClock(0, 0.086, 1, DT).carry).toBe(0);
+    for (const speed of SPEEDS) {
+      for (let ms = 1; ms <= 100; ms++) {
+        const { carry } = advanceClock(0, ms / 1000, speed, DT);
+        expect(carry).toBeGreaterThanOrEqual(0);
+        expect(carry).toBeLessThan(1);
+      }
+    }
   });
 
   it('counts at most MAX_FRAME_S of wall time per frame and none for a clock that ran backwards', () => {

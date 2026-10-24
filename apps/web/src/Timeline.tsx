@@ -1,3 +1,5 @@
+import { useLayoutEffect, useRef } from 'react';
+
 import { progressPercent, simTimeS, SPEEDS } from './clock';
 import type { TimelineControls } from './useTimeline';
 import './timeline.css';
@@ -26,8 +28,21 @@ const Icon = ({ d }: { d: string }) => (
 
 export function Timeline({ controls, tick, done, controlDtS, durationS }: TimelineProps) {
   const { playing, speed } = controls;
+  const group = useRef<HTMLDivElement>(null);
+  const reset = useRef<HTMLButtonElement>(null);
+
+  // Play, Step and Run to end go disabled when the run ends, and a disabled button drops focus to the
+  // body at the next rendering update. A layout effect still sees which one had it and hands it to
+  // Reset, the one control left that moves the run.
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (done && active instanceof HTMLButtonElement && active.disabled && group.current?.contains(active)) {
+      reset.current?.focus();
+    }
+  }, [done]);
+
   return (
-    <div className="timeline" role="group" aria-label="Timeline">
+    <div ref={group} className="timeline" role="group" aria-label="Timeline">
       <div className="timeline-buttons">
         <button type="button" className="timeline-play" disabled={done} onClick={controls.togglePlay}>
           <Icon d={playing ? ICONS.pause : ICONS.play} />
@@ -37,7 +52,7 @@ export function Timeline({ controls, tick, done, controlDtS, durationS }: Timeli
           <Icon d={ICONS.step} />
           Step <span className="timeline-dt">{Number((controlDtS * 1000).toFixed(3))} ms</span>
         </button>
-        <button type="button" onClick={controls.reset}>
+        <button ref={reset} type="button" onClick={controls.reset}>
           <Icon d={ICONS.reset} />
           Reset
         </button>

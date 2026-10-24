@@ -91,7 +91,8 @@
   }
 }
 
-.run-progress {
+/* Doubled so it outranks .verdict, which styles.css loads after this file. */
+.verdict.run-progress {
   color: var(--text-secondary);
   font-weight: 500;
   font-variant-numeric: tabular-nums;

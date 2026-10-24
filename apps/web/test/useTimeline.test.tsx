@@ -200,6 +200,16 @@ it('runs to the end at once and stays stopped', async () => {
   expect(frames.pending).toBe(0);
 });
 
+it('ignores Play once the run is done, so a restart from elsewhere stays paused', async () => {
+  const { live, timeline } = await renderTimeline();
+  act(() => timeline().runToEnd());
+  act(() => timeline().togglePlay());
+
+  act(() => live().reset());
+  expect(timeline().playing).toBe(false);
+  expect(frames.pending).toBe(0);
+});
+
 it('plays again after a reset from the end', async () => {
   const { live, timeline } = await renderTimeline();
   act(() => timeline().runToEnd());

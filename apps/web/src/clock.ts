@@ -12,7 +12,8 @@ export interface ClockAdvance {
 
 export function advanceClock(carry: number, wallDtS: number, speed: number, controlDtS: number): ClockAdvance {
   const due = carry + (Math.min(Math.max(wallDtS, 0), MAX_FRAME_S) * speed) / controlDtS;
-  // The tolerance keeps 0.006 / 0.002 = 2.9999999999999996 from leaving a whole tick behind.
+  // The tolerance keeps 0.086 s / 0.002 s = 42.99999999999999 from leaving a whole tick behind; the
+  // clamp keeps the -7e-15 that tick leaves from going into the carry.
   const ticks = Math.floor(due + 1e-9);
   return { ticks, carry: Math.max(0, due - ticks) };
 }
@@ -24,6 +25,5 @@ export function simTimeS(tick: number, controlDtS: number, durationS: number): n
 
 // Whole percent of the run's ticks done; 100 only once the last tick has run.
 export function progressPercent(tick: number, controlDtS: number, durationS: number): number {
-  const ticks = Math.round(durationS / controlDtS) + 1;
-  return Math.floor((100 * Math.min(tick, ticks)) / ticks);
+  return Math.floor((100 * tick) / (Math.round(durationS / controlDtS) + 1));
 }

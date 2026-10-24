@@ -44,6 +44,15 @@ afterEach(() => {
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
 const simTime = () => screen.getByText(/^t = /).textContent;
 
+it('says it is loading until the flight core is in, then shows the live run', async () => {
+  serveWasm(200);
+  render(<App />);
+  expect(screen.getByText('Loading flight core…')).toBeTruthy();
+
+  expect(await screen.findByRole('button', { name: 'Pause' })).toBeTruthy();
+  expect(screen.queryByText('Loading flight core…')).toBeNull();
+});
+
 it('runs the scenario to the end and shows Pass with a table row every 0.1 s', async () => {
   serveWasm(200);
   const { container } = render(<App />);

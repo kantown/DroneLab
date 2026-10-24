@@ -27,7 +27,7 @@ export interface RollChartProps {
 
 export function RollChart(props: RollChartProps) {
   const [width, setWidth] = useState(0);
-  const [hover, setHover] = useState<number | null>(null);
+  const [hoverS, setHoverS] = useState<number | null>(null);
 
   const measure = useCallback((el: HTMLDivElement | null) => {
     if (!el) return;
@@ -38,7 +38,7 @@ export function RollChart(props: RollChartProps) {
 
   return (
     <div ref={measure} className="plot">
-      {width > 0 && <RollChartView {...props} width={width} hover={hover} onHover={setHover} />}
+      {width > 0 && <RollChartView {...props} width={width} hoverS={hoverS} onHover={setHoverS} />}
     </div>
   );
 }
@@ -52,11 +52,13 @@ interface LineCache {
 
 export interface RollChartViewProps extends RollChartProps {
   width: number;
-  hover: number | null;
-  onHover(index: number | null): void;
+  // Sim time the readout is at, in s. It shows the sample nearest to it, found again on every render,
+  // so a readout under a still pointer follows the run as it grows.
+  hoverS: number | null;
+  onHover(tS: number | null): void;
 }
 
-export function RollChartView({ samples, scenario, width, hover, onHover }: RollChartViewProps) {
+export function RollChartView({ samples, scenario, width, hoverS, onHover }: RollChartViewProps) {
   const { durationS } = scenario;
   const { settledFromS } = scenario.criteria;
   const bandCenterDeg = scenario.targetRollRad * DEG;
@@ -103,20 +105,22 @@ export function RollChartView({ samples, scenario, width, hover, onHover }: Roll
   }, [samples, x, y]);
 
   const keyStep = Math.max(1, Math.round(KEY_STEP_S / ((samples[1]?.tS ?? 1) - (samples[0]?.tS ?? 0))));
-  const hovered = hover === null ? undefined : samples[hover];
+  const hoverIndex = useMemo(() => {
+    if (hoverS === null || samples.length === 0) return null;
+    const times = samples.map((s) => s.tS);
+    return nearestIndex(times, hoverS);
+  }, [samples, hoverS]);
+  const hovered = hoverIndex === null ? undefined : samples[hoverIndex];
 
   const onPointerMove = (e: PointerEvent<SVGSVGElement>) => {
-    // On an empty run the readout would pin itself to the first sample once it arrives.
-    if (samples.length === 0) return;
     const left = e.currentTarget.getBoundingClientRect().left;
-    const times = samples.map((s) => s.tS);
-    onHover(nearestIndex(times, x.invert(e.clientX - left)));
+    onHover(x.invert(e.clientX - left));
   };
   const onKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
-    const next = crosshairKey(e.key, hover, samples.length, keyStep);
+    const next = crosshairKey(e.key, hoverIndex, samples.length, keyStep);
     if (next === undefined) return;
     e.preventDefault();
-    onHover(next);
+    onHover(next === null ? null : (samples[next]?.tS ?? null));
   };
 
   return (

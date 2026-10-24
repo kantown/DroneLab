@@ -55,26 +55,26 @@ export function linePath(points: readonly (readonly [number, number])[]): string
 export interface GrowingPath<T> {
   d: string;
   count: number;
-  first: T;
   last: T;
 }
 
 // linePath that appends to `prev` when `items` only grew at its end, so a run growing every frame
-// costs only its new points. A new run brings new item objects, which the identity checks catch.
+// costs only its new points. A new run brings new item objects, and a shorter list has no item at the
+// old last index, so either fails the identity check and is drawn afresh.
 export function growPath<T extends object>(
   prev: GrowingPath<T> | null,
   items: readonly T[],
   point: (item: T) => readonly [number, number],
 ): GrowingPath<T> | null {
-  const first = items[0];
-  if (first === undefined) return null;
-  const extend = prev !== null && prev.count <= items.length && prev.first === first && items[prev.count - 1] === prev.last;
+  const last = items[items.length - 1];
+  if (last === undefined) return null;
+  const extend = prev !== null && items[prev.count - 1] === prev.last;
   let d = extend ? prev.d : '';
   for (const item of items.slice(extend ? prev.count : 0)) {
     const [x, y] = point(item);
     d += segment(x, y, d === '');
   }
-  return { d, count: items.length, first, last: items[items.length - 1] ?? first };
+  return { d, count: items.length, last };
 }
 
 export function nearestIndex(sorted: readonly number[], value: number): number {

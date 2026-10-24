@@ -21,11 +21,11 @@ const scenario: RollChartProps['scenario'] = {
   criteria: { settledFromS: 2, maxSettledErrorRad: 1 * DEG },
 };
 
-const view = (props: Partial<RollChartProps> & { hover?: number | null } = {}) =>
+const view = (props: Partial<RollChartProps> & { hoverS?: number | null } = {}) =>
   renderToStaticMarkup(
-    <RollChartView samples={samples} scenario={scenario} width={600} hover={null} onHover={() => {}} {...props} />,
+    <RollChartView samples={samples} scenario={scenario} width={600} hoverS={null} onHover={() => {}} {...props} />,
   );
-const render = (hover: number | null) => view({ hover });
+const render = (hoverS: number | null) => view({ hoverS });
 
 const yTicks = (html: string) => [...html.matchAll(/<line class="grid"[^>]* y1="([\d.]+)"[^>]*>.*?>([^<]+)<\/text>/g)].map((m) => `${m[2]}@${m[1]}`);
 
@@ -72,7 +72,8 @@ it('shows no readout without hover', () => {
   expect(render(null)).not.toContain('tooltip');
 });
 
-it('shows every series at the hovered sample, on the side with room', () => {
+it('shows every series at the sample nearest the hovered time, on the side with room', () => {
+  expect(render(1.4)).toContain('t = 1.000 s');
   const left = render(1);
   expect(left).toContain('t = 1.000 s');
   expect(left).toContain('<strong>15.00°</strong> Roll');
@@ -113,4 +114,11 @@ it('widens the y axis for a sample outside it', () => {
   const kickY = Number(/class="line series-roll" d="[^"]*,([\d.]+)"/.exec(html)?.[1]);
   expect(kickY).toBeGreaterThan(12);
   expect(kickY).toBeLessThan(320 - 32);
+});
+
+it('leaves a non-finite sample out of the y axis', () => {
+  const clean = yTicks(view());
+  const broken = view({ samples: samples.map((s, k) => (k === 2 ? { ...s, rollRad: Number.NaN } : s)) });
+  expect(broken).not.toContain('NaN°');
+  expect(yTicks(broken)).toEqual(clean);
 });

@@ -109,16 +109,20 @@ it('leaves other keys alone, so Tab still moves focus', () => {
   expect(readout(container)).toBe('t = 0.000 s');
 });
 
-it('ignores the pointer over an empty run, so the readout does not appear when samples arrive', () => {
+it('moves the readout under a still pointer as the run grows beneath it', () => {
   const view = render(<RollChart samples={[]} scenario={scenario} />);
   act(() => resize?.([{ contentRect: { width: 600 } }]));
   const svg = view.container.querySelector('svg');
   if (!svg) throw new Error('chart not rendered');
   svg.getBoundingClientRect = () => ({ left: 100 }) as DOMRect;
 
-  fireEvent.pointerMove(svg, { clientX: 100 + 300 });
-  view.rerender(<RollChart samples={samples} scenario={scenario} />);
+  // t = 0.8 s is 48 + 0.8 * 536 = 476.8 px into the svg.
+  fireEvent.pointerMove(svg, { clientX: 100 + 476.8 });
   expect(readout(view.container)).toBeNull();
+  view.rerender(<RollChart samples={samples.slice(0, 30)} scenario={scenario} />);
+  expect(readout(view.container)).toBe('t = 0.290 s');
+  view.rerender(<RollChart samples={samples} scenario={scenario} />);
+  expect(readout(view.container)).toBe('t = 0.800 s');
 });
 
 it('keeps the readout on its sample while the run grows', () => {
@@ -158,4 +162,36 @@ it('extends the lines by the new samples instead of redrawing the run', () => {
   const fresh = render(<RollChart samples={samples} scenario={scenario} />);
   act(() => resize?.([{ contentRect: { width: 600 } }]));
   expect(fresh.container.querySelector('path.series-roll')?.getAttribute('d')).toBe(grown);
+});
+
+const rollPath = (container: HTMLElement) => container.querySelector('path.series-roll')?.getAttribute('d');
+
+function freshRollPath(run: readonly AxisSample[], width: number) {
+  const view = render(<RollChart samples={run} scenario={scenario} />);
+  act(() => resize?.([{ contentRect: { width } }]));
+  const d = rollPath(view.container);
+  view.unmount();
+  return d;
+}
+
+it('redraws the lines in full after a resize mid-run', () => {
+  const view = render(<RollChart samples={samples.slice(0, 50)} scenario={scenario} />);
+  act(() => resize?.([{ contentRect: { width: 600 } }]));
+  act(() => resize?.([{ contentRect: { width: 400 } }]));
+  view.rerender(<RollChart samples={samples} scenario={scenario} />);
+  const grown = rollPath(view.container);
+  view.unmount();
+
+  expect(grown).toBe(freshRollPath(samples, 400));
+});
+
+it('redraws the lines in full when the y axis widens mid-run', () => {
+  const kicked = [...samples.slice(0, 50), ...samples.slice(50).map((s) => ({ ...s, rollRad: -40 * DEG }))];
+  const view = render(<RollChart samples={kicked.slice(0, 50)} scenario={scenario} />);
+  act(() => resize?.([{ contentRect: { width: 600 } }]));
+  view.rerender(<RollChart samples={kicked} scenario={scenario} />);
+  const grown = rollPath(view.container);
+  view.unmount();
+
+  expect(grown).toBe(freshRollPath(kicked, 600));
 });
