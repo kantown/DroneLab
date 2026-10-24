@@ -7,6 +7,10 @@
   margin-top: 16px;
 }
 
+.disturb {
+  margin: 0 0 16px;
+}
+
 .disturb label {
   color: var(--text-secondary);
 }
