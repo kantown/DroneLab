@@ -249,3 +249,16 @@ it('hands Reset the schedule the caller builds from the run being reset', async 
   expect(seen).toEqual([2]);
   expect(view.result.current.live).toMatchObject({ tick: 0, events: [{ tick: 0, event: kick }] });
 });
+
+it('plays the next run when asked to after the end, and only once one is live', async () => {
+  const { live, timeline } = await renderTimeline();
+  act(() => timeline().runToEnd());
+
+  act(() => timeline().play());
+  expect(timeline().playing).toBe(false);
+  act(() => live().reset());
+  expect(timeline().playing).toBe(true);
+  frames.frame(0);
+  frames.frame(10);
+  expect(live().tick).toBe(5);
+});

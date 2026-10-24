@@ -3,8 +3,8 @@ import { expect, it } from 'vitest';
 
 import { ReplayStatus } from '../src/RecordingPanel';
 
-it('says the replay is running until there is a check', () => {
-  expect(renderToStaticMarkup(<ReplayStatus check={null} />)).toBe('<p class="tool-hint">Replaying the recording…</p>');
+it('says the replay is running until there is a check, in the live region the verdict will use', () => {
+  expect(renderToStaticMarkup(<ReplayStatus check={null} />)).toBe('<p class="tool-hint" role="status">Replaying the recording…</p>');
 });
 
 it('pairs a match with a success icon and words, not colour alone', () => {

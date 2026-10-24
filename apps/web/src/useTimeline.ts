@@ -9,6 +9,7 @@ export interface TimelineControls {
   playing: boolean;
   speed: number;
   togglePlay(): void;
+  play(): void;
   // One controller tick; pauses first.
   step(): void;
   reset(): void;
@@ -56,6 +57,10 @@ export function useTimeline(
     setSpeed,
     togglePlay() {
       if (!done) setWantPlay(!playing);
+    },
+    // Unlike togglePlay, also for a run about to be replaced, e.g. by an import.
+    play() {
+      setWantPlay(true);
     },
     step() {
       setWantPlay(false);

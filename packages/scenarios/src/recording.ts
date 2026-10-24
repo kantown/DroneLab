@@ -45,11 +45,13 @@ export function parseAxisRecording(json: unknown): AxisRecording {
     throw new Error(`version must be ${AXIS_RECORDING_VERSION}, got ${describe(recording.version)}`);
   }
   const scenario = parseScenario(recording.scenario, 'scenario');
+  const events = parseEvents(recording.events, 'events', lastTickOf(scenario));
+  checkReplays(scenario, events);
   return {
     format: AXIS_RECORDING_FORMAT,
     version: AXIS_RECORDING_VERSION,
     scenario,
-    events: parseEvents(recording.events, 'events', lastTickOf(scenario)),
+    events,
     samples: array(recording.samples, 'samples').map((sample, i) => parseSample(sample, `samples[${i}]`)),
   };
 }
@@ -89,7 +91,7 @@ const SAMPLE_FIELDS: readonly (readonly [string, (s: AxisSample) => number])[] =
   ['output.flags', (s) => s.output.flags],
 ];
 
-// Never stepped: it only lets lastTickOf run the sim's own scenario checks without a real core.
+// Never stepped: it only lets the parser run the sim's own checks without a real core.
 const INERT_CORE: FlightCore = {
   setParams() {},
   reset() {},
@@ -123,6 +125,16 @@ function lastTickOf(scenario: AxisScenario): number {
     throw new Error(`scenario.durationS / scenario.controlDtS must be at most ${MAX_TICKS}, got ${lastTick}`);
   }
   return lastTick;
+}
+
+// The sim's own checks on the events as well (gains that overflow its float32 core, say), so the
+// replay of a recording that parses cannot throw. The sim calls the events its schedule.
+function checkReplays(scenario: AxisScenario, events: readonly AxisEventAt[]) {
+  try {
+    createAxisSim(scenario, INERT_CORE, events);
+  } catch (e) {
+    throw new Error((e instanceof Error ? e.message : String(e)).replace(/^schedule/, 'events'), { cause: e });
+  }
 }
 
 function parseScenario(value: unknown, path: string): AxisScenario {

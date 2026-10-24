@@ -42,7 +42,7 @@ async function renderPanel(onImport: (recording: AxisRecording) => void = () => 
   function Harness() {
     const { live } = useAxisSim(rollRecovery, core);
     current = live;
-    return live && <RecordingPanel scenario={rollRecovery} live={live} replay={null} check={null} onImport={onImport} />;
+    return live && <RecordingPanel scenario={rollRecovery} live={live} replay={null} check={null} onImport={onImport} onCloseReplay={() => {}} />;
   }
   render(<Harness />);
   return () => {
@@ -92,6 +92,7 @@ it('says why a run cannot be exported and downloads nothing', () => {
       replay={null}
       check={null}
       onImport={() => {}}
+      onCloseReplay={() => {}}
     />,
   );
 

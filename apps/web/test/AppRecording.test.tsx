@@ -163,3 +163,28 @@ it('kicks the running loop at the next tick, and a plain Reset starts over witho
   fireEvent.click(button('Step 2 ms'));
   expect(actualRoll()).toBe('+20.00°');
 });
+
+it('plays an import at once and keeps one live region from the placeholder to the verdict', async () => {
+  await renderApp();
+  importFile(await recordingFile([kickAt(1000, 15)]));
+  await waitFor(() => expect(button('Pause')).toBeTruthy());
+  const region = screen.getByRole('status');
+  expect(region.textContent).toBe('Replaying the recording…');
+
+  fireEvent.click(button('Run to end'));
+  expect(screen.getByRole('status')).toBe(region);
+  expect(region.textContent).toBe('✓Replay matches recording');
+});
+
+it('says Reset replays the recording, and goes back to the built-in scenario on Close replay', async () => {
+  await renderApp();
+  const tilted = { ...rollRecovery, name: 'tilted recovery' };
+  await importAndRun(await recordingFile([], tilted));
+  await screen.findByText('Replay matches recording');
+  expect(screen.getByText('The run has ended; Reset replays the recording.')).toBeTruthy();
+
+  fireEvent.click(button('Close replay'));
+  expect(screen.getByRole('heading', { name: 'Roll recovery' })).toBeTruthy();
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Close replay' })).toBeNull();
+});

@@ -237,6 +237,12 @@ describe('parseAxisRecording', () => {
     expect(() => parseAxisRecording(tampered(path, value))).toThrow(new Error(message));
   });
 
+  it('rejects an event the sim would refuse on replay, such as a gain that overflows float32', () => {
+    expect(() => parseAxisRecording(tampered('events[1].event.flight.roll.kp', 1e39))).toThrow(
+      new Error('events[1].flight must be finite as float32'),
+    );
+  });
+
   it('accepts a recording at both caps, with an event on its last tick', () => {
     let input = tampered('scenario.durationS', 600);
     input = edit(input, 'scenario.physicsDtS', 0.002 / 100);

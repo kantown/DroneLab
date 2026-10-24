@@ -18,11 +18,12 @@ interface RecordingPanelProps {
   // Null until the replayed run is done.
   check: AxisReplayCheck | null;
   onImport(recording: AxisRecording): void;
+  onCloseReplay(): void;
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function RecordingPanel({ scenario, live, replay, check, onImport }: RecordingPanelProps) {
+export function RecordingPanel({ scenario, live, replay, check, onImport, onCloseReplay }: RecordingPanelProps) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -62,6 +63,11 @@ export function RecordingPanel({ scenario, live, replay, check, onImport }: Reco
           Import recording…
         </button>
         <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={importFile} aria-label="Recording file" />
+        {replay && (
+          <button type="button" onClick={onCloseReplay}>
+            Close replay
+          </button>
+        )}
       </div>
       {!live.done && <p className="tool-hint">Export is available once the run has finished.</p>}
       {problem && (
@@ -77,14 +83,21 @@ export function RecordingPanel({ scenario, live, replay, check, onImport }: Reco
   );
 }
 
+// One live region from the import on: a region inserted already holding its text is not reliably
+// announced, so the verdict replaces the placeholder inside it.
 export function ReplayStatus({ check }: { check: AxisReplayCheck | null }) {
-  if (!check) return <p className="tool-hint">Replaying the recording…</p>;
   return (
-    <p className="verdict" role="status">
-      <span className={check.matches ? 'icon good' : 'icon critical'} aria-hidden="true">
-        {check.matches ? '✓' : '✗'}
-      </span>
-      {check.matches ? 'Replay matches recording' : `Replay differs from recording: ${check.reason}`}
+    <p className={check ? 'verdict' : 'tool-hint'} role="status">
+      {check ? (
+        <>
+          <span className={check.matches ? 'icon good' : 'icon critical'} aria-hidden="true">
+            {check.matches ? '✓' : '✗'}
+          </span>
+          {check.matches ? 'Replay matches recording' : `Replay differs from recording: ${check.reason}`}
+        </>
+      ) : (
+        'Replaying the recording…'
+      )}
     </p>
   );
 }

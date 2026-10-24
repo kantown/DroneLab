@@ -84,7 +84,7 @@ export function App({ scenario: initialScenario = rollRecovery }: { scenario?: A
             </ul>
             <RollChart samples={live.samples} scenario={s} />
             <PidChart samples={live.samples} events={live.events} durationS={s.durationS} controlDtS={s.controlDtS} />
-            <TuningPanel live={live} defaults={s.flight} />
+            <TuningPanel live={live} defaults={s.flight} replaying={replay !== null} />
             <PidTable samples={live.samples} controlDtS={s.controlDtS} />
             <details>
               <summary>Table (every {TABLE_EVERY_S} s)</summary>
@@ -114,7 +114,19 @@ export function App({ scenario: initialScenario = rollRecovery }: { scenario?: A
           </>
         )}
       </section>
-      {live && <RecordingPanel scenario={scenario} live={live} replay={replay} check={replayCheck} onImport={setReplay} />}
+      {live && (
+        <RecordingPanel
+          scenario={scenario}
+          live={live}
+          replay={replay}
+          check={replayCheck}
+          onImport={(recording) => {
+            setReplay(recording);
+            timeline.play();
+          }}
+          onCloseReplay={() => setReplay(null)}
+        />
+      )}
     </main>
   );
 }

@@ -10,6 +10,7 @@ const controls: TimelineControls = {
   playing: true,
   speed: 1,
   togglePlay: noop,
+  play: noop,
   step: noop,
   reset: noop,
   runToEnd: noop,
