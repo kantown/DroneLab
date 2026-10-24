@@ -8,6 +8,7 @@
       "Bash(pnpm install)",
       "Bash(pnpm dev:*)",
       "Bash(pnpm check:*)",
+      "Bash(pnpm fc-test:*)",
       "Bash(pnpm lint:*)",
       "Bash(pnpm typecheck:*)",
       "Bash(pnpm test:*)",
