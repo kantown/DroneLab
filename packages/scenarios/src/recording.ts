@@ -45,7 +45,8 @@ export function parseAxisRecording(json: unknown): AxisRecording {
     throw new Error(`version must be ${AXIS_RECORDING_VERSION}, got ${describe(recording.version)}`);
   }
   const scenario = parseScenario(recording.scenario, 'scenario');
-  const events = parseEvents(recording.events, 'events', lastTickOf(scenario));
+  checkScenario(scenario);
+  const events = parseEvents(recording.events, 'events');
   checkReplays(scenario, events);
   return {
     format: AXIS_RECORDING_FORMAT,
@@ -110,7 +111,7 @@ const MAX_PHYSICS_STEPS_PER_TICK = 100;
 
 // A scenario the sim would reject (step ratios that are not whole) fails the parse, so a recording
 // that parses also starts.
-function lastTickOf(scenario: AxisScenario): number {
+function checkScenario(scenario: AxisScenario) {
   try {
     createAxisSim(scenario, INERT_CORE);
   } catch (e) {
@@ -124,7 +125,6 @@ function lastTickOf(scenario: AxisScenario): number {
   if (lastTick > MAX_TICKS) {
     throw new Error(`scenario.durationS / scenario.controlDtS must be at most ${MAX_TICKS}, got ${lastTick}`);
   }
-  return lastTick;
 }
 
 // The sim's own checks on the events as well (gains that overflow its float32 core, say), so the
@@ -158,16 +158,12 @@ function parseFlight(value: unknown, path: string): FlightParams {
   };
 }
 
-function parseEvents(value: unknown, path: string, lastTick: number): AxisEventAt[] {
-  let previous = 0;
+// Whole, ordered and in range is left to checkReplays, which runs the sim's own tick checks.
+function parseEvents(value: unknown, path: string): AxisEventAt[] {
   return array(value, path).map((item, i) => {
     const at = `${path}[${i}]`;
     const { tick, event } = object(item, at);
-    if (typeof tick !== 'number' || !Number.isInteger(tick) || tick < previous || tick > lastTick) {
-      throw new Error(`${at}.tick must be a whole tick in [${previous}, ${lastTick}], got ${describe(tick)}`);
-    }
-    previous = tick;
-    return { tick, event: parseEvent(event, `${at}.event`) };
+    return { tick: finite(tick, `${at}.tick`), event: parseEvent(event, `${at}.event`) };
   });
 }
 

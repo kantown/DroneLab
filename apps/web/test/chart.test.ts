@@ -55,6 +55,12 @@ describe('niceTicks', () => {
   it('keeps the end tick despite float division and prints it round', () => {
     expect(niceTicks(0, 0.3, 3)).toEqual([0, 0.1, 0.2, 0.3]);
   });
+
+  it('returns just the ends of a span too small for its step to be printed or counted', () => {
+    // Neighbouring doubles near 5.7e16 (a 1e15 rad roll, in degrees) are 8 apart.
+    expect(niceTicks(5.7e16, 5.7e16 + 16, 6)).toEqual([5.7e16, 5.7e16 + 16]);
+    expect(niceTicks(0, 1e-200, 2)).toEqual([0, 1e-200]);
+  });
 });
 
 describe('niceStep', () => {
@@ -141,6 +147,10 @@ describe('nearestIndex', () => {
 describe('everyNth', () => {
   it('keeps the first item and every nth after it', () => {
     expect(everyNth([0, 1, 2, 3, 4, 5, 6], 3)).toEqual([0, 3, 6]);
+  });
+
+  it('keeps every item for an n under 1', () => {
+    expect(everyNth([0, 1, 2], 0)).toEqual([0, 1, 2]);
   });
 });
 

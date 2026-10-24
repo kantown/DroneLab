@@ -172,8 +172,8 @@ describe('parseAxisRecording', () => {
 
     ['events', {}, 'events must be an array, got an object'],
     ['events[0]', 1, 'events[0] must be an object, got 1'],
-    ['events[0].tick', undefined, 'events[0].tick must be a whole tick in [0, 5], got nothing'],
-    ['events[0].tick', '1', 'events[0].tick must be a whole tick in [0, 5], got "1"'],
+    ['events[0].tick', undefined, 'events[0].tick must be a finite number, got nothing'],
+    ['events[0].tick', '1', 'events[0].tick must be a finite number, got "1"'],
     ['events[0].tick', 1.5, 'events[0].tick must be a whole tick in [0, 5], got 1.5'],
     ['events[0].tick', -1, 'events[0].tick must be a whole tick in [0, 5], got -1'],
     ['events[1].tick', 0, 'events[1].tick must be a whole tick in [1, 5], got 0'],

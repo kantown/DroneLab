@@ -110,6 +110,19 @@ it.each<[string, AxisSample[]]>([
   }
 });
 
+it('draws a run as long as a recording may hold, with more values than a call takes as arguments', () => {
+  // The recording cap of 300000 ticks, plus the sample at tick 0.
+  const n = 300_001;
+  const data = Array.from({ length: n }, (_, k) => ({
+    tS: 0,
+    rollRad: 0,
+    rollRateRadS: 0,
+    targetRollRad: 0,
+    output: { motorLeft: 0.5, motorRight: 0.5, rollPid: { p: -k / (n - 1), i: 0, d: 0, out: 0 }, flags: 0 },
+  }));
+  expect(render({ data })).toContain('>-1<');
+});
+
 it('shows no readout without hover', () => {
   expect(render()).not.toContain('tooltip');
 });
