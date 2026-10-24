@@ -187,6 +187,17 @@ importers:
 
   packages/flight-wasm: {}
 
+  packages/physics: {}
+
+  packages/scenarios:
+    dependencies:
+      '@dronelab/flight-wasm':
+        specifier: workspace:*
+        version: link:../flight-wasm
+      '@dronelab/physics':
+        specifier: workspace:*
+        version: link:../physics
+
 packages:
 
   '@cacheable/memory@2.2.0':

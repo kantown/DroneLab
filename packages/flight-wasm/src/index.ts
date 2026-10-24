@@ -2,8 +2,15 @@ import { LAYOUT, type ControlTarget, type FlightOutput, type FlightParams, type 
 
 export * from './contract';
 
+// WebAssembly is a host global (browser, Node), not part of the ES lib. Typed locally so the headless
+// packages that import this one typecheck without DOM types.
+interface WasmHost {
+  instantiate(bytes: ArrayBuffer | ArrayBufferView): Promise<{ instance: { exports: unknown } }>;
+}
+const wasmHost = (globalThis as unknown as { WebAssembly: WasmHost }).WebAssembly;
+
 interface Exports {
-  memory: WebAssembly.Memory;
+  memory: { buffer: ArrayBuffer };
   _initialize(): void;
   fc_layout(): number;
   fc_layout_len(): number;
@@ -22,8 +29,8 @@ export interface FlightCore {
   layout(): number[];
 }
 
-export async function createFlightCore(wasm: BufferSource): Promise<FlightCore> {
-  const { instance } = await WebAssembly.instantiate(wasm);
+export async function createFlightCore(wasm: ArrayBuffer | ArrayBufferView): Promise<FlightCore> {
+  const { instance } = await wasmHost.instantiate(wasm);
   const ex = instance.exports as unknown as Exports;
   ex._initialize();
 

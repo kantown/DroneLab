@@ -1,0 +1,12 @@
+{
+  "name": "@dronelab/scenarios",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@dronelab/flight-wasm": "workspace:*",
+    "@dronelab/physics": "workspace:*"
+  }
+}
