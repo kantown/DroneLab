@@ -11,7 +11,7 @@ Drone lab: SIL simulation → hardware diagnostics → HIL → real telemetry an
 - `pnpm dev` - web app
 - `pnpm check` - lint + typecheck + fast TS tests + C tests native and WASM
 - `pnpm test` - full suite incl. scenario tests
-- `pnpm wasm` - build flight-core to WASM and run its tests under node
+- `pnpm wasm` - build flight-core to WASM (`packages/flight-wasm/wasm/`) and run its tests under node
 - `pnpm codegen` - regenerate contracts from schema (from M1)
 
 ## Definition of Done
@@ -21,7 +21,7 @@ Drone lab: SIL simulation → hardware diagnostics → HIL → real telemetry an
 - `reviewer` agent run with the branch name only; blocking findings fixed
 
 ## MUST
-1. flight-core depends on nothing platform-specific (no STM32 HAL, UART, sensor drivers, web). No heap, no globals: state in `FlightState*`, tunables in `FlightParams*`.
+1. flight-core library code (`src/`, `include/`) depends on nothing platform-specific (no STM32 HAL, UART, sensor drivers, web). No heap, no globals: state in `FlightState*`, tunables in `FlightParams*`. Platform glue (`wasm/`, later `hal`) may hold the static instance it drives.
 2. flight-core uses `float`, never `double`. Never `-ffast-math`; build with `-ffp-contract=off`.
 3. SI units, radians internally - degrees only in UI. World NED, body FRD. Quaternion Hamilton, w-first, body→world. No Euler angles in state.
 4. `physics`, `sim-sensors`, `scenarios` import no DOM, React or renderer - they run headless in Node.
