@@ -77,11 +77,28 @@ static void test_non_finite_input_triggers_failsafe(void) {
     assert_failsafe(step(0.0f, 0.0f, NAN));
 }
 
+static void test_failsafe_motors_stay_in_unit_range(void) {
+    FlightParams p = params;
+    SensorFrame sensors = {.roll_rad = NAN, .roll_rate_rad_s = 0.0f};
+    ControlTarget target = {.roll_rad = 0.0f};
+
+    p.base_throttle = 1.5f;
+    FlightOutput out = flight_update(&state, &p, &sensors, &target, 0.002f);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, out.motor_left);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, out.motor_right);
+
+    p.base_throttle = NAN;
+    out = flight_update(&state, &p, &sensors, &target, 0.002f);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, out.motor_left);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, out.motor_right);
+}
+
 static void test_failsafe_leaves_pid_state_untouched(void) {
     step(0.2f, 0.0f, 0.0f);
     float before = state.roll.i_term;
 
-    step(NAN, 0.0f, 0.0f);
+    /* finite error, so only flight_update's own guard keeps the integrator still */
+    step(0.2f, INFINITY, 0.0f);
 
     TEST_ASSERT_EQUAL_FLOAT(before, state.roll.i_term);
 }
@@ -100,6 +117,7 @@ int main(void) {
     RUN_TEST(test_motors_clamped_to_unit_range);
     RUN_TEST(test_non_finite_base_throttle_gives_zero_motors);
     RUN_TEST(test_non_finite_input_triggers_failsafe);
+    RUN_TEST(test_failsafe_motors_stay_in_unit_range);
     RUN_TEST(test_failsafe_leaves_pid_state_untouched);
     RUN_TEST(test_reset_clears_pid_state);
     return UNITY_END();

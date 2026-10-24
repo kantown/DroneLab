@@ -21,7 +21,7 @@ if(EMSCRIPTEN)
     add_executable(flight_core_wasm wasm/bindings.c)
     target_link_libraries(flight_core_wasm PRIVATE flight_core)
     target_compile_options(flight_core_wasm PRIVATE ${FLIGHT_CORE_WARNINGS} -ffp-contract=off)
-    target_link_options(flight_core_wasm PRIVATE -sSTANDALONE_WASM=1 --no-entry -sFILESYSTEM=0 -sALLOW_MEMORY_GROWTH=0)
+    target_link_options(flight_core_wasm PRIVATE -sSTANDALONE_WASM=1 --no-entry -sFILESYSTEM=0 -sALLOW_MEMORY_GROWTH=0 -sINITIAL_MEMORY=1048576)
     set_target_properties(flight_core_wasm PROPERTIES
         OUTPUT_NAME flight_core
         SUFFIX ".wasm"
