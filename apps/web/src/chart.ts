@@ -21,9 +21,11 @@ export function niceTicks(min: number, max: number, approxCount: number): number
   const raw = span / approxCount;
   const magnitude = 10 ** Math.floor(Math.log10(raw));
   const step = [1, 2, 5, 10].map((m) => m * magnitude).find((s) => s >= raw) ?? 10 * magnitude;
+  // Rounding to the step's decimals turns 3 * 0.1 = 0.30000000000000004 back into 0.3, and -0 into 0.
+  const decimals = Math.max(0, -Math.floor(Math.log10(step)));
   const ticks: number[] = [];
   for (let i = Math.ceil(min / step); i <= Math.floor(max / step + 1e-9); i++) {
-    ticks.push(i * step || 0); // Math.ceil(-0.4) is -0
+    ticks.push(Number((i * step).toFixed(decimals)));
   }
   return ticks;
 }

@@ -35,9 +35,13 @@ describe('niceTicks', () => {
     expect(niceTicks(-12, 3, 3)).toEqual([-10, -5, 0]);
   });
 
-  it('returns the single value for an empty span', () => {
+  it('returns the single value for an empty span or no requested ticks', () => {
     expect(niceTicks(4, 4, 5)).toEqual([4]);
-    expect(niceTicks(0, 1, 0)).toEqual([0]);
+    expect(niceTicks(-5, 5, 0)).toEqual([-5]);
+  });
+
+  it('keeps the end tick despite float division and prints it round', () => {
+    expect(niceTicks(0, 0.3, 3)).toEqual([0, 0.1, 0.2, 0.3]);
   });
 });
 

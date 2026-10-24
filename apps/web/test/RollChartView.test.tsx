@@ -53,6 +53,24 @@ it('draws the pass band from the settle time to the end', () => {
   expect(html).toContain('pass band ±1° from 2 s');
 });
 
+it('centres the pass band on the target', () => {
+  const html = renderToStaticMarkup(
+    <RollChartView
+      samples={samples.map((s) => ({ ...s, targetRollRad: 5 * DEG }))}
+      settledFromS={2}
+      maxSettledErrorRad={1 * DEG}
+      width={600}
+      hover={null}
+      onHover={() => {}}
+    />,
+  );
+  const band = /<rect class="band"[^>]* y="([\d.]+)" height="([\d.]+)"/.exec(html);
+  const y = Number(band?.[1]);
+  const h = Number(band?.[2]);
+  const targetY = Number(/class="line series-target" d="M[\d.]+,([\d.]+)/.exec(html)?.[1]);
+  expect(y + h / 2).toBeCloseTo(targetY, 0);
+});
+
 it('shows no readout without hover', () => {
   expect(render(null)).not.toContain('tooltip');
 });

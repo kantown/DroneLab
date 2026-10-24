@@ -1,6 +1,13 @@
 import { createFlightCore } from '@dronelab/flight-wasm';
 import wasmUrl from '@dronelab/flight-wasm/wasm/flight_core.wasm?url';
-import { evaluateAxisRun, rollRecovery, runAxisScenario, type AxisSample, type AxisVerdict } from '@dronelab/scenarios';
+import {
+  evaluateAxisRun,
+  rollRecovery,
+  runAxisScenario,
+  type AxisSample,
+  type AxisScenario,
+  type AxisVerdict,
+} from '@dronelab/scenarios';
 import { useEffect, useState } from 'react';
 
 import { everyNth, formatDeg } from './chart';
@@ -14,22 +21,22 @@ interface Run {
   verdict: AxisVerdict;
 }
 
-async function runRollRecovery(): Promise<Run> {
+async function runScenario(scenario: AxisScenario): Promise<Run> {
   const response = await fetch(wasmUrl);
   if (!response.ok) throw new Error(`flight_core.wasm: HTTP ${response.status}`);
-  const samples = runAxisScenario(rollRecovery, await createFlightCore(await response.arrayBuffer()));
-  return { samples, verdict: evaluateAxisRun(samples, rollRecovery.criteria) };
+  const samples = runAxisScenario(scenario, await createFlightCore(await response.arrayBuffer()));
+  return { samples, verdict: evaluateAxisRun(samples, scenario.criteria) };
 }
 
-export function App() {
+export function App({ scenario = rollRecovery }: { scenario?: AxisScenario }) {
   const [run, setRun] = useState<Run | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    runRollRecovery().then(setRun, (e: unknown) => setError(String(e)));
-  }, []);
+    runScenario(scenario).then(setRun, (e: unknown) => setError(String(e)));
+  }, [scenario]);
 
-  const s = rollRecovery;
+  const s = scenario;
   const tableEvery = Math.round(TABLE_EVERY_S / s.controlDtS);
 
   return (
@@ -37,7 +44,7 @@ export function App() {
       <h1>DroneLab</h1>
       <section className="card">
         <header>
-          <h2>Roll recovery</h2>
+          <h2>{s.name.charAt(0).toUpperCase() + s.name.slice(1)}</h2>
           <p className="subtitle">
             {formatDeg(s.initial.rollRad * DEG)} → {formatDeg(s.targetRollRad * DEG)}, pass when |roll − target| &lt;{' '}
             {formatDeg(s.criteria.maxSettledErrorRad * DEG)} for t ∈ [{s.criteria.settledFromS}, {s.durationS}] s
