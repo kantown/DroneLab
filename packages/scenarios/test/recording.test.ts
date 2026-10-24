@@ -1,16 +1,16 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
-import { createFlightCore } from '@dronelab/flight-wasm';
+import { createFlightCore, type FlightCore } from '@dronelab/flight-wasm';
 import { describe, expect, it } from 'vitest';
 
 import {
-  checkAxisReplay,
   compareAxisSamples,
   createAxisRecording,
   createAxisSim,
   parseAxisRecording,
   rollRecovery,
+  runAxisScenario,
   type AxisEvent,
   type AxisRecording,
   type AxisSample,
@@ -35,6 +35,10 @@ function fixtureRun() {
 }
 
 const json = (recording: AxisRecording): unknown => JSON.parse(JSON.stringify(recording));
+
+// What the app does with an import: run the recorded scenario and events, compare with the samples.
+const replay = (recording: AxisRecording, core: FlightCore) =>
+  compareAxisSamples(recording.samples, runAxisScenario(recording.scenario, core, recording.events));
 
 // A live WASM session kicked at 3 s and retuned at 3.5 s, saved as a file.
 const core = await createFlightCore(wasm);
@@ -214,6 +218,35 @@ describe('parseAxisRecording', () => {
     expect(() => parseAxisRecording(tampered(`scenario.${field}`, value))).toThrow(message);
   });
 
+  it.each([
+    ['50 million ticks', 'scenario.durationS', 1e5, 'scenario.durationS / scenario.controlDtS must be at most 300000, got 50000000'],
+    ['one tick past the cap', 'scenario.durationS', 600.002, 'scenario.durationS / scenario.controlDtS must be at most 300000, got 300001'],
+    [
+      'a billion physics steps per tick',
+      'scenario.physicsDtS',
+      2e-12,
+      'scenario.controlDtS / scenario.physicsDtS must be at most 100, got 1000000000',
+    ],
+    [
+      'one physics step per tick past the cap',
+      'scenario.physicsDtS',
+      0.002 / 101,
+      'scenario.controlDtS / scenario.physicsDtS must be at most 100, got 101',
+    ],
+  ])('rejects a scenario asking for %s, so a small file cannot freeze the app', (_, path, value, message) => {
+    expect(() => parseAxisRecording(tampered(path, value))).toThrow(new Error(message));
+  });
+
+  it('accepts a recording at both caps, with an event on its last tick', () => {
+    let input = tampered('scenario.durationS', 600);
+    input = edit(input, 'scenario.physicsDtS', 0.002 / 100);
+    input = edit(input, 'events[1].tick', 300_000);
+    expect(parseAxisRecording(input)).toMatchObject({
+      scenario: { durationS: 600, physicsDtS: 0.002 / 100, controlDtS: 0.002 },
+      events: [{ tick: 1 }, { tick: 300_000 }],
+    });
+  });
+
   it('shortens long strings in messages', () => {
     expect(() => parseAxisRecording(tampered('format', 'x'.repeat(100)))).toThrow(
       new Error(`format must be "dronelab.axis-run", got "${'x'.repeat(40)}…"`),
@@ -284,11 +317,11 @@ describe('compareAxisSamples', () => {
   });
 });
 
-describe('checkAxisReplay', () => {
+describe('replaying a recording', () => {
   it('runs the recorded scenario and events and compares the samples', () => {
     const recording = createAxisRecording(scenario, fixtureRun());
-    expect(checkAxisReplay(recording, recordingCore().core)).toEqual({ matches: true });
-    expect(checkAxisReplay({ ...recording, events: [] }, recordingCore().core)).toMatchObject({ matches: false, tick: 1 });
+    expect(replay(recording, recordingCore().core)).toEqual({ matches: true });
+    expect(replay({ ...recording, events: [] }, recordingCore().core)).toMatchObject({ matches: false, tick: 1 });
   });
 
   describe('on the WASM flight core', () => {
@@ -297,14 +330,14 @@ describe('checkAxisReplay', () => {
       expect(live.samples.some((s) => Object.is(s.output.rollPid.d, -0))).toBe(true);
 
       const recording = parseAxisRecording(JSON.parse(file));
-      expect(checkAxisReplay(recording, await createFlightCore(wasm))).toEqual({ matches: true });
-      expect(checkAxisReplay({ ...recording, events: [] }, core)).toMatchObject({ matches: false, tick: tickAt(3) });
+      expect(replay(recording, await createFlightCore(wasm))).toEqual({ matches: true });
+      expect(replay({ ...recording, events: [] }, core)).toMatchObject({ matches: false, tick: tickAt(3) });
     });
 
     it('catches a tampered sample at its tick', () => {
       const edited = JSON.parse(file);
       edited.samples[tickAt(5)].output.motorLeft += 1e-6;
-      expect(checkAxisReplay(parseAxisRecording(edited), core)).toMatchObject({
+      expect(replay(parseAxisRecording(edited), core)).toMatchObject({
         matches: false,
         tick: tickAt(5),
         reason: expect.stringMatching(/^output\.motorLeft differs at tick 2500: /),
@@ -314,7 +347,7 @@ describe('checkAxisReplay', () => {
     it('catches a recording cut short', () => {
       const edited = JSON.parse(file);
       edited.samples.pop();
-      expect(checkAxisReplay(parseAxisRecording(edited), core)).toEqual({
+      expect(replay(parseAxisRecording(edited), core)).toEqual({
         matches: false,
         tick: 5000,
         reason: 'the recording has 5000 samples, the replay 5001',

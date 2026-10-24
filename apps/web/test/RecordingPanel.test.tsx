@@ -148,6 +148,27 @@ it('clears the picked file, so that picking the same file again fires a change',
   expect(setValue).toHaveBeenCalledWith('');
 });
 
+it('ignores a change that picked no file', async () => {
+  const onImport = vi.fn();
+  await renderPanel(onImport);
+
+  fireEvent.change(fileInput(), { target: { files: [] } });
+  await act(async () => {});
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(onImport).not.toHaveBeenCalled();
+});
+
+it('clears an import error once the run exports', async () => {
+  const live = await renderPanel();
+  act(() => live().step(Number.POSITIVE_INFINITY));
+  pick('{');
+  await screen.findByRole('alert');
+
+  fireEvent.click(exportButton());
+  expect(downloads).toHaveLength(1);
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
 it('clears the import error once a file imports', async () => {
   const live = await renderPanel();
   act(() => live().step(Number.POSITIVE_INFINITY));

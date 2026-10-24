@@ -1,6 +1,6 @@
 import type { FlightCore, FlightParams } from '@dronelab/flight-wasm';
 
-import { createAxisSim, runAxisScenario, type AxisEvent, type AxisEventAt, type AxisSample, type AxisScenario } from './axis';
+import { createAxisSim, type AxisEvent, type AxisEventAt, type AxisSample, type AxisScenario } from './axis';
 
 export const AXIS_RECORDING_FORMAT = 'dronelab.axis-run';
 export const AXIS_RECORDING_VERSION = 1;
@@ -54,11 +54,6 @@ export function parseAxisRecording(json: unknown): AxisRecording {
   };
 }
 
-// Takes over the core, as every new sim does.
-export function checkAxisReplay(recording: AxisRecording, core: FlightCore): AxisReplayCheck {
-  return compareAxisSamples(recording.samples, runAxisScenario(recording.scenario, core, recording.events));
-}
-
 export function compareAxisSamples(recorded: readonly AxisSample[], replayed: readonly AxisSample[]): AxisReplayCheck {
   for (const [tick, a] of recorded.entries()) {
     const b = replayed[tick];
@@ -104,6 +99,13 @@ const INERT_CORE: FlightCore = {
   layout: () => [],
 };
 
+// A file of a few hundred bytes can ask for any amount of work, and the app steps a run
+// synchronously and keeps every sample. 300000 controller steps is 10 min at the built-in 500 Hz
+// (77 MB of JSON); 100 physics steps per tick is 25 times the built-in 4 and keeps the worst case,
+// 3e7 physics steps, around a second.
+const MAX_TICKS = 300_000;
+const MAX_PHYSICS_STEPS_PER_TICK = 100;
+
 // A scenario the sim would reject (step ratios that are not whole) fails the parse, so a recording
 // that parses also starts.
 function lastTickOf(scenario: AxisScenario): number {
@@ -112,7 +114,15 @@ function lastTickOf(scenario: AxisScenario): number {
   } catch (e) {
     throw new Error(`scenario: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
   }
-  return Math.round(scenario.durationS / scenario.controlDtS);
+  const physicsSteps = Math.round(scenario.controlDtS / scenario.physicsDtS);
+  if (physicsSteps > MAX_PHYSICS_STEPS_PER_TICK) {
+    throw new Error(`scenario.controlDtS / scenario.physicsDtS must be at most ${MAX_PHYSICS_STEPS_PER_TICK}, got ${physicsSteps}`);
+  }
+  const lastTick = Math.round(scenario.durationS / scenario.controlDtS);
+  if (lastTick > MAX_TICKS) {
+    throw new Error(`scenario.durationS / scenario.controlDtS must be at most ${MAX_TICKS}, got ${lastTick}`);
+  }
+  return lastTick;
 }
 
 function parseScenario(value: unknown, path: string): AxisScenario {
