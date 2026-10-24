@@ -30,3 +30,4 @@ Drone lab: SIL simulation → hardware diagnostics → HIL → real telemetry an
 7. Transport is separate from protocol; nothing above the transport knows whether it is serial, WebSocket, mock or replay.
 8. Safety lives in firmware: boot DISARMED, connecting never arms, heartbeat loss → DISARM, HIL builds never drive PWM pins.
 9. Comments only for what code cannot say: a non-obvious why, units/frame when the name lacks them, timing/safety constraints, a formula or datasheet reference. Never restate the code, no section banners, no narration of changes.
+10. Commits and PRs carry no `Co-Authored-By` trailer and no Claude/AI attribution of any kind.
