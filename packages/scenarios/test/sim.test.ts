@@ -81,6 +81,49 @@ describe('createAxisSim', () => {
     expect(sim.params.roll.kp).toBe(9);
   });
 
+  it('hands out params and logged events frozen, so editing them cannot rewrite what the core ran', () => {
+    const sim = createAxisSim(scenario, recordingCore().core);
+    expect(() => {
+      sim.params.roll.kp = 2;
+    }).toThrow(TypeError);
+    expect(scenario.flight.roll.kp).toBe(1);
+
+    sim.apply(withKp(9));
+    sim.apply(kick(0.1));
+    const [params, disturbance] = sim.events;
+    expect(() => {
+      sim.params.roll.kp = 2;
+    }).toThrow(TypeError);
+    expect(() => {
+      if (params?.event.kind === 'params') params.event.flight.baseThrottle = 0;
+    }).toThrow(TypeError);
+    expect(() => {
+      if (disturbance) disturbance.tick = 4;
+    }).toThrow(TypeError);
+    expect(sim.events).toEqual([
+      { tick: 0, event: withKp(9) },
+      { tick: 0, event: kick(0.1) },
+    ]);
+  });
+
+  it('runs the schedule as checked at creation, whatever the caller does to it afterwards', () => {
+    const schedule: AxisEventAt[] = [
+      { tick: 1, event: kick(0.1) },
+      { tick: 3, event: withKp(9) },
+    ];
+    const expected = finish(createAxisSim(scenario, recordingCore().core, structuredClone(schedule)));
+
+    const sim = createAxisSim(scenario, recordingCore().core, schedule);
+    schedule[0] = { tick: 2, event: kick(Number.NaN) };
+    schedule.push({ tick: 4, event: kick(1) });
+    const second = schedule[1]?.event;
+    if (second?.kind === 'params') second.flight.roll.kp = Number.NaN;
+    finish(sim);
+
+    expect(sim.samples).toEqual(expected.samples);
+    expect(sim.events).toEqual(expected.events);
+  });
+
   it('applies a schedule at its ticks, in order, exactly as if applied live', () => {
     const schedule: AxisEventAt[] = [
       { tick: 0, event: kick(0.1) },
@@ -122,20 +165,24 @@ describe('createAxisSim', () => {
     expect(rec.log).toEqual([]);
   });
 
-  it.each([
+  it.each<[string, AxisEvent, RegExp]>([
     ['a non-finite disturbance angle', { kind: 'disturb', deltaRollRad: Number.NaN, deltaRollRateRadS: 0 }, /disturbance must be finite/],
     ['a non-finite disturbance rate', { kind: 'disturb', deltaRollRad: 0, deltaRollRateRadS: Number.POSITIVE_INFINITY }, /disturbance must be finite/],
-    ['a non-finite gain', withKp(Number.NaN), /flight must be finite/],
+    ...(['kp', 'ki', 'kd', 'iLimit', 'outLimit'] as const).map((field): [string, AxisEvent, RegExp] => [
+      `a non-finite ${field}`,
+      { kind: 'params', flight: { ...scenario.flight, roll: { ...scenario.flight.roll, [field]: Number.NaN } } },
+      /flight must be finite/,
+    ]),
     ['a non-finite base throttle', { kind: 'params', flight: { ...scenario.flight, baseThrottle: Number.POSITIVE_INFINITY } }, /flight must be finite/],
     ['an unknown kind', { kind: 'gust' } as unknown as AxisEvent, /unknown kind gust/],
   ])('rejects %s, live or scheduled, without applying it', (_, event, message) => {
     const rec = recordingCore();
     const sim = createAxisSim(scenario, rec.core);
-    expect(() => sim.apply(event as AxisEvent)).toThrow(message);
+    expect(() => sim.apply(event)).toThrow(message);
     expect(sim.events).toEqual([]);
     expect(rec.log).toEqual(['setParams', 'reset']);
 
-    expect(() => createAxisSim(scenario, recordingCore().core, [{ tick: 0, event: event as AxisEvent }])).toThrow(
+    expect(() => createAxisSim(scenario, recordingCore().core, [{ tick: 0, event }])).toThrow(
       new RegExp(`schedule\\[0\\].*${message.source}`),
     );
   });

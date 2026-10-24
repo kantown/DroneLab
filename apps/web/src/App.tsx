@@ -18,13 +18,14 @@ async function loadFlightCore(): Promise<FlightCore> {
 
 export function App({ scenario = rollRecovery }: { scenario?: AxisScenario }) {
   const [core, setCore] = useState<FlightCore | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
-    loadFlightCore().then(setCore, (e: unknown) => setError(String(e)));
+    loadFlightCore().then(setCore, (e: unknown) => setLoadError(String(e)));
   }, []);
 
-  const live = useAxisSim(scenario, core);
+  const { live, error: simError } = useAxisSim(scenario, core);
+  const error = loadError ?? simError;
   useEffect(() => {
     if (live && !live.done) live.step(Number.POSITIVE_INFINITY);
   }, [live]);

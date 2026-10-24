@@ -22,13 +22,21 @@ export interface LiveAxisSim extends Snapshot {
   // old copy cannot step a sim that reset() replaced on the same core.
   step(ticks: number): void;
   apply(event: AxisEvent): void;
+  // Throws if the sim rejects the schedule; the current run then carries on untouched.
   reset(schedule?: readonly AxisEventAt[]): void;
 }
 
+export interface AxisSimHook {
+  live: LiveAxisSim | null;
+  // Why the scenario could not start; live is null meanwhile.
+  error: string | null;
+}
+
 // A new scenario or core starts a new run.
-export function useAxisSim(scenario: AxisScenario, core: FlightCore | null): LiveAxisSim | null {
+export function useAxisSim(scenario: AxisScenario, core: FlightCore | null): AxisSimHook {
   const sim = useRef<AxisSim | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const publish = useCallback(() => {
     const s = sim.current;
@@ -61,7 +69,17 @@ export function useAxisSim(scenario: AxisScenario, core: FlightCore | null): Liv
     [publish],
   );
 
-  useEffect(() => reset(), [reset]);
+  useEffect(() => {
+    try {
+      reset();
+      setError(null);
+    } catch (e) {
+      sim.current = null;
+      publish();
+      setError(String(e));
+    }
+  }, [reset, publish]);
 
-  return useMemo(() => snapshot && { ...snapshot, step, apply, reset }, [snapshot, step, apply, reset]);
+  const live = useMemo(() => snapshot && { ...snapshot, step, apply, reset }, [snapshot, step, apply, reset]);
+  return useMemo(() => ({ live, error }), [live, error]);
 }

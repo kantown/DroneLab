@@ -62,3 +62,11 @@ it('shows the error and no verdict when the WASM cannot be fetched', async () =>
   expect(await screen.findByText('Error: flight_core.wasm: HTTP 404')).toBeTruthy();
   expect(screen.queryByText('Pass')).toBeNull();
 });
+
+it('shows why a scenario cannot run instead of crashing', async () => {
+  serveWasm(200);
+  render(<App scenario={{ ...rollRecovery, durationS: 10.0005 }} />);
+
+  expect(await screen.findByText('Error: durationS / controlDtS must be a whole number, got 5000.25')).toBeTruthy();
+  expect(screen.queryByText('Pass')).toBeNull();
+});

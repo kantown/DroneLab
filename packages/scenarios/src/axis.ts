@@ -58,37 +58,40 @@ export function createAxisSim(scenario: AxisScenario, core: FlightCore, schedule
   const physicsPerControl = wholeRatio(scenario.controlDtS, scenario.physicsDtS, 'controlDtS / physicsDtS');
   const lastTick = wholeRatio(scenario.durationS, scenario.controlDtS, 'durationS / controlDtS');
   checkParams(scenario.flight, 'scenario.flight');
-  schedule.forEach(({ tick, event }, i) => {
+  // Copied (and frozen) once checked, so the caller cannot slip an unchecked event in later.
+  const plan = schedule.map(({ tick, event }, i) => {
     const previous = schedule[i - 1]?.tick ?? 0;
     if (!Number.isInteger(tick) || tick < previous || tick > lastTick) {
       throw new Error(`schedule[${i}].tick must be a whole tick in [${previous}, ${lastTick}], got ${tick}`);
     }
     checkEvent(event, `schedule[${i}]`);
+    return { tick, event: frozenCopy(event) };
   });
 
-  core.setParams(scenario.flight);
+  let params = frozenParams(scenario.flight);
+  core.setParams(params);
   core.reset();
 
   const target = { rollRad: scenario.targetRollRad };
   let state = scenario.initial;
-  let params = scenario.flight;
   let tick = 0;
   let next = 0;
   const samples: AxisSample[] = [];
   const events: AxisEventAt[] = [];
 
+  // Takes a frozen copy: params and the log are handed out as-is, and editing them in place would
+  // rewrite history the core never ran.
   const apply = (event: AxisEvent) => {
     if (event.kind === 'params') {
-      params = { roll: { ...event.flight.roll }, baseThrottle: event.flight.baseThrottle };
+      params = event.flight;
       core.setParams(params);
-      events.push({ tick, event: { kind: 'params', flight: params } });
     } else {
       state = { rollRad: state.rollRad + event.deltaRollRad, rollRateRadS: state.rollRateRadS + event.deltaRollRateRadS };
-      events.push({ tick, event: { ...event } });
     }
+    events.push(Object.freeze({ tick, event }));
   };
   const applyScheduled = () => {
-    for (let due = schedule[next]; due?.tick === tick; due = schedule[++next]) apply(due.event);
+    for (let due = plan[next]; due?.tick === tick; due = plan[++next]) apply(due.event);
   };
   applyScheduled();
 
@@ -125,7 +128,7 @@ export function createAxisSim(scenario: AxisScenario, core: FlightCore, schedule
     apply(event) {
       if (tick > lastTick) throw new Error(`the run ended at tick ${lastTick}`);
       checkEvent(event, 'event');
-      apply(event);
+      apply(frozenCopy(event));
     },
   };
 }
@@ -167,6 +170,18 @@ function wholeRatio(a: number, b: number, what: string): number {
     throw new Error(`${what} must be a whole number, got ${a / b}`);
   }
   return n;
+}
+
+function frozenCopy(event: AxisEvent): AxisEvent {
+  return Object.freeze(
+    event.kind === 'params'
+      ? { kind: 'params', flight: frozenParams(event.flight) }
+      : { kind: 'disturb', deltaRollRad: event.deltaRollRad, deltaRollRateRadS: event.deltaRollRateRadS },
+  );
+}
+
+function frozenParams(flight: FlightParams): FlightParams {
+  return Object.freeze({ roll: Object.freeze({ ...flight.roll }), baseThrottle: flight.baseThrottle });
 }
 
 function checkEvent(event: AxisEvent, what: string) {

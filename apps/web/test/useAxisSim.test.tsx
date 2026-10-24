@@ -21,8 +21,8 @@ async function renderLive(scenario: AxisScenario = rollRecovery) {
     initialProps: { s: scenario, c: core },
   });
   const live = () => {
-    const current = view.result.current;
-    if (!current) throw new Error('no live sim');
+    const current = view.result.current.live;
+    if (!current) throw new Error(`no live sim: ${view.result.current.error}`);
     return current;
   };
   return { ...view, core, live };
@@ -33,10 +33,30 @@ it('is null without a core and starts at tick 0 once one arrives', async () => {
   const view = renderHook(({ c }: { c: FlightCore | null }) => useAxisSim(rollRecovery, c), {
     initialProps: { c: null as FlightCore | null },
   });
-  expect(view.result.current).toBeNull();
+  expect(view.result.current).toEqual({ live: null, error: null });
 
   view.rerender({ c: core });
-  expect(view.result.current).toMatchObject({ tick: 0, done: false, samples: [], events: [], params: rollRecovery.flight });
+  expect(view.result.current.live).toMatchObject({ tick: 0, done: false, samples: [], events: [], params: rollRecovery.flight });
+});
+
+it('reports a scenario the sim rejects instead of throwing, and recovers on a valid one', async () => {
+  const { result, rerender, core } = await renderLive({ ...rollRecovery, durationS: 10.0005 });
+  expect(result.current).toEqual({ live: null, error: expect.stringMatching(/durationS \/ controlDtS must be a whole number/) });
+
+  rerender({ s: rollRecovery, c: core });
+  expect(result.current.error).toBeNull();
+  expect(result.current.live?.tick).toBe(0);
+});
+
+it('throws on a rejected reset schedule and keeps the current run going', async () => {
+  const { live } = await renderLive();
+  act(() => live().step(5));
+  const before = live().samples;
+
+  expect(() => live().reset([{ tick: -1, event: kick }])).toThrow(/schedule\[0\]\.tick/);
+  act(() => live().step(1));
+  expect(live().tick).toBe(6);
+  expect(live().samples.slice(0, 5)).toEqual(before);
 });
 
 it('steps up to the given number of ticks, publishing a new samples array each time', async () => {
