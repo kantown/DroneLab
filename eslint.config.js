@@ -7,11 +7,25 @@ export default defineConfig(
   js.configs.recommended,
   tseslint.configs.recommended,
   {
-    // CLAUDE.md MUST 4: these run headless in Node.
+    // CLAUDE.md MUST 4: these run headless in Node. DOM globals are caught by tsconfig.headless.json.
     files: ['packages/{physics,sim-sensors,scenarios}/**'],
     rules: {
-      'no-restricted-globals': ['error', 'window', 'document', 'navigator', 'requestAnimationFrame'],
-      'no-restricted-imports': ['error', { patterns: ['react', 'react-*', 'three', 'maplibre-gl', 'cesium'] }],
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            'react',
+            'react-*',
+            '@react-three/*',
+            'preact',
+            'three',
+            'maplibre-gl',
+            'mapbox-gl',
+            'leaflet',
+            'cesium',
+          ],
+        },
+      ],
     },
   },
 );

@@ -7,7 +7,7 @@
     "check": "pnpm lint && pnpm typecheck && pnpm fc-test && pnpm wasm && vitest run",
     "test": "pnpm check",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.headless.json",
     "fc-test": "cd firmware/flight-core && cmake --preset native && cmake --build --preset native && ctest --preset native",
     "wasm": "cd firmware/flight-core && emcmake cmake --preset wasm && cmake --build --preset wasm && ctest --preset wasm"
   },
