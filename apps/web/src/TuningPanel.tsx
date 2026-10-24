@@ -24,13 +24,13 @@ export function parseGain(text: string): number | null {
   return Number.isFinite(Math.fround(value)) ? value : null;
 }
 
-// Reset keeps the gains tuned in the run, so tune, reset and watch the recovery again is one loop.
-export function keepTunedGains(live: LiveAxisSim): AxisEventAt[] {
-  return live.events.some((e) => e.event.kind === 'params') ? [{ tick: 0, event: { kind: 'params', flight: live.params } }] : [];
-}
-
 const sameParams = (a: FlightParams, b: FlightParams) =>
   a.baseThrottle === b.baseThrottle && (Object.keys(a.roll) as (keyof FlightParams['roll'])[]).every((k) => a.roll[k] === b.roll[k]);
+
+// Reset keeps the gains tuned in the run, so tune, reset and watch the recovery again is one loop.
+export function keepTunedGains(live: LiveAxisSim, defaults: FlightParams): AxisEventAt[] {
+  return sameParams(live.params, defaults) ? [] : [{ tick: 0, event: { kind: 'params', flight: live.params } }];
+}
 
 interface Drafts {
   // The params the drafts were typed over. Once the run's params change (another gain applied, or a
@@ -57,8 +57,12 @@ export function TuningPanel({ live, defaults }: { live: LiveAxisSim; defaults: F
     const draft = text[gain];
     const value = draft === undefined ? null : parseGain(draft);
     if (value === null || done) return;
-    if (value === params.roll[gain]) edit(gain, undefined);
-    else live.apply({ kind: 'params', flight: { ...params, roll: { ...params.roll, [gain]: value } } });
+    if (value === params.roll[gain]) return edit(gain, undefined);
+    try {
+      live.apply({ kind: 'params', flight: { ...params, roll: { ...params.roll, [gain]: value } } });
+    } catch {
+      // The run ended after the last render; the next one disables the field and says so.
+    }
   };
 
   const onKeyDown = (gain: Gain) => (e: KeyboardEvent<HTMLInputElement>) => {

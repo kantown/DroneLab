@@ -211,19 +211,53 @@ describe('keepTunedGains', () => {
   it('hands a reset nothing while the run kept the scenario gains', async () => {
     await renderRunning();
     act(() => live().apply({ kind: 'disturb', deltaRollRad: 0.1, deltaRollRateRadS: 0 }));
-    expect(keepTunedGains(live())).toEqual([]);
+    expect(keepTunedGains(live(), rollRecovery.flight)).toEqual([]);
   });
 
-  it("starts the reset run with the gains in effect, so a retune survives Reset", async () => {
+  it('hands a reset nothing once the gains are back to the scenario ones', async () => {
+    const { kp } = await renderRunning();
+    type(kp, '0.5');
+    press(kp, 'Enter');
+    fireEvent.click(screen.getByRole('button', { name: 'Scenario gains' }));
+    expect(keepTunedGains(live(), rollRecovery.flight)).toEqual([]);
+  });
+
+  it('starts the reset run with the gains in effect, so a retune survives Reset', async () => {
     const { kp } = await renderRunning();
     type(kp, '0.5');
     press(kp, 'Enter');
     type(kp, '0.4');
     press(kp, 'Enter');
     const flight = { ...rollRecovery.flight, roll: { ...roll, kp: 0.4 } };
-    expect(keepTunedGains(live())).toEqual([{ tick: 0, event: { kind: 'params', flight } }]);
+    expect(keepTunedGains(live(), rollRecovery.flight)).toEqual([{ tick: 0, event: { kind: 'params', flight } }]);
 
-    act(() => live().reset(keepTunedGains(live())));
+    act(() => live().reset(keepTunedGains(live(), rollRecovery.flight)));
     expect([live().tick, live().params, kp.value]).toEqual([0, flight, '0.4']);
   });
+});
+
+it.each(['ki', 'kd'])('offers the scenario gains after a %s-only retune', async (name) => {
+  await renderRunning();
+  const input = gain(name);
+  type(input, '0.05');
+  press(input, 'Enter');
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Scenario gains' }).disabled).toBe(false);
+});
+
+it('drops a gain committed in the gap between the last tick and the render that disables the field', async () => {
+  await renderRunning();
+  // What the panel holds when the last playback frame has ended the sim but React has not rendered it.
+  const stale: LiveAxisSim = {
+    ...live(),
+    apply: () => {
+      throw new Error('the run ended at tick 5000');
+    },
+  };
+  cleanup();
+  render(<TuningPanel live={stale} defaults={rollRecovery.flight} />);
+  const reported = vi.spyOn(console, 'error');
+
+  type(gain('kp'), '0.5');
+  expect(() => press(gain('kp'), 'Enter')).not.toThrow();
+  expect(reported).not.toHaveBeenCalled();
 });

@@ -31,7 +31,7 @@ export function App({ scenario = rollRecovery }: { scenario?: AxisScenario }) {
   const { live, error: simError } = useAxisSim(scenario, core);
   const error = loadError ?? simError;
   const s = scenario;
-  const timeline = useTimeline(live, s.controlDtS, keepTunedGains);
+  const timeline = useTimeline(live, s.controlDtS, (from) => keepTunedGains(from, s.flight));
 
   const verdict = useMemo(() => (live?.done ? evaluateAxisRun(live.samples, s.criteria) : null), [live, s.criteria]);
   const tableEvery = Math.round(TABLE_EVERY_S / s.controlDtS);

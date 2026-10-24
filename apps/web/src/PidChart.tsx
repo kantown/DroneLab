@@ -26,7 +26,7 @@ export interface PidChartProps {
 
 export function PidChart(props: PidChartProps) {
   const [width, setWidth] = useState(0);
-  const [hover, setHover] = useState<number | null>(null);
+  const [hoverS, setHoverS] = useState<number | null>(null);
 
   const measure = useCallback((el: HTMLDivElement | null) => {
     if (!el) return;
@@ -54,7 +54,7 @@ export function PidChart(props: PidChartProps) {
         </li>
       </ul>
       <div ref={measure} className="plot pid-plot">
-        {width > 0 && <PidChartView {...props} width={width} hover={hover} onHover={setHover} />}
+        {width > 0 && <PidChartView {...props} width={width} hoverS={hoverS} onHover={setHoverS} />}
       </div>
     </>
   );
@@ -62,14 +62,17 @@ export function PidChart(props: PidChartProps) {
 
 export interface PidChartViewProps extends PidChartProps {
   width: number;
-  hover: number | null;
-  onHover(index: number | null): void;
+  // The pointer's time rather than a sample index, so a readout under a still pointer follows the run
+  // as it grows.
+  hoverS: number | null;
+  onHover(tS: number | null): void;
 }
 
-export function PidChartView({ samples, events, durationS, controlDtS, width, hover, onHover }: PidChartViewProps) {
+export function PidChartView({ samples, events, durationS, controlDtS, width, hoverS, onHover }: PidChartViewProps) {
   const geometry = useMemo(() => {
     const times = samples.map((s) => s.tS);
-    const values = samples.flatMap((s) => TERMS.map((t) => s.output.rollPid[t.key]));
+    // A float32 overflow in the core turns a term infinite; leaving it out keeps the rest of the chart.
+    const values = samples.flatMap((s) => TERMS.map((t) => s.output.rollPid[t.key])).filter(Number.isFinite);
     const lo = Math.min(0, ...values);
     const hi = Math.max(0, ...values);
     // A floor on the padding keeps an all-zero run (or no samples yet) from collapsing the axis.
@@ -93,17 +96,18 @@ export function PidChartView({ samples, events, durationS, controlDtS, width, ho
 
   const { times, x, y } = geometry;
   const keyStep = Math.max(1, Math.round(KEY_STEP_S / controlDtS));
-  const hovered = hover === null ? undefined : samples[hover];
+  const hoverIndex = useMemo(() => (hoverS === null ? null : nearestIndex(times, hoverS)), [times, hoverS]);
+  const hovered = hoverIndex === null ? undefined : samples[hoverIndex];
 
   const onPointerMove = (e: PointerEvent<SVGSVGElement>) => {
     const left = e.currentTarget.getBoundingClientRect().left;
-    onHover(nearestIndex(times, x.invert(e.clientX - left)));
+    onHover(x.invert(e.clientX - left));
   };
   const onKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
-    const next = crosshairKey(e.key, hover, samples.length, keyStep);
+    const next = crosshairKey(e.key, hoverIndex, samples.length, keyStep);
     if (next === undefined) return;
     e.preventDefault();
-    onHover(next);
+    onHover(next === null ? null : (samples[next]?.tS ?? null));
   };
 
   return (

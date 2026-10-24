@@ -111,3 +111,18 @@ it('still steps by one sample when the control period is longer than the 0.1 s k
   fireEvent.keyDown(svg, { key: 'ArrowRight' });
   expect(readout(container)).toBe('t = 0.500 s');
 });
+
+it('moves the readout under a still pointer as the run grows beneath it', () => {
+  const view = render(<PidChart samples={samples.slice(0, 11)} events={[]} durationS={1} controlDtS={CONTROL_DT_S} />);
+  act(() => resize?.([{ contentRect: { width: 600 } }]));
+  const svg = view.container.querySelector('svg');
+  if (!svg) throw new Error('chart not rendered');
+  svg.getBoundingClientRect = () => ({ left: 100 }) as DOMRect;
+
+  // The plot spans x = 48..584 for t = 0..1 s, so t = 0.4 s is 262.4 px into the svg.
+  fireEvent.pointerMove(svg, { clientX: 100 + 262.4 });
+  expect(readout(view.container)).toBe('t = 0.100 s');
+
+  view.rerender(chart);
+  expect(readout(view.container)).toBe('t = 0.400 s');
+});

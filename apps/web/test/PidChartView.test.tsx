@@ -23,7 +23,7 @@ const retune = (tick: number, kp: number): AxisEventAt => ({
 // The plot spans x = 48..584 for t = 0..4 s.
 const xAt = (tS: number) => 48 + (536 * tS) / DURATION_S;
 
-const render = ({ hover = null, events = [], data = samples }: { hover?: number | null; events?: AxisEventAt[]; data?: AxisSample[] } = {}) =>
+const render = ({ hoverS = null, events = [], data = samples }: { hoverS?: number | null; events?: AxisEventAt[]; data?: AxisSample[] } = {}) =>
   renderToStaticMarkup(
     <PidChartView
       samples={data}
@@ -31,7 +31,7 @@ const render = ({ hover = null, events = [], data = samples }: { hover?: number 
       durationS={DURATION_S}
       controlDtS={CONTROL_DT_S}
       width={600}
-      hover={hover}
+      hoverS={hoverS}
       onHover={() => {}}
     />,
   );
@@ -73,6 +73,15 @@ it('marks each tick with a params event once, at tick * controlDtS, and ignores 
   expect(markers.map((m) => Number(m[1]))).toEqual([xAt(0.5), xAt(2)]);
   expect(markers.every((m) => m[1] === m[2])).toBe(true);
   expect(html).toContain('with 2 gain changes marked');
+  expect(render({ events: [retune(1, 0.3)] })).toContain('with 1 gain change marked');
+});
+
+it('leaves an infinite term out of the y axis, so the rest of the chart still draws', () => {
+  const data = samples.map((s, k) => (k === 3 ? { ...s, output: { ...s.output, rollPid: { ...s.output.rollPid, p: -Infinity } } } : s));
+  const html = render({ data });
+  expect(html).toContain('>0<');
+  expect(path(html, 'i')).not.toMatch(/NaN|Infinity/);
+  expect(path(html, 'd')).not.toMatch(/NaN|Infinity/);
 });
 
 it('draws axes and empty paths before the first tick', () => {
@@ -106,7 +115,7 @@ it('shows no readout without hover', () => {
 });
 
 it('shows every term at the hovered sample, signed, on the side with room', () => {
-  const left = render({ hover: 1 });
+  const left = render({ hoverS: 0.5 });
   expect(left).toContain('t = 0.500 s');
   expect(left).toContain('<strong>-0.100</strong> P');
   expect(left).toContain('<strong>+0.010</strong> I');
@@ -115,5 +124,5 @@ it('shows every term at the hovered sample, signed, on the side with room', () =
   expect(left.match(/class="dot series-/g)).toHaveLength(3);
 
   // t = 2 s is past the middle of the 4 s axis.
-  expect(render({ hover: 4 })).toMatch(/class="tooltip"[^>]*style="right:/);
+  expect(render({ hoverS: 2 })).toMatch(/class="tooltip"[^>]*style="right:/);
 });
