@@ -72,9 +72,17 @@ export function PidChartView({ samples, events, durationS, controlDtS, width, ho
   const geometry = useMemo(() => {
     const times = samples.map((s) => s.tS);
     // A float32 overflow in the core turns a term infinite; leaving it out keeps the rest of the chart.
-    const values = samples.flatMap((s) => TERMS.map((t) => s.output.rollPid[t.key])).filter(Number.isFinite);
-    const lo = Math.min(0, ...values);
-    const hi = Math.max(0, ...values);
+    // A loop, not Math.min(...values): a long run has more values than a call takes arguments.
+    let lo = 0;
+    let hi = 0;
+    for (const s of samples) {
+      for (const t of TERMS) {
+        const v = s.output.rollPid[t.key];
+        if (!Number.isFinite(v)) continue;
+        lo = Math.min(lo, v);
+        hi = Math.max(hi, v);
+      }
+    }
     // A floor on the padding keeps an all-zero run (or no samples yet) from collapsing the axis.
     const pad = Math.max(0.1 * (hi - lo), 0.01);
     const x = linearScale([0, durationS], [MARGIN.left, width - MARGIN.right]);

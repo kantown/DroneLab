@@ -24,12 +24,16 @@ export function niceTicks(min: number, max: number, approxCount: number): number
   const span = max - min;
   if (!(span > 0) || approxCount < 1) return [min];
   const step = niceStep(span / approxCount);
+  const first = Math.ceil(min / step);
+  const last = Math.floor(max / step + 1e-9);
   // Rounding to the step's decimals turns 3 * 0.1 = 0.30000000000000004 back into 0.3, and -0 into 0.
   const decimals = Math.max(0, -Math.floor(Math.log10(step)));
+  // Past 2^52 steps from 0 neighbouring multiples of the step round to the same double, so i++ would
+  // stop moving, and toFixed takes at most 100 decimals: a span that small next to its values (or that
+  // small at all) gets just its ends.
+  if (!(Math.max(Math.abs(first), Math.abs(last)) < 2 ** 52 && decimals <= 100)) return [min, max];
   const ticks: number[] = [];
-  for (let i = Math.ceil(min / step); i <= Math.floor(max / step + 1e-9); i++) {
-    ticks.push(Number((i * step).toFixed(decimals)));
-  }
+  for (let i = first; i <= last; i++) ticks.push(Number((i * step).toFixed(decimals)));
   return ticks;
 }
 
@@ -88,8 +92,10 @@ export function nearestIndex(sorted: readonly number[], value: number): number {
   return Math.abs((sorted[hi] ?? 0) - value) < Math.abs((sorted[lo] ?? 0) - value) ? hi : lo;
 }
 
+// An n under 1, as from a controller slower than the table's interval, keeps every item.
 export function everyNth<T>(items: readonly T[], n: number): T[] {
-  return items.filter((_, i) => i % n === 0);
+  const step = Math.max(1, n);
+  return items.filter((_, i) => i % step === 0);
 }
 
 // Arrow keys move the crosshair by `step` samples, Home/End jump to the ends, Escape hides it.

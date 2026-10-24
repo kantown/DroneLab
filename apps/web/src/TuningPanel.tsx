@@ -39,7 +39,8 @@ interface Drafts {
   text: Partial<Record<Gain, string>>;
 }
 
-export function TuningPanel({ live, defaults }: { live: LiveAxisSim; defaults: FlightParams }) {
+// replaying: Reset then plays the recording again rather than keeping the gains.
+export function TuningPanel({ live, defaults, replaying = false }: { live: LiveAxisSim; defaults: FlightParams; replaying?: boolean }) {
   const id = useId();
   const [drafts, setDrafts] = useState<Drafts | null>(null);
   const { params, done } = live;
@@ -124,7 +125,7 @@ export function TuningPanel({ live, defaults }: { live: LiveAxisSim; defaults: F
         </button>
         <p className="tuning-hint">
           {done
-            ? 'The run has ended; Reset starts over with these gains.'
+            ? `The run has ended; ${replaying ? 'Reset replays the recording.' : 'Reset starts over with these gains.'}`
             : 'Press Enter or leave the field to apply at the next controller tick; Esc reverts.'}
         </p>
       </fieldset>
