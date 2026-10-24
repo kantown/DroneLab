@@ -3,6 +3,7 @@ node_modules/
 dist/
 build/
 coverage/
+packages/flight-wasm/wasm/
 *.tsbuildinfo
 .vite/
 

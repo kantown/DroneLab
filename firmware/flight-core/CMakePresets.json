@@ -13,7 +13,8 @@
       "binaryDir": "${sourceDir}/build/wasm",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "FLIGHT_CORE_REQUIRE_EMSCRIPTEN": "ON"
+        "FLIGHT_CORE_REQUIRE_EMSCRIPTEN": "ON",
+        "FLIGHT_CORE_WASM_OUT_DIR": "${sourceDir}/../../packages/flight-wasm/wasm"
       }
     }
   ],

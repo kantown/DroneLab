@@ -1,11 +1,22 @@
 {
   "name": "dronelab",
   "private": true,
+  "type": "module",
   "packageManager": "pnpm@12.15.0",
   "scripts": {
-    "check": "pnpm fc-test && pnpm wasm",
+    "check": "pnpm lint && pnpm typecheck && pnpm fc-test && pnpm wasm && vitest run",
     "test": "pnpm check",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
     "fc-test": "cd firmware/flight-core && cmake --preset native && cmake --build --preset native && ctest --preset native",
     "wasm": "cd firmware/flight-core && emcmake cmake --preset wasm && cmake --build --preset wasm && ctest --preset wasm"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.5",
+    "eslint": "^10.13.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.72.0",
+    "vitest": "^5.0.5"
   }
 }
