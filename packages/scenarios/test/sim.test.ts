@@ -174,6 +174,7 @@ describe('createAxisSim', () => {
       /flight must be finite/,
     ]),
     ['a non-finite base throttle', { kind: 'params', flight: { ...scenario.flight, baseThrottle: Number.POSITIVE_INFINITY } }, /flight must be finite/],
+    ['a kp that overflows float32', { kind: 'params', flight: { ...scenario.flight, roll: { ...scenario.flight.roll, kp: 1e39 } } }, /flight must be finite as float32/],
     ['an unknown kind', { kind: 'gust' } as unknown as AxisEvent, /unknown kind gust/],
   ])('rejects %s, live or scheduled, without applying it', (_, event, message) => {
     const rec = recordingCore();

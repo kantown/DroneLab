@@ -1,0 +1,263 @@
+// @vitest-environment happy-dom
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+
+import { createFlightCore, type FlightCore } from '@dronelab/flight-wasm';
+import { rollRecovery } from '@dronelab/scenarios';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { formatSigned } from '../src/chart';
+import { keepTunedGains, parseGain, TuningPanel } from '../src/TuningPanel';
+import { useAxisSim, type LiveAxisSim } from '../src/useAxisSim';
+
+const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
+const DEG = 180 / Math.PI;
+const { roll } = rollRecovery.flight;
+
+let current: LiveAxisSim | null = null;
+const live = () => {
+  if (!current) throw new Error('no live sim');
+  return current;
+};
+
+function Tuned({ core }: { core: FlightCore }) {
+  current = useAxisSim(rollRecovery, core).live;
+  return current && <TuningPanel live={current} defaults={rollRecovery.flight} />;
+}
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  current = null;
+});
+
+const gain = (name: string) => screen.getByLabelText(new RegExp(`^${name} `)) as HTMLInputElement;
+const type = (input: HTMLInputElement, text: string) => fireEvent.change(input, { target: { value: text } });
+const press = (input: HTMLInputElement, key: string) => fireEvent.keyDown(input, { key });
+const readout = () =>
+  Object.fromEntries([...document.querySelectorAll('.readout dt')].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]));
+
+// A run in progress: ticks 0..4 have run, tick 5 is next.
+async function renderRunning() {
+  render(<Tuned core={await createFlightCore(wasm)} />);
+  act(() => live().step(5));
+  return { kp: gain('kp'), ki: gain('ki'), kd: gain('kd') };
+}
+
+describe('parseGain', () => {
+  it('reads plain, leading-plus and exponent forms', () => {
+    expect(['0.3', '.5', '3.', '+1', '1e-3', ' 2 ', '0'].map(parseGain)).toEqual([0.3, 0.5, 3, 1, 0.001, 2, 0]);
+  });
+
+  it('rejects a value the core cannot hold as a finite float32', () => {
+    expect(parseGain('3e38')).toBe(3e38);
+    expect(parseGain('1e39')).toBeNull();
+  });
+});
+
+it("shows the run's gains, and the roll and P, I, D of the latest tick", async () => {
+  const { kp, ki, kd } = await renderRunning();
+  expect([kp.value, ki.value, kd.value]).toEqual(['0.26', '0', '0.0365']);
+
+  const last = live().samples[4];
+  if (!last) throw new Error('no sample at tick 4');
+  expect(screen.getByRole('heading', { name: 'Roll at t = 0.008 s' })).toBeTruthy();
+  expect(readout()).toEqual({
+    Actual: `${formatSigned(last.rollRad * DEG, 2)}°`,
+    Target: '0.00°',
+    P: formatSigned(last.output.rollPid.p, 3),
+    I: '0.000',
+    D: formatSigned(last.output.rollPid.d, 3),
+  });
+  expect(readout()).toMatchObject({ Actual: expect.stringMatching(/^\+19\.\d\d°$/), P: expect.stringMatching(/^-0\.\d{3}$/) });
+});
+
+it('has no values to show before the first tick', async () => {
+  render(<Tuned core={await createFlightCore(wasm)} />);
+  expect(screen.getByRole('heading', { name: 'Roll before the first tick' })).toBeTruthy();
+  expect(Object.values(readout())).toEqual(['–', '–', '–', '–', '–']);
+});
+
+it('applies a valid gain on Enter at the next controller tick, keeping every other param', async () => {
+  const { kp, kd } = await renderRunning();
+  type(kp, '0.3');
+  expect(live().events).toEqual([]);
+
+  press(kp, 'Enter');
+  const flight = { ...rollRecovery.flight, roll: { ...roll, kp: 0.3 } };
+  expect(live().events).toEqual([{ tick: 5, event: { kind: 'params', flight } }]);
+  expect(live().params).toEqual(flight);
+  expect([kp.value, kd.value]).toEqual(['0.3', '0.0365']);
+
+  act(() => live().step(1));
+  const tuned = live().samples[5];
+  expect(tuned?.output.rollPid.p).toBeCloseTo(0.3 * (Number(tuned?.targetRollRad) - Number(tuned?.rollRad)), 5);
+});
+
+it('applies on leaving the field, on top of the gains applied before', async () => {
+  const { kp, kd } = await renderRunning();
+  type(kp, '0.3');
+  press(kp, 'Enter');
+  act(() => live().step(2));
+  type(kd, '5e-2');
+  fireEvent.blur(kd);
+
+  expect(live().params).toEqual({ ...rollRecovery.flight, roll: { ...roll, kp: 0.3, kd: 0.05 } });
+  expect(live().events.map((e) => e.tick)).toEqual([5, 7]);
+});
+
+it('keeps a draft across ticks until it is applied', async () => {
+  const { kp } = await renderRunning();
+  type(kp, '0.3');
+  act(() => live().step(3));
+  expect(kp.value).toBe('0.3');
+
+  press(kp, 'Enter');
+  expect(live().events.map((e) => e.tick)).toEqual([8]);
+});
+
+it.each(['', '  ', 'abc', '.', '-0.1', '0x1', '1,5', '1e39', '1e999', 'Infinity', 'NaN'])(
+  'never applies %j and marks it invalid',
+  async (text) => {
+    const { kp } = await renderRunning();
+    type(kp, text);
+    press(kp, 'Enter');
+    fireEvent.blur(kp);
+
+    expect(live().events).toEqual([]);
+    expect(live().params.roll.kp).toBe(roll.kp);
+    expect(kp.value).toBe(text);
+    expect(kp.getAttribute('aria-invalid')).toBe('true');
+    expect(document.getElementById(kp.getAttribute('aria-describedby') ?? '')?.textContent).toContain('Enter a number ≥ 0');
+
+    act(() => live().step(1));
+    expect(live().samples[5]?.output.rollPid.p).toBeCloseTo(roll.kp * -Number(live().samples[5]?.rollRad), 5);
+  },
+);
+
+it('clears the invalid mark once the text is a valid gain again', async () => {
+  const { kp } = await renderRunning();
+  type(kp, 'abc');
+  type(kp, '0.3');
+  expect(kp.getAttribute('aria-invalid')).toBe('false');
+  expect(kp.hasAttribute('aria-describedby')).toBe(false);
+});
+
+it('logs nothing for an unchanged value, and Escape reverts a draft', async () => {
+  const { kp } = await renderRunning();
+  type(kp, '0.260');
+  press(kp, 'Enter');
+  expect(live().events).toEqual([]);
+  expect(kp.value).toBe('0.26');
+
+  type(kp, 'abc');
+  press(kp, 'Escape');
+  expect(kp.value).toBe('0.26');
+  expect(kp.getAttribute('aria-invalid')).toBe('false');
+});
+
+it('disables the gains once the run is done and applies nothing left over', async () => {
+  const { kp, ki, kd } = await renderRunning();
+  type(kp, '0.3');
+  act(() => live().step(Number.POSITIVE_INFINITY));
+
+  expect([kp, ki, kd].map((input) => input.disabled)).toEqual([true, true, true]);
+  expect(screen.getByText('The run has ended; Reset starts over with these gains.')).toBeTruthy();
+  // A browser blurs a focused field when it gets disabled; React reports a throwing handler instead
+  // of rethrowing it.
+  const reported = vi.spyOn(console, 'error');
+  press(kp, 'Enter');
+  fireEvent.blur(kp);
+  expect(reported).not.toHaveBeenCalled();
+  expect(live().events).toEqual([]);
+});
+
+it("shows the scenario's gains again after a reset", async () => {
+  const { kp, kd } = await renderRunning();
+  type(kp, '0.3');
+  press(kp, 'Enter');
+  type(kd, 'abc');
+  act(() => live().step(Number.POSITIVE_INFINITY));
+
+  act(() => live().reset());
+  expect([kp.value, kd.value]).toEqual(['0.26', '0.0365']);
+  expect(kd.getAttribute('aria-invalid')).toBe('false');
+  expect(kp.disabled).toBe(false);
+  expect(screen.getByRole('heading', { name: 'Roll before the first tick' })).toBeTruthy();
+});
+
+it('restores the scenario gains at the next tick, and offers it only once they differ', async () => {
+  const { kp } = await renderRunning();
+  const restore = screen.getByRole<HTMLButtonElement>('button', { name: 'Scenario gains' });
+  expect(restore.disabled).toBe(true);
+
+  type(kp, '0.5');
+  press(kp, 'Enter');
+  expect(restore.disabled).toBe(false);
+
+  fireEvent.click(restore);
+  expect(live().params).toEqual(rollRecovery.flight);
+  expect(live().events.at(-1)).toEqual({ tick: 5, event: { kind: 'params', flight: rollRecovery.flight } });
+  expect([kp.value, restore.disabled]).toEqual(['0.26', true]);
+
+  type(kp, '0.5');
+  press(kp, 'Enter');
+  act(() => live().step(Number.POSITIVE_INFINITY));
+  expect(restore.disabled).toBe(true);
+});
+
+describe('keepTunedGains', () => {
+  it('hands a reset nothing while the run kept the scenario gains', async () => {
+    await renderRunning();
+    act(() => live().apply({ kind: 'disturb', deltaRollRad: 0.1, deltaRollRateRadS: 0 }));
+    expect(keepTunedGains(live(), rollRecovery.flight)).toEqual([]);
+  });
+
+  it('hands a reset nothing once the gains are back to the scenario ones', async () => {
+    const { kp } = await renderRunning();
+    type(kp, '0.5');
+    press(kp, 'Enter');
+    fireEvent.click(screen.getByRole('button', { name: 'Scenario gains' }));
+    expect(keepTunedGains(live(), rollRecovery.flight)).toEqual([]);
+  });
+
+  it('starts the reset run with the gains in effect, so a retune survives Reset', async () => {
+    const { kp } = await renderRunning();
+    type(kp, '0.5');
+    press(kp, 'Enter');
+    type(kp, '0.4');
+    press(kp, 'Enter');
+    const flight = { ...rollRecovery.flight, roll: { ...roll, kp: 0.4 } };
+    expect(keepTunedGains(live(), rollRecovery.flight)).toEqual([{ tick: 0, event: { kind: 'params', flight } }]);
+
+    act(() => live().reset(keepTunedGains(live(), rollRecovery.flight)));
+    expect([live().tick, live().params, kp.value]).toEqual([0, flight, '0.4']);
+  });
+});
+
+it.each(['ki', 'kd'])('offers the scenario gains after a %s-only retune', async (name) => {
+  await renderRunning();
+  const input = gain(name);
+  type(input, '0.05');
+  press(input, 'Enter');
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Scenario gains' }).disabled).toBe(false);
+});
+
+it('drops a gain committed in the gap between the last tick and the render that disables the field', async () => {
+  await renderRunning();
+  // What the panel holds when the last playback frame has ended the sim but React has not rendered it.
+  const stale: LiveAxisSim = {
+    ...live(),
+    apply: () => {
+      throw new Error('the run ended at tick 5000');
+    },
+  };
+  cleanup();
+  render(<TuningPanel live={stale} defaults={rollRecovery.flight} />);
+  const reported = vi.spyOn(console, 'error');
+
+  type(gain('kp'), '0.5');
+  expect(() => press(gain('kp'), 'Enter')).not.toThrow();
+  expect(reported).not.toHaveBeenCalled();
+});

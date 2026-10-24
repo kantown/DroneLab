@@ -1,3 +1,4 @@
+import type { AxisEventAt } from '@dronelab/scenarios';
 import { useEffect, useState } from 'react';
 
 import { advanceClock } from './clock';
@@ -17,7 +18,12 @@ export interface TimelineControls {
 
 // Plays from the moment a sim is live. Frames only decide how many ticks run between renders; the
 // ticks themselves are the same at any speed.
-export function useTimeline(live: LiveAxisSim | null, controlDtS: number): TimelineControls {
+// restartSchedule: what Reset hands the new run, e.g. the gains tuned in the run being reset.
+export function useTimeline(
+  live: LiveAxisSim | null,
+  controlDtS: number,
+  restartSchedule?: (live: LiveAxisSim) => readonly AxisEventAt[],
+): TimelineControls {
   const [wantPlay, setWantPlay] = useState(true);
   const [speed, setSpeed] = useState(1);
   const done = live?.done ?? false;
@@ -57,7 +63,7 @@ export function useTimeline(live: LiveAxisSim | null, controlDtS: number): Timel
     },
     reset() {
       setWantPlay(false);
-      live?.reset();
+      live?.reset(restartSchedule?.(live));
     },
     runToEnd() {
       setWantPlay(false);

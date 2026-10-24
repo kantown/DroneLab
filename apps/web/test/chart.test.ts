@@ -4,6 +4,7 @@ import {
   crosshairKey,
   everyNth,
   formatDeg,
+  formatSigned,
   growPath,
   linePath,
   linearScale,
@@ -170,5 +171,16 @@ describe('formatDeg', () => {
     expect(formatDeg(-0.001, 2)).toBe('0.00°');
     expect(formatDeg(-0)).toBe('0°');
     expect(formatDeg(1.234, 2)).toBe('1.23°');
+  });
+});
+
+describe('formatSigned', () => {
+  it('signs both directions and leaves a value that rounds to zero unsigned', () => {
+    expect(formatSigned(3.2, 1)).toBe('+3.2');
+    expect(formatSigned(-0.3449, 2)).toBe('-0.34');
+    expect(formatSigned(0, 2)).toBe('0.00');
+    expect(formatSigned(-0.0004, 3)).toBe('0.000');
+    expect(formatSigned(0.0004, 3)).toBe('0.000');
+    expect(formatSigned(-0, 0)).toBe('0');
   });
 });

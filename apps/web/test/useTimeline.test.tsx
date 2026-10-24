@@ -227,3 +227,25 @@ it('cancels the pending frame on unmount', async () => {
   unmount();
   expect(frames.pending).toBe(0);
 });
+
+it('hands Reset the schedule the caller builds from the run being reset', async () => {
+  const core = await createFlightCore(wasm);
+  const kick = { kind: 'disturb' as const, deltaRollRad: 0.1, deltaRollRateRadS: 0 };
+  const seen: number[] = [];
+  const view = renderHook(() => {
+    const { live } = useAxisSim(rollRecovery, core);
+    return {
+      live,
+      timeline: useTimeline(live, DT, (from) => {
+        seen.push(from.tick);
+        return [{ tick: 0, event: kick }];
+      }),
+    };
+  });
+  act(() => view.result.current.timeline.step());
+  act(() => view.result.current.timeline.step());
+
+  act(() => view.result.current.timeline.reset());
+  expect(seen).toEqual([2]);
+  expect(view.result.current.live).toMatchObject({ tick: 0, events: [{ tick: 0, event: kick }] });
+});

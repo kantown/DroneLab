@@ -192,9 +192,10 @@ function checkEvent(event: AxisEvent, what: string) {
   }
 }
 
+// The core holds params as float32, where a double past ~3.4e38 is already Infinity.
 function checkParams(flight: FlightParams, what: string) {
   const { kp, ki, kd, iLimit, outLimit } = flight.roll;
-  if (![kp, ki, kd, iLimit, outLimit, flight.baseThrottle].every(Number.isFinite)) {
-    throw new Error(`${what} must be finite`);
+  if (![kp, ki, kd, iLimit, outLimit, flight.baseThrottle].every((v) => Number.isFinite(Math.fround(v)))) {
+    throw new Error(`${what} must be finite as float32`);
   }
 }

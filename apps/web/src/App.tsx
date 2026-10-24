@@ -4,8 +4,10 @@ import { evaluateAxisRun, rollRecovery, type AxisScenario } from '@dronelab/scen
 import { useEffect, useMemo, useState } from 'react';
 
 import { everyNth, formatDeg } from './chart';
+import { PidChart, PidTable } from './PidChart';
 import { RollChart } from './RollChart';
 import { RunProgress, Timeline } from './Timeline';
+import { keepTunedGains, TuningPanel } from './TuningPanel';
 import { useAxisSim } from './useAxisSim';
 import { useTimeline } from './useTimeline';
 
@@ -29,7 +31,7 @@ export function App({ scenario = rollRecovery }: { scenario?: AxisScenario }) {
   const { live, error: simError } = useAxisSim(scenario, core);
   const error = loadError ?? simError;
   const s = scenario;
-  const timeline = useTimeline(live, s.controlDtS);
+  const timeline = useTimeline(live, s.controlDtS, (from) => keepTunedGains(from, s.flight));
 
   const verdict = useMemo(() => (live?.done ? evaluateAxisRun(live.samples, s.criteria) : null), [live, s.criteria]);
   const tableEvery = Math.round(TABLE_EVERY_S / s.controlDtS);
@@ -73,6 +75,9 @@ export function App({ scenario = rollRecovery }: { scenario?: AxisScenario }) {
               </li>
             </ul>
             <RollChart samples={live.samples} scenario={s} />
+            <PidChart samples={live.samples} events={live.events} durationS={s.durationS} controlDtS={s.controlDtS} />
+            <TuningPanel live={live} defaults={s.flight} />
+            <PidTable samples={live.samples} controlDtS={s.controlDtS} />
             <details>
               <summary>Table (every {TABLE_EVERY_S} s)</summary>
               <table>

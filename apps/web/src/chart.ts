@@ -115,3 +115,10 @@ export function formatDeg(deg: number, digits = 0): string {
   const text = deg.toFixed(digits);
   return `${/^-0(\.0+)?$/.test(text) ? text.slice(1) : text}°`;
 }
+
+// Always signed, as in the spec's controller readout (+3.20, -0.34), except a value that rounds to 0.
+export function formatSigned(value: number, digits: number): string {
+  const text = Math.abs(value).toFixed(digits);
+  if (/^0(\.0+)?$/.test(text)) return text;
+  return `${value < 0 ? '-' : '+'}${text}`;
+}
