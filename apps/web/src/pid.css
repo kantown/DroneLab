@@ -158,6 +158,27 @@
   color: var(--critical);
 }
 
+.restore-gains {
+  min-height: 32px;
+  margin-top: 12px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--page);
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.restore-gains:hover:not(:disabled) {
+  border-color: var(--axis);
+}
+
+.restore-gains:disabled {
+  color: var(--text-muted);
+  cursor: default;
+}
+
 .tuning-hint {
   margin: 8px 0 0;
   color: var(--text-muted);

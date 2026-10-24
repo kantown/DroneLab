@@ -67,7 +67,7 @@ it('runs the scenario to the end and shows Pass with a table row every 0.1 s', a
   expect(rows[1]?.firstElementChild?.textContent).toBe('0.1');
 });
 
-it('retunes the running loop from the gains panel', async () => {
+it('retunes the running loop from the gains panel and keeps the retune through Reset', async () => {
   serveWasm(200);
   render(<App />);
   fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
@@ -84,6 +84,10 @@ it('retunes the running loop from the gains panel', async () => {
   fireEvent.click(button('Run to end'));
   expect(kp.disabled).toBe(true);
   expect(kp.value).toBe('0.52');
+
+  fireEvent.click(button('Reset'));
+  fireEvent.click(button('Step 2 ms'));
+  expect([kp.value, readoutP()]).toEqual(['0.52', '-0.182']);
 });
 
 it('shows the P, I, D table under the roll chart', async () => {

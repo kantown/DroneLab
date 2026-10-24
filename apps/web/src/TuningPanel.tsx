@@ -1,4 +1,5 @@
 import type { FlightParams } from '@dronelab/flight-wasm';
+import type { AxisEventAt } from '@dronelab/scenarios';
 import { useId, useState, type KeyboardEvent } from 'react';
 
 import { formatSigned } from './chart';
@@ -23,6 +24,14 @@ export function parseGain(text: string): number | null {
   return Number.isFinite(Math.fround(value)) ? value : null;
 }
 
+// Reset keeps the gains tuned in the run, so tune, reset and watch the recovery again is one loop.
+export function keepTunedGains(live: LiveAxisSim): AxisEventAt[] {
+  return live.events.some((e) => e.event.kind === 'params') ? [{ tick: 0, event: { kind: 'params', flight: live.params } }] : [];
+}
+
+const sameParams = (a: FlightParams, b: FlightParams) =>
+  a.baseThrottle === b.baseThrottle && (Object.keys(a.roll) as (keyof FlightParams['roll'])[]).every((k) => a.roll[k] === b.roll[k]);
+
 interface Drafts {
   // The params the drafts were typed over. Once the run's params change (another gain applied, or a
   // reset) the drafts are stale and the inputs show the run again.
@@ -30,7 +39,7 @@ interface Drafts {
   text: Partial<Record<Gain, string>>;
 }
 
-export function TuningPanel({ live }: { live: LiveAxisSim }) {
+export function TuningPanel({ live, defaults }: { live: LiveAxisSim; defaults: FlightParams }) {
   const id = useId();
   const [drafts, setDrafts] = useState<Drafts | null>(null);
   const { params, done } = live;
@@ -101,9 +110,17 @@ export function TuningPanel({ live }: { live: LiveAxisSim }) {
             );
           })}
         </div>
+        <button
+          type="button"
+          className="restore-gains"
+          disabled={done || sameParams(params, defaults)}
+          onClick={() => live.apply({ kind: 'params', flight: defaults })}
+        >
+          Scenario gains
+        </button>
         <p className="tuning-hint">
           {done
-            ? 'The run has ended; gains apply only while it runs.'
+            ? 'The run has ended; Reset starts over with these gains.'
             : 'Press Enter or leave the field to apply at the next controller tick; Esc reverts.'}
         </p>
       </fieldset>

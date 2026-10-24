@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { formatSigned } from '../src/chart';
-import { parseGain, TuningPanel } from '../src/TuningPanel';
+import { keepTunedGains, parseGain, TuningPanel } from '../src/TuningPanel';
 import { useAxisSim, type LiveAxisSim } from '../src/useAxisSim';
 
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
@@ -23,7 +23,7 @@ const live = () => {
 
 function Tuned({ core }: { core: FlightCore }) {
   current = useAxisSim(rollRecovery, core).live;
-  return current && <TuningPanel live={current} />;
+  return current && <TuningPanel live={current} defaults={rollRecovery.flight} />;
 }
 
 afterEach(() => {
@@ -163,7 +163,7 @@ it('disables the gains once the run is done and applies nothing left over', asyn
   act(() => live().step(Number.POSITIVE_INFINITY));
 
   expect([kp, ki, kd].map((input) => input.disabled)).toEqual([true, true, true]);
-  expect(screen.getByText('The run has ended; gains apply only while it runs.')).toBeTruthy();
+  expect(screen.getByText('The run has ended; Reset starts over with these gains.')).toBeTruthy();
   // A browser blurs a focused field when it gets disabled; React reports a throwing handler instead
   // of rethrowing it.
   const reported = vi.spyOn(console, 'error');
@@ -185,4 +185,45 @@ it("shows the scenario's gains again after a reset", async () => {
   expect(kd.getAttribute('aria-invalid')).toBe('false');
   expect(kp.disabled).toBe(false);
   expect(screen.getByRole('heading', { name: 'Roll before the first tick' })).toBeTruthy();
+});
+
+it('restores the scenario gains at the next tick, and offers it only once they differ', async () => {
+  const { kp } = await renderRunning();
+  const restore = screen.getByRole<HTMLButtonElement>('button', { name: 'Scenario gains' });
+  expect(restore.disabled).toBe(true);
+
+  type(kp, '0.5');
+  press(kp, 'Enter');
+  expect(restore.disabled).toBe(false);
+
+  fireEvent.click(restore);
+  expect(live().params).toEqual(rollRecovery.flight);
+  expect(live().events.at(-1)).toEqual({ tick: 5, event: { kind: 'params', flight: rollRecovery.flight } });
+  expect([kp.value, restore.disabled]).toEqual(['0.26', true]);
+
+  type(kp, '0.5');
+  press(kp, 'Enter');
+  act(() => live().step(Number.POSITIVE_INFINITY));
+  expect(restore.disabled).toBe(true);
+});
+
+describe('keepTunedGains', () => {
+  it('hands a reset nothing while the run kept the scenario gains', async () => {
+    await renderRunning();
+    act(() => live().apply({ kind: 'disturb', deltaRollRad: 0.1, deltaRollRateRadS: 0 }));
+    expect(keepTunedGains(live())).toEqual([]);
+  });
+
+  it("starts the reset run with the gains in effect, so a retune survives Reset", async () => {
+    const { kp } = await renderRunning();
+    type(kp, '0.5');
+    press(kp, 'Enter');
+    type(kp, '0.4');
+    press(kp, 'Enter');
+    const flight = { ...rollRecovery.flight, roll: { ...roll, kp: 0.4 } };
+    expect(keepTunedGains(live())).toEqual([{ tick: 0, event: { kind: 'params', flight } }]);
+
+    act(() => live().reset(keepTunedGains(live())));
+    expect([live().tick, live().params, kp.value]).toEqual([0, flight, '0.4']);
+  });
 });
