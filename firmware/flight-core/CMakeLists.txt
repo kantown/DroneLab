@@ -5,6 +5,10 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
+if(FLIGHT_CORE_REQUIRE_EMSCRIPTEN AND NOT EMSCRIPTEN)
+    message(FATAL_ERROR "wasm preset without the Emscripten toolchain: rm -rf build/wasm, then emcmake cmake --preset wasm")
+endif()
+
 add_library(flight_core STATIC src/pid.c)
 target_include_directories(flight_core PUBLIC include)
 target_compile_options(flight_core PRIVATE

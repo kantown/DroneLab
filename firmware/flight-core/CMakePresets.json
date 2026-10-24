@@ -12,7 +12,8 @@
       "name": "wasm",
       "binaryDir": "${sourceDir}/build/wasm",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release"
+        "CMAKE_BUILD_TYPE": "Release",
+        "FLIGHT_CORE_REQUIRE_EMSCRIPTEN": "ON"
       }
     }
   ],
