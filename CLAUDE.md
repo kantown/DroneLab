@@ -1,6 +1,6 @@
 # DroneLab
 
-Drone lab: SIL simulation → hardware diagnostics → HIL → real telemetry and replay. Spec: `docs/spec.md` (§21 decisions override the rest).
+Drone lab: SIL simulation → hardware diagnostics → HIL → real telemetry and replay. Spec: `docs/spec.md` (§21 decisions override the rest). Milestone plans: `docs/milestones/`.
 
 ## Stack
 - `apps/web` - TypeScript, React, Vite. `packages/*` - TS libs (protocol, physics, sim-sensors, telemetry, scenarios, flight-wasm). pnpm workspace, Vitest.
