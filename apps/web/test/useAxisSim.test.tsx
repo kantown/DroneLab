@@ -1,0 +1,108 @@
+// @vitest-environment happy-dom
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+
+import { createFlightCore, type FlightCore } from '@dronelab/flight-wasm';
+import { rollRecovery, runAxisScenario, type AxisEvent, type AxisScenario } from '@dronelab/scenarios';
+import { act, cleanup, renderHook } from '@testing-library/react';
+import { afterEach, expect, it } from 'vitest';
+
+import { useAxisSim } from '../src/useAxisSim';
+
+const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
+const kick: AxisEvent = { kind: 'disturb', deltaRollRad: 0.1, deltaRollRateRadS: 0 };
+const lastTick = rollRecovery.durationS / rollRecovery.controlDtS;
+
+afterEach(cleanup);
+
+async function renderLive(scenario: AxisScenario = rollRecovery) {
+  const core = await createFlightCore(wasm);
+  const view = renderHook(({ s, c }: { s: AxisScenario; c: FlightCore | null }) => useAxisSim(s, c), {
+    initialProps: { s: scenario, c: core },
+  });
+  const live = () => {
+    const current = view.result.current;
+    if (!current) throw new Error('no live sim');
+    return current;
+  };
+  return { ...view, core, live };
+}
+
+it('is null without a core and starts at tick 0 once one arrives', async () => {
+  const core = await createFlightCore(wasm);
+  const view = renderHook(({ c }: { c: FlightCore | null }) => useAxisSim(rollRecovery, c), {
+    initialProps: { c: null as FlightCore | null },
+  });
+  expect(view.result.current).toBeNull();
+
+  view.rerender({ c: core });
+  expect(view.result.current).toMatchObject({ tick: 0, done: false, samples: [], events: [], params: rollRecovery.flight });
+});
+
+it('steps up to the given number of ticks, publishing a new samples array each time', async () => {
+  const { live } = await renderLive();
+  const before = live().samples;
+
+  act(() => live().step(3));
+  expect(live().tick).toBe(3);
+  expect(live().samples.map((s) => s.tS)).toEqual([0, 1, 2].map((k) => k * rollRecovery.controlDtS));
+  expect(live().samples).not.toBe(before);
+
+  act(() => live().step(Number.POSITIVE_INFINITY));
+  expect(live()).toMatchObject({ tick: lastTick + 1, done: true });
+  act(() => live().step(1));
+  expect(live().samples).toHaveLength(lastTick + 1);
+});
+
+it('matches the batch run when stepped to the end', async () => {
+  const { live } = await renderLive();
+  act(() => live().step(Number.POSITIVE_INFINITY));
+  expect(live().samples).toEqual(runAxisScenario(rollRecovery, await createFlightCore(wasm)));
+});
+
+it('applies events to the live run and publishes them with the current params', async () => {
+  const { live } = await renderLive();
+  const flight = { ...rollRecovery.flight, roll: { ...rollRecovery.flight.roll, kp: 0.3 } };
+
+  act(() => live().step(2));
+  act(() => live().apply({ kind: 'params', flight }));
+  act(() => live().apply(kick));
+
+  expect(live().params).toEqual(flight);
+  expect(live().events).toEqual([
+    { tick: 2, event: { kind: 'params', flight } },
+    { tick: 2, event: kick },
+  ]);
+  expect(() => live().apply({ kind: 'disturb', deltaRollRad: Number.NaN, deltaRollRateRadS: 0 })).toThrow(/finite/);
+  expect(live().events).toHaveLength(2);
+});
+
+it('resets to tick 0 with an optional schedule, keeping step and apply stable', async () => {
+  const { live } = await renderLive();
+  const { step, apply } = live();
+  act(() => live().step(5));
+  act(() => live().apply(kick));
+
+  act(() => live().reset());
+  expect(live()).toMatchObject({ tick: 0, samples: [], events: [] });
+
+  act(() => live().reset([{ tick: 0, event: kick }]));
+  expect(live().events).toEqual([{ tick: 0, event: kick }]);
+
+  // A step function captured before the resets drives the new run, not the replaced one.
+  act(() => step(1));
+  expect(live().samples[0]?.rollRad).toBeCloseTo(rollRecovery.initial.rollRad + 0.1, 6);
+  expect(live().step).toBe(step);
+  expect(live().apply).toBe(apply);
+});
+
+it('starts a new run when the scenario changes', async () => {
+  const { live, rerender, core } = await renderLive();
+  act(() => live().step(5));
+
+  const kicked = { ...rollRecovery, initial: { rollRad: 0, rollRateRadS: 1 } };
+  rerender({ s: kicked, c: core });
+  expect(live().tick).toBe(0);
+  act(() => live().step(1));
+  expect(live().samples[0]).toMatchObject(kicked.initial);
+});

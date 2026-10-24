@@ -1,42 +1,39 @@
-import { createFlightCore } from '@dronelab/flight-wasm';
+import { createFlightCore, type FlightCore } from '@dronelab/flight-wasm';
 import wasmUrl from '@dronelab/flight-wasm/wasm/flight_core.wasm?url';
-import {
-  evaluateAxisRun,
-  rollRecovery,
-  runAxisScenario,
-  type AxisSample,
-  type AxisScenario,
-  type AxisVerdict,
-} from '@dronelab/scenarios';
-import { useEffect, useState } from 'react';
+import { evaluateAxisRun, rollRecovery, type AxisScenario } from '@dronelab/scenarios';
+import { useEffect, useMemo, useState } from 'react';
 
 import { everyNth, formatDeg } from './chart';
 import { RollChart } from './RollChart';
+import { useAxisSim } from './useAxisSim';
 
 const DEG = 180 / Math.PI;
 const TABLE_EVERY_S = 0.1;
 
-interface Run {
-  samples: AxisSample[];
-  verdict: AxisVerdict;
-}
-
-async function runScenario(scenario: AxisScenario): Promise<Run> {
+async function loadFlightCore(): Promise<FlightCore> {
   const response = await fetch(wasmUrl);
   if (!response.ok) throw new Error(`flight_core.wasm: HTTP ${response.status}`);
-  const samples = runAxisScenario(scenario, await createFlightCore(await response.arrayBuffer()));
-  return { samples, verdict: evaluateAxisRun(samples, scenario.criteria) };
+  return createFlightCore(await response.arrayBuffer());
 }
 
 export function App({ scenario = rollRecovery }: { scenario?: AxisScenario }) {
-  const [run, setRun] = useState<Run | null>(null);
+  const [core, setCore] = useState<FlightCore | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    runScenario(scenario).then(setRun, (e: unknown) => setError(String(e)));
-  }, [scenario]);
+    loadFlightCore().then(setCore, (e: unknown) => setError(String(e)));
+  }, []);
+
+  const live = useAxisSim(scenario, core);
+  useEffect(() => {
+    if (live && !live.done) live.step(Number.POSITIVE_INFINITY);
+  }, [live]);
 
   const s = scenario;
+  const run = useMemo(
+    () => (live?.done ? { samples: live.samples, verdict: evaluateAxisRun(live.samples, s.criteria) } : null),
+    [live, s.criteria],
+  );
   const tableEvery = Math.round(TABLE_EVERY_S / s.controlDtS);
 
   return (
