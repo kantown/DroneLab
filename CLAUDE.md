@@ -8,8 +8,8 @@ Drone lab: SIL simulation → hardware diagnostics → HIL → real telemetry an
 - Contracts: from M1 `packages/protocol/schema/` is the single source → codegen C headers + TS types + encode/decode. M0: one contract mirrored by hand in C and TS, guarded by a compatibility test.
 
 ## Commands
-- `pnpm dev` - web app
-- `pnpm check` - lint + typecheck + fast TS tests + C tests native and WASM
+- `pnpm dev` - build flight-core to WASM, then the web app dev server
+- `pnpm check` - lint + typecheck + C tests native and WASM + TS tests + web build
 - `pnpm test` - full suite incl. scenario tests
 - `pnpm wasm` - build flight-core to WASM (`packages/flight-wasm/wasm/`) and run its tests under node
 - `pnpm codegen` - regenerate contracts from schema (from M1)
