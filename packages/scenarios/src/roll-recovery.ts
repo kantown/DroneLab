@@ -1,0 +1,20 @@
+import type { AxisScenario } from './axis';
+
+const DEG = Math.PI / 180;
+
+export const rollRecovery: AxisScenario = {
+  name: 'roll recovery',
+  durationS: 10,
+  physicsDtS: 0.0005,
+  controlDtS: 0.002,
+  initial: { rollRad: 20 * DEG, rollRateRadS: 0 },
+  targetRollRad: 0,
+  axis: { maxThrustN: 8, armM: 0.12, inertiaKgM2: 0.005 },
+  flight: {
+    // Each unit of PID output gives 2 * 8 N * 0.12 m / 0.005 kg m^2 = 384 rad/s^2, so kp and kd
+    // place the closed-loop poles at wn = 10 rad/s, zeta = 0.7: kp = wn^2 / 384, kd = 2 zeta wn / 384.
+    roll: { kp: 0.26, ki: 0.05, kd: 0.0365, iLimit: 0.1, outLimit: 0.5 },
+    baseThrottle: 0.5,
+  },
+  criteria: { settledFromS: 5, maxSettledRollRad: 1 * DEG },
+};
