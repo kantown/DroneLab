@@ -13,8 +13,10 @@ export const rollRecovery: AxisScenario = {
   flight: {
     // Each unit of PID output gives 2 * 8 N * 0.12 m / 0.005 kg m^2 = 384 rad/s^2, so kp and kd
     // place the closed-loop poles at wn = 10 rad/s, zeta = 0.7: kp = wn^2 / 384, kd = 2 zeta wn / 384.
-    roll: { kp: 0.26, ki: 0.05, kd: 0.0365, iLimit: 0.1, outLimit: 0.5 },
+    // No integral term: the v0 model has no bias or disturbance to reject, and ki would only add a
+    // slow third pole near -ki / kp.
+    roll: { kp: 0.26, ki: 0, kd: 0.0365, iLimit: 0.1, outLimit: 0.5 },
     baseThrottle: 0.5,
   },
-  criteria: { settledFromS: 5, maxSettledRollRad: 1 * DEG },
+  criteria: { settledFromS: 5, maxSettledErrorRad: 1 * DEG },
 };

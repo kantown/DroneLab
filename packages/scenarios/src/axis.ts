@@ -3,7 +3,7 @@ import { stepAxis, type AxisParams, type AxisState } from '@dronelab/physics';
 
 export interface AxisCriteria {
   settledFromS: number;
-  maxSettledRollRad: number;
+  maxSettledErrorRad: number;
 }
 
 export interface AxisScenario {
@@ -41,9 +41,10 @@ export function runAxisScenario(scenario: AxisScenario, core: FlightCore): AxisS
   let state = scenario.initial;
   const samples: AxisSample[] = [];
 
-  for (let k = 0; k < controlSteps; k++) {
+  for (let k = 0; k <= controlSteps; k++) {
     const output = core.update(state, target, scenario.controlDtS);
     samples.push({ ...state, tS: k * scenario.controlDtS, targetRollRad: target.rollRad, output });
+    if (k === controlSteps) break;
 
     // Zero-order hold: the motors keep this command until the next controller tick.
     for (let i = 0; i < physicsPerControl; i++) {
@@ -60,7 +61,10 @@ export function evaluateAxisRun(samples: AxisSample[], criteria: AxisCriteria): 
     ['finite values', (s) => [s.rollRad, s.rollRateRadS, s.output.motorLeft, s.output.motorRight].every(Number.isFinite)],
     ['motors in [0, 1]', (s) => inUnit(s.output.motorLeft) && inUnit(s.output.motorRight)],
     ['no failsafe', (s) => s.output.flags === 0],
-    ['settled |roll|', (s) => s.tS < criteria.settledFromS || Math.abs(s.rollRad) < criteria.maxSettledRollRad],
+    [
+      'settled |roll - target|',
+      (s) => s.tS < criteria.settledFromS || Math.abs(s.rollRad - s.targetRollRad) < criteria.maxSettledErrorRad,
+    ],
   ];
 
   const failures = checks.flatMap(([name, ok]) => {
@@ -76,7 +80,9 @@ export function evaluateAxisRun(samples: AxisSample[], criteria: AxisCriteria): 
 
 function wholeRatio(a: number, b: number, what: string): number {
   const n = Math.round(a / b);
-  if (n < 1 || Math.abs(n * b - a) > 1e-9 * a) {
+  // Negated so that NaN anywhere (0 * Infinity, Infinity - Infinity) fails; a ratio below 1/2 rounds
+  // to 0 and misses the tolerance.
+  if (!(a > 0 && b > 0 && Math.abs(n * b - a) <= 1e-9 * a)) {
     throw new Error(`${what} must be a whole number, got ${a / b}`);
   }
   return n;
