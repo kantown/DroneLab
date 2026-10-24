@@ -4,7 +4,8 @@
   "type": "module",
   "packageManager": "pnpm@12.15.0",
   "scripts": {
-    "check": "pnpm lint && pnpm typecheck && pnpm fc-test && pnpm wasm && vitest run",
+    "dev": "pnpm wasm && pnpm --filter @dronelab/web dev",
+    "check": "pnpm lint && pnpm typecheck && pnpm fc-test && pnpm wasm && vitest run && pnpm --filter @dronelab/web build",
     "test": "pnpm check",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.headless.json",
