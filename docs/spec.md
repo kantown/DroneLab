@@ -1,42 +1,42 @@
 # DroneLab
 
-## 1. Cel projektu
+## 1. Project goal
 
-DroneLab ma być środowiskiem służącym do równoległego rozwijania i testowania:
+DroneLab is meant to be an environment for developing and testing, in parallel:
 
-- algorytmów flight controllera bez fizycznego drona,
-- firmware'u uruchomionego na prawdziwym mikrokontrolerze,
-- pojedynczych elementów hardware'u,
-- kompletnego systemu w trybie Hardware In The Loop,
-- późniejszych prawdziwych lotów poprzez telemetrię i replay danych.
+- flight controller algorithms without a physical drone,
+- firmware running on a real microcontroller,
+- individual hardware components,
+- the complete system in Hardware In The Loop mode,
+- later, real flights through telemetry and data replay.
 
-Podstawowym założeniem jest możliwość rozwijania dwóch niezależnych torów:
+The core assumption is that two independent tracks can be developed:
 
 ```text
-TOR SOFTWARE                         TOR HARDWARE
+SOFTWARE TRACK                       HARDWARE TRACK
 
-symulator fizyki                     testy MCU
+physics simulator                    MCU tests
       ↓                                  ↓
-symulowane sensory                   prawdziwe sensory
+simulated sensors                    real sensors
       ↓                                  ↓
-flight controller                    sterowniki / peryferia
+flight controller                    drivers / peripherals
       ↓                                  ↓
-symulowane silniki                   PWM / ESC / silniki
+simulated motors                     PWM / ESC / motors
       │                                  │
       └────────────── HIL ───────────────┘
                        ↓
-                 prawdziwy dron
+                   real drone
 ```
 
-Oba tory powinny używać tych samych kontraktów danych.
+Both tracks should use the same data contracts.
 
 ---
 
-# 2. Tryby działania
+# 2. Operating modes
 
 ## 2.1. Simulation / SIL
 
-Całość działa na komputerze.
+Everything runs on the computer.
 
 ```text
 Physics Engine
@@ -50,35 +50,35 @@ Motor Outputs
 Physics Engine
 ```
 
-Przeznaczenie:
+Purpose:
 
-- rozwój PID,
-- rozwój estimatorów orientacji,
-- testowanie mixera silników,
-- symulowanie awarii,
-- automatyczne testy regresji.
+- PID development,
+- attitude estimator development,
+- motor mixer testing,
+- failure simulation,
+- automated regression tests.
 
-Nie jest wymagany żaden hardware.
+No hardware is required.
 
 ---
 
 ## 2.2. Hardware Diagnostics
 
-Aplikacja komunikuje się z prawdziwym STM32, ale nie działa pełny flight controller.
+The application talks to a real STM32, but the full flight controller is not running.
 
-Powinna umożliwiać osobne testowanie:
+It should allow testing separately:
 
 - IMU,
 - PWM,
-- serw,
+- servos,
 - ESC,
 - GPIO,
-- timerów,
-- częstotliwości control loop,
+- timers,
+- control loop frequency,
 - UART/I²C/SPI,
-- później GPS, barometru itd.
+- later GPS, barometer, etc.
 
-Przykładowo:
+For example:
 
 ```text
 [ PWM test ]
@@ -89,7 +89,7 @@ Motor 2: [----------|-] 80%
 [STOP ALL]
 ```
 
-albo:
+or:
 
 ```text
 IMU
@@ -103,13 +103,13 @@ acc Y   -0.03 g
 acc Z    0.99 g
 ```
 
-Dzięki temu awarię hardware'u można diagnozować bez uruchamiania całego flight controllera.
+This way a hardware failure can be diagnosed without running the whole flight controller.
 
 ---
 
 ## 2.3. Hardware In The Loop
 
-Fizyka działa na komputerze, ale flight controller działa na prawdziwym STM32.
+Physics runs on the computer, but the flight controller runs on a real STM32.
 
 ```text
 Webapp
@@ -126,47 +126,47 @@ Webapp
 Physics Engine
 ```
 
-STM32 z punktu widzenia control loopa nie powinno wiedzieć, czy dane IMU pochodzą z:
+From the control loop's point of view, the STM32 should not know whether the IMU data comes from:
 
 ```text
 MPU6050
 ```
 
-czy:
+or:
 
 ```text
 DroneLab
 ```
 
-Zmienia się jedynie implementacja warstwy sprzętowej.
+Only the implementation of the hardware layer changes.
 
 ---
 
 ## 2.4. Real Telemetry
 
-Podczas prawdziwych testów DroneLab przestaje symulować świat i staje się ground station.
+During real tests DroneLab stops simulating the world and becomes a ground station.
 
-Wyświetlane dane:
+Displayed data:
 
-- pozycja,
-- wysokość,
+- position,
+- altitude,
 - roll/pitch/yaw,
 - gyro/accelerometer,
 - target attitude,
-- output każdego silnika,
+- output of each motor,
 - PID P/I/D,
-- częstotliwość control loop,
-- stan baterii,
-- błędy/failsafe,
+- control loop frequency,
+- battery state,
+- errors/failsafe,
 - GPS.
 
 ---
 
 ## 2.5. Replay
 
-Każdy test lub lot może zostać zapisany.
+Every test or flight can be recorded.
 
-Przykładowy rekord:
+Example record:
 
 ```text
 timestamp
@@ -182,17 +182,17 @@ battery
 flags
 ```
 
-Nagranie może zostać później:
+A recording can later be:
 
-- odtworzone wizualnie,
-- przepuszczone przez nową wersję flight controllera,
-- porównane z poprzednią wersją algorytmu.
+- played back visually,
+- fed through a new version of the flight controller,
+- compared with a previous version of the algorithm.
 
 ---
 
-# 3. Architektura software'u
+# 3. Software architecture
 
-Projekt powinien zostać rozdzielony na niezależne moduły.
+The project should be split into independent modules.
 
 ```text
 /apps
@@ -214,18 +214,18 @@ Projekt powinien zostać rozdzielony na niezależne moduły.
 
 ## flight-core
 
-Najważniejsza część.
+The most important part.
 
-Nie może zależeć bezpośrednio od:
+It must not depend directly on:
 
 - STM32,
 - Arduino,
 - MPU6050,
-- HAL STM32,
+- STM32 HAL,
 - UART,
-- Webapp.
+- the web app.
 
-Przykładowe API:
+Example API:
 
 ```c
 FlightOutput flight_update(
@@ -235,34 +235,34 @@ FlightOutput flight_update(
 );
 ```
 
-Ten sam kod powinien móc zostać skompilowany:
+The same code should compile:
 
 ```text
-dla STM32
-dla testów native na PC
-do WebAssembly dla webappki
+for STM32
+for native tests on a PC
+to WebAssembly for the web app
 ```
 
-To pozwala uniknąć sytuacji:
+This avoids the situation:
 
-> „symulator testował inny PID niż ten latający na dronie”.
+> "the simulator tested a different PID than the one flying on the drone".
 
 ---
 
 # 4. Physics Engine
 
-## v0 — jedna oś
+## v0 — single axis
 
-Pierwsza wersja nie symuluje całego drona.
+The first version does not simulate the whole drone.
 
-Stan:
+State:
 
 ```text
 angle
 angular_velocity
 ```
 
-Wejście:
+Input:
 
 ```text
 motor_left
@@ -281,13 +281,13 @@ angular velocity
 angle
 ```
 
-Pozwala testować PID roll.
+Allows testing the roll PID.
 
 ---
 
 ## v1 — rigid body 6DoF
 
-Stan:
+State:
 
 ```text
 position      x y z
@@ -297,7 +297,7 @@ orientation   quaternion
 angular rate  wx wy wz
 ```
 
-Nie używać Euler angles jako wewnętrznej reprezentacji orientacji.
+Do not use Euler angles as the internal representation of orientation.
 
 Euler:
 
@@ -307,13 +307,13 @@ pitch
 yaw
 ```
 
-służą głównie do UI.
+are mainly for the UI.
 
 ---
 
-## v2 — model napędu
+## v2 — propulsion model
 
-Każdy silnik posiada:
+Each motor has:
 
 ```text
 command
@@ -323,46 +323,46 @@ torque
 response time
 ```
 
-Uwzględniamy:
+We account for:
 
-- maksymalny ciąg,
-- czas reakcji silnika,
-- saturację,
-- różnice między silnikami.
+- maximum thrust,
+- motor response time,
+- saturation,
+- differences between motors.
 
 ---
 
 ## v3 — environment
 
-Stopniowo:
+Gradually:
 
 - gravity,
 - aerodynamic drag,
 - wind,
 - gusts,
 - ground collision,
-- ground effect opcjonalnie.
+- ground effect, optionally.
 
-Symulator nie musi być CFD.
+The simulator does not have to be CFD.
 
-Ma być wystarczająco dobry do testowania sterowania.
+It has to be good enough to test control.
 
 ---
 
 # 5. Sensor Simulator
 
-Pierwszy sensor:
+First sensor:
 
 ## IMU
 
-Symulowane:
+Simulated:
 
 ```text
 accelerometer x/y/z
 gyro x/y/z
 ```
 
-Później możliwość dodania:
+Later, the option to add:
 
 ```text
 noise
@@ -374,15 +374,15 @@ dropout
 outliers
 ```
 
-Przykładowy scenariusz:
+Example scenario:
 
 ```text
 gyro_bias_z = +2 deg/s
 ```
 
-i sprawdzenie, jak zachowuje się estimator.
+and checking how the estimator behaves.
 
-Później:
+Later:
 
 - barometer,
 - magnetometer,
@@ -393,9 +393,9 @@ Później:
 
 # 6. Scenarios
 
-Symulacja powinna być sterowana scenariuszami.
+The simulation should be driven by scenarios.
 
-Przykład:
+Example:
 
 ```text
 Scenario: Roll recovery
@@ -408,16 +408,16 @@ duration:          10 s
 wind:              none
 ```
 
-Warunki zaliczenia:
+Pass criteria:
 
 ```text
-|roll| < 2° po ustabilizowaniu
-brak oscylacji > określony limit
-brak NaN
+|roll| < 2° after settling
+no oscillation above a set limit
+no NaN
 motor outputs 0–100%
 ```
 
-Inne scenariusze:
+Other scenarios:
 
 ```text
 hover
@@ -435,35 +435,35 @@ control-loop jitter
 
 # 7. Fault Injection
 
-Powinna istnieć możliwość celowego psucia symulacji.
+It should be possible to break the simulation on purpose.
 
-Przykłady:
+Examples:
 
 ```text
-IMU freeze na 50 ms
+IMU freeze for 50 ms
 
 gyro:
-    +20°/s błędu
+    +20°/s error
 
 motor 3:
     max thrust = 70%
 
 control loop:
-    dt = losowe 1.8–3.5 ms
+    dt = random 1.8–3.5 ms
 
 GPS:
-    brak danych przez 2 s
+    no data for 2 s
 ```
 
-Fault injection powinien działać także automatycznie w testach.
+Fault injection should also work automatically in tests.
 
 ---
 
-# 8. Mapa
+# 8. Map
 
-Mapa nie powinna być częścią physics engine.
+The map should not be part of the physics engine.
 
-Physics engine operuje lokalnie:
+The physics engine works locally:
 
 ```text
 NED:
@@ -472,7 +472,7 @@ East
 Down
 ```
 
-Scenariusz posiada punkt początkowy:
+A scenario has a starting point:
 
 ```text
 latitude
@@ -480,27 +480,27 @@ longitude
 altitude
 ```
 
-DroneLab konwertuje lokalną pozycję:
+DroneLab converts the local position:
 
 ```text
 N/E/D
 ```
 
-na:
+to:
 
 ```text
 lat/lon/alt
 ```
 
-wyłącznie do wizualizacji.
+for visualization only.
 
-Dzięki temu symulator może działać całkowicie bez internetu i bez mapy.
+This way the simulator can run fully without internet and without a map.
 
 ---
 
 # 9. Map UI
 
-Pierwsza implementacja:
+First implementation:
 
 ```text
 MapLibre GL JS
@@ -508,18 +508,18 @@ MapLibre GL JS
 OpenFreeMap
 ```
 
-Mapa pokazuje:
+The map shows:
 
-- pozycję drona,
+- drone position,
 - heading,
-- ślad lotu,
+- flight track,
 - start,
-- waypointy,
+- waypoints,
 - target,
 - geofence,
-- planowaną trasę.
+- planned route.
 
-Przykład:
+Example:
 
 ```text
         waypoint
@@ -532,39 +532,39 @@ HOME ●───────▲ drone
                ● waypoint
 ```
 
-Można wybrać dowolne miejsce na świecie i uruchomić tam symulację.
+Any place in the world can be chosen to run the simulation there.
 
 ---
 
-# 10. Widok 3D
+# 10. 3D view
 
-Nie jest potrzebny w MVP.
+Not needed in the MVP.
 
-Docelowo dwa możliwe podejścia:
+Eventually, two possible approaches:
 
-### prosty
+### simple
 
 Three.js:
 
 ```text
 drone model
 +
-lokalny teren / grid
+local terrain / grid
 ```
 
-### geograficzny
+### geographic
 
-MapLibre 3D albo CesiumJS.
+MapLibre 3D or CesiumJS.
 
-Cesium traktować jako opcję późniejszą, jeśli rzeczywiście potrzebny będzie globalny teren 3D.
+Treat Cesium as a later option, if global 3D terrain is really needed.
 
-Nie uzależniać physics engine od renderera 3D.
+Do not make the physics engine depend on the 3D renderer.
 
 ---
 
-# 11. Panel Flight Controller
+# 11. Flight Controller panel
 
-UI powinno pokazywać:
+The UI should show:
 
 ```text
 ROLL
@@ -576,7 +576,7 @@ I: +0.02
 D: -0.11
 ```
 
-oraz wykresy:
+and charts:
 
 ```text
 actual roll
@@ -586,13 +586,13 @@ motor outputs
 PID output
 ```
 
-Parametry PID powinny być możliwe do zmiany w czasie symulacji.
+PID parameters should be adjustable while the simulation runs.
 
 ---
 
 # 12. Timeline
 
-Symulację można:
+The simulation can be:
 
 ```text
 ▶ Play
@@ -601,17 +601,17 @@ Symulację można:
 ⏪ Reset
 ```
 
-Step jest szczególnie ważny.
+Step is especially important.
 
-Przykładowo:
+For example:
 
 ```text
 1 step = 2 ms
 ```
 
-pozwala przeanalizować dokładnie pojedynczą iterację control loopa.
+lets you analyze a single control loop iteration exactly.
 
-Dodatkowo:
+Additionally:
 
 ```text
 0.1×
@@ -621,15 +621,15 @@ Dodatkowo:
 10×
 ```
 
-Symulacja nie musi działać w real time.
+The simulation does not have to run in real time.
 
-Testy automatyczne powinny działać tak szybko, jak pozwoli CPU.
+Automated tests should run as fast as the CPU allows.
 
 ---
 
 # 13. Hardware communication
 
-Warstwa transportowa musi być oddzielona od protokołu.
+The transport layer must be separate from the protocol.
 
 ```text
 Protocol
@@ -640,9 +640,9 @@ Protocol
    └── ReplayTransport
 ```
 
-Pierwsza implementacja może używać USB Serial.
+The first implementation can use USB Serial.
 
-Później lokalny bridge:
+Later, a local bridge:
 
 ```text
 Browser
@@ -654,18 +654,18 @@ STM32
 
 ---
 
-# 14. Protokół
+# 14. Protocol
 
-Nie wysyłać docelowo przypadkowego tekstu:
+Eventually, do not send ad-hoc text:
 
 ```text
 gyro x = 12
 gyro y = 14
 ```
 
-Potrzebujemy prawdziwego protokołu.
+We need a real protocol.
 
-Przykładowe komunikaty:
+Example messages:
 
 ```text
 HEARTBEAT
@@ -681,7 +681,7 @@ ARM
 DISARM
 ```
 
-Każdy frame powinien posiadać minimum:
+Every frame should have at least:
 
 ```text
 message type
@@ -691,19 +691,19 @@ payload
 checksum
 ```
 
-Na początku protokół może być prosty.
+The protocol can start simple.
 
-Ważniejsze jest ustalenie stabilnego kontraktu niż optymalizacja bajtów.
+A stable contract matters more than optimizing bytes.
 
 ---
 
 # 15. Hardware Test Mode
 
-STM32 powinno posiadać specjalny firmware diagnostyczny.
+The STM32 should have a dedicated diagnostic firmware.
 
-DroneLab wykrywa jego możliwości.
+DroneLab detects its capabilities.
 
-Przykładowo:
+For example:
 
 ```text
 Device: STM32F411
@@ -719,13 +719,13 @@ Device: STM32F411
 Control loop: 500 Hz
 ```
 
-Można osobno uruchamiać testy.
+Tests can be run separately.
 
 ---
 
 # 16. Safety
 
-Komendy sterujące rzeczywistym napędem muszą posiadać wyraźne rozróżnienie:
+Commands that drive the real propulsion must clearly distinguish:
 
 ```text
 SIMULATION
@@ -733,25 +733,25 @@ BENCH
 ARMED
 ```
 
-Połączenie aplikacji nie może automatycznie uzbrajać silników.
+Connecting the application must not arm the motors automatically.
 
-Domyślny stan:
+Default state:
 
 ```text
 DISARMED
 ```
 
-Utrata komunikacji:
+Loss of communication:
 
 ```text
 → DISARM
 ```
 
-Testy ESC/silników początkowo wykonywane bez śmigieł.
+ESC/motor tests are initially done without propellers.
 
 ---
 
-# 17. Proponowany stack
+# 17. Proposed stack
 
 Frontend:
 
@@ -761,24 +761,24 @@ React
 Vite
 ```
 
-Mapa:
+Map:
 
 ```text
 MapLibre GL JS
 OpenFreeMap
 ```
 
-Wizualizacje:
+Visualizations:
 
 ```text
 Canvas / SVG
-opcjonalnie Three.js
+optionally Three.js
 ```
 
 Physics:
 
 ```text
-TypeScript początkowo
+TypeScript initially
 ```
 
 Flight controller:
@@ -787,7 +787,7 @@ Flight controller:
 C/C++
 ```
 
-Docelowa integracja web:
+Target web integration:
 
 ```text
 C/C++ flight-core
@@ -801,11 +801,11 @@ Transport:
 
 ```text
 Web Serial
-lub
+or
 WebSocket bridge
 ```
 
-Testy:
+Tests:
 
 ```text
 Vitest / native C tests
@@ -815,30 +815,30 @@ Vitest / native C tests
 
 # 18. MVP
 
-Pierwsza wersja DroneLab nie potrzebuje jeszcze mapy 3D ani STM32.
+The first version of DroneLab does not need a 3D map or an STM32 yet.
 
-Powinna posiadać:
+It should have:
 
-1. symulację jednej osi,
-2. prosty PID,
+1. single-axis simulation,
+2. a simple PID,
 3. play/pause/reset,
-4. ręczne zakłócenie kąta,
-5. wykres target vs actual,
-6. podgląd P/I/D,
-7. zmianę parametrów PID,
-8. zapis przebiegu,
-9. deterministyczny simulation timestep.
+4. manual angle disturbance,
+5. a target vs actual chart,
+6. a P/I/D view,
+7. PID parameter changes,
+8. run recording,
+9. a deterministic simulation timestep.
 
-To już pozwoli testować pierwsze regulatory.
+This is already enough to test the first controllers.
 
 ---
 
-# 19. Kolejne milestone'y
+# 19. Next milestones
 
-## M0 — sandbox jednej osi
+## M0 — single-axis sandbox
 
 ```text
-physics + PID + wykres
+physics + PID + chart
 ```
 
 ## M1 — IMU simulation
@@ -863,7 +863,7 @@ position
 orientation
 ```
 
-## M4 — mapa
+## M4 — map
 
 ```text
 MapLibre
@@ -895,7 +895,7 @@ STM32 → motors → physics
 ## M8 — ground station
 
 ```text
-prawdziwy quad
+real quad
 → live telemetry
 → map
 → logs
@@ -903,11 +903,11 @@ prawdziwy quad
 
 ---
 
-# 20. Najważniejsza zasada projektu
+# 20. The most important project rule
 
-Symulator, flight controller i hardware nie mogą być ze sobą ciasno związane.
+The simulator, the flight controller and the hardware must not be tightly coupled.
 
-Powinno być możliwe swobodne podstawienie:
+It should be possible to swap freely:
 
 ```text
 SimulatedIMU ↔ RealIMU
@@ -919,19 +919,19 @@ FlightCore WASM ↔ FlightCore STM32
 SimulationTransport ↔ SerialTransport
 ```
 
-Jeżeli zachowamy tę granicę, oba rozwijane niezależnie tory powinny móc się później spotkać bez przepisywania całego systemu.
+If we keep this boundary, the two independently developed tracks should be able to meet later without rewriting the whole system.
 
 ---
 
-# 21. Decyzje (2026-10-24)
+# 21. Decisions (2026-10-24)
 
-Mają pierwszeństwo przed sekcjami powyżej.
+They take precedence over the sections above.
 
-- flight-core: C11 (nie C++).
-- Protokół: własny, mały. Jedno źródło (schema) → codegen C headers + TS types + encode/decode. Adapter MAVLink później.
-- PID w C od M0. Buildy native + WASM od początku.
+- flight-core: C11 (not C++).
+- Protocol: custom, small. One source (schema) → codegen C headers + TS types + encode/decode. MAVLink adapter later.
+- PID in C from M0. Native + WASM builds from the start.
 - Tooling: pnpm workspace, CMake, Emscripten, Unity + CTest.
-- API flight-core ma jawny stan i parametry (zastępuje przykład z §3):
+- The flight-core API has explicit state and parameters (replaces the example in §3):
 
 ```c
 FlightOutput flight_update(FlightState *state, const FlightParams *params,
@@ -939,24 +939,24 @@ FlightOutput flight_update(FlightState *state, const FlightParams *params,
                            float dt);
 ```
 
-- Konwencje i twarde reguły: `CLAUDE.md`.
+- Conventions and hard rules: `CLAUDE.md`.
 
-## M0 — zakres (zastępuje §18 i M0 z §19)
+## M0 — scope (replaces §18 and M0 in §19)
 
-Kolejność:
+Order:
 
-1. PID w C11 + native unit testy (znak P, integrator, clamp / anti-windup).
-2. Build flight-core do WASM od razu.
-3. Physics 1 oś w TS.
-4. Closed-loop scenario test w Vitest (WASM PID + TS physics): initial angle = 20°, target 0°, 10 s.
-5. Minimalny wykres angle/target w webie — na końcu.
+1. PID in C11 + native unit tests (P sign, integrator, clamp / anti-windup).
+2. Build flight-core to WASM right away.
+3. Single-axis physics in TS.
+4. Closed-loop scenario test in Vitest (WASM PID + TS physics): initial angle = 20°, target 0°, 10 s.
+5. Minimal angle/target chart in the web app — last.
 
-Kryterium scenariusza: wszystkie próbki w t ∈ [5, 10] s mają `|angle| < 1°`, brak NaN, motor outputs w dozwolonym zakresie.
+Scenario criterion: all samples in t ∈ [5, 10] s have `|angle| < 1°`, no NaN, motor outputs within the allowed range.
 
-Kontrakt: ręczny, minimalny struct w C i TS + test zgodności. Schema/codegen od M1.
+Contract: hand-written, minimal struct in C and TS + a compatibility test. Schema/codegen from M1.
 
-Wejście non-finite (NaN/inf): `flight_update` waliduje sensory przed PID, ustawia flagę failsafe w outpucie, a motor outputs są zawsze skończone i w zakresie. PID tego nie robi (NaN na wejściu → NaN na wyjściu, integrator chroniony).
+Non-finite input (NaN/inf): `flight_update` validates sensors before the PID, sets a failsafe flag in the output, and motor outputs are always finite and in range. The PID does not do this (NaN in → NaN out, the integrator is protected).
 
 ## M0.1
 
-Play/pause/step/reset, live tuning PID, ręczne zakłócenie kąta, zapis przebiegu.
+Play/pause/step/reset, live PID tuning, manual angle disturbance, run recording.
