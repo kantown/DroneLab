@@ -3,7 +3,9 @@
   "private": true,
   "packageManager": "pnpm@12.15.0",
   "scripts": {
-    "check": "pnpm fc-test",
-    "fc-test": "cd firmware/flight-core && cmake --preset native && cmake --build --preset native && ctest --preset native"
+    "check": "pnpm fc-test && pnpm wasm",
+    "test": "pnpm check",
+    "fc-test": "cd firmware/flight-core && cmake --preset native && cmake --build --preset native && ctest --preset native",
+    "wasm": "cd firmware/flight-core && emcmake cmake --preset wasm && cmake --build --preset wasm && ctest --preset wasm"
   }
 }

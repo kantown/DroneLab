@@ -69,6 +69,26 @@ static void test_invalid_dt_leaves_integral_untouched(void) {
     TEST_ASSERT_EQUAL_FLOAT(before, state.i_term);
 }
 
+static void test_non_finite_error_does_not_poison_integral(void) {
+    pid_update(&state, &params, 0.2f, 0.0f, 0.01f);
+    float before = state.i_term;
+
+    pid_update(&state, &params, NAN, 0.0f, 0.01f);
+    pid_update(&state, &params, INFINITY, 0.0f, 0.01f);
+
+    TEST_ASSERT_EQUAL_FLOAT(before, state.i_term);
+}
+
+static void test_i_term_reaches_output(void) {
+    for (int i = 0; i < 10; i++) {
+        pid_update(&state, &params, 0.2f, 0.0f, 0.01f);
+    }
+    PidOutput out = pid_update(&state, &params, 0.0f, 0.0f, 0.01f);
+
+    TEST_ASSERT_TRUE(state.i_term > 0.0f);
+    TEST_ASSERT_EQUAL_FLOAT(state.i_term, out.out);
+}
+
 static void test_ki_change_does_not_step_output(void) {
     PidParams p = params;
     for (int i = 0; i < 10; i++) {
@@ -96,6 +116,8 @@ int main(void) {
     RUN_TEST(test_integral_clamped_to_i_limit);
     RUN_TEST(test_output_clamped_to_out_limit);
     RUN_TEST(test_invalid_dt_leaves_integral_untouched);
+    RUN_TEST(test_non_finite_error_does_not_poison_integral);
+    RUN_TEST(test_i_term_reaches_output);
     RUN_TEST(test_ki_change_does_not_step_output);
     RUN_TEST(test_reset_clears_integral);
     return UNITY_END();

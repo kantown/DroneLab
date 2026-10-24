@@ -9,9 +9,9 @@ Drone lab: SIL simulation → hardware diagnostics → HIL → real telemetry an
 
 ## Commands
 - `pnpm dev` - web app
-- `pnpm check` - lint + typecheck + fast TS tests + native C tests
+- `pnpm check` - lint + typecheck + fast TS tests + C tests native and WASM
 - `pnpm test` - full suite incl. scenario tests
-- `pnpm wasm` - build flight-core to WASM
+- `pnpm wasm` - build flight-core to WASM and run its tests under node
 - `pnpm codegen` - regenerate contracts from schema (from M1)
 
 ## Definition of Done
