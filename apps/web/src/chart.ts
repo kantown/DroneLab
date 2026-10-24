@@ -14,13 +14,16 @@ export function linearScale(domain: Interval, range: Interval): Scale {
   return scale;
 }
 
-// Steps of 1, 2 or 5 x 10^n, so tick labels stay round.
+// The smallest 1, 2 or 5 x 10^n that is at least `raw`, so tick labels stay round.
+export function niceStep(raw: number): number {
+  const magnitude = 10 ** Math.floor(Math.log10(raw));
+  return [1, 2, 5, 10].map((m) => m * magnitude).find((s) => s >= raw) ?? 10 * magnitude;
+}
+
 export function niceTicks(min: number, max: number, approxCount: number): number[] {
   const span = max - min;
   if (!(span > 0) || approxCount < 1) return [min];
-  const raw = span / approxCount;
-  const magnitude = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 5, 10].map((m) => m * magnitude).find((s) => s >= raw) ?? 10 * magnitude;
+  const step = niceStep(span / approxCount);
   // Rounding to the step's decimals turns 3 * 0.1 = 0.30000000000000004 back into 0.3, and -0 into 0.
   const decimals = Math.max(0, -Math.floor(Math.log10(step)));
   const ticks: number[] = [];
@@ -30,8 +33,48 @@ export function niceTicks(min: number, max: number, approxCount: number): number
   return ticks;
 }
 
+// Covers `base` and the data, rounded out to whole units sized from `base` alone: the domain holds
+// still while the data stays inside it and then grows by whole units, so a live run does not rescale
+// every frame. No data is dataMin = Infinity, dataMax = -Infinity.
+export function stableDomain(base: Interval, dataMin: number, dataMax: number): Interval {
+  const span = base[1] - base[0];
+  const unit = niceStep((span > 0 ? span : 1) / 8);
+  const pad = unit / 4;
+  return [
+    Math.floor((Math.min(base[0], dataMin) - pad) / unit) * unit,
+    Math.ceil((Math.max(base[1], dataMax) + pad) / unit) * unit,
+  ];
+}
+
+const segment = (x: number, y: number, first: boolean) => `${first ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+
 export function linePath(points: readonly (readonly [number, number])[]): string {
-  return points.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join('');
+  return points.map(([x, y], i) => segment(x, y, i === 0)).join('');
+}
+
+export interface GrowingPath<T> {
+  d: string;
+  count: number;
+  last: T;
+}
+
+// linePath that appends to `prev` when `items` only grew at its end, so a run growing every frame
+// costs only its new points. A new run brings new item objects, and a shorter list has no item at the
+// old last index, so either fails the identity check and is drawn afresh.
+export function growPath<T extends object>(
+  prev: GrowingPath<T> | null,
+  items: readonly T[],
+  point: (item: T) => readonly [number, number],
+): GrowingPath<T> | null {
+  const last = items[items.length - 1];
+  if (last === undefined) return null;
+  const extend = prev !== null && items[prev.count - 1] === prev.last;
+  let d = extend ? prev.d : '';
+  for (const item of items.slice(extend ? prev.count : 0)) {
+    const [x, y] = point(item);
+    d += segment(x, y, d === '');
+  }
+  return { d, count: items.length, last };
 }
 
 export function nearestIndex(sorted: readonly number[], value: number): number {

@@ -3,10 +3,18 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
 import { rollRecovery, type AxisScenario } from '@dronelab/scenarios';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { App } from '../src/App';
+import { fakeFrames } from './frames';
+
+let frames: ReturnType<typeof fakeFrames>;
+
+const uncontrolled: AxisScenario = {
+  ...rollRecovery,
+  flight: { ...rollRecovery.flight, roll: { ...rollRecovery.flight.roll, kp: 0, kd: 0 } },
+};
 
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
 
@@ -18,6 +26,7 @@ function serveWasm(status: number) {
 }
 
 beforeEach(() => {
+  frames = fakeFrames();
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -32,11 +41,24 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('runs the scenario and shows Pass with a table row every 0.1 s', async () => {
+const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
+const simTime = () => screen.getByText(/^t = /).textContent;
+
+it('says it is loading until the flight core is in, then shows the live run', async () => {
+  serveWasm(200);
+  render(<App />);
+  expect(screen.getByText('Loading flight core…')).toBeTruthy();
+
+  expect(await screen.findByRole('button', { name: 'Pause' })).toBeTruthy();
+  expect(screen.queryByText('Loading flight core…')).toBeNull();
+});
+
+it('runs the scenario to the end and shows Pass with a table row every 0.1 s', async () => {
   serveWasm(200);
   const { container } = render(<App />);
 
-  expect(await screen.findByText('Pass')).toBeTruthy();
+  fireEvent.click(await screen.findByRole('button', { name: 'Run to end' }));
+  expect(screen.getByText('Pass')).toBeTruthy();
   expect(screen.getByRole('heading', { name: 'Roll recovery' })).toBeTruthy();
   const rows = container.querySelectorAll('tbody tr');
   expect(rows).toHaveLength(rollRecovery.durationS / 0.1 + 1);
@@ -45,11 +67,8 @@ it('runs the scenario and shows Pass with a table row every 0.1 s', async () => 
 
 it('shows Fail with the reasons for a scenario that does not settle', async () => {
   serveWasm(200);
-  const uncontrolled: AxisScenario = {
-    ...rollRecovery,
-    flight: { ...rollRecovery.flight, roll: { ...rollRecovery.flight.roll, kp: 0, kd: 0 } },
-  };
   render(<App scenario={uncontrolled} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Run to end' }));
 
   expect(await screen.findByText(/^Fail: settled \|roll - target\| violated at t=5\.000 s$/)).toBeTruthy();
   expect(screen.queryByText('Pass')).toBeNull();
@@ -69,4 +88,68 @@ it('shows why a scenario cannot run instead of crashing', async () => {
 
   expect(await screen.findByText('Error: durationS / controlDtS must be a whole number, got 5000.25')).toBeTruthy();
   expect(screen.queryByText('Pass')).toBeNull();
+});
+
+it('starts playing on load and shows progress, not a verdict, until the run ends', async () => {
+  serveWasm(200);
+  render(<App scenario={uncontrolled} />);
+  expect(await screen.findByRole('button', { name: 'Pause' })).toBeTruthy();
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Speed' }).value).toBe('1');
+
+  frames.frame(0);
+  frames.frame(100);
+  expect(simTime()).toBe('t = 0.100 s / 10 s');
+  expect(screen.getByText('Running… 0 %')).toBeTruthy();
+  expect(screen.queryByText(/^Fail/)).toBeNull();
+  expect(screen.getAllByRole('row')).toHaveLength(2);
+});
+
+it('plays to the end by itself, then shows the verdict with Play and Step disabled', async () => {
+  serveWasm(200);
+  render(<App />);
+  fireEvent.change(await screen.findByRole('combobox', { name: 'Speed' }), { target: { value: '10' } });
+
+  frames.frame(0);
+  for (let i = 0; i < 10; i++) frames.frame(100);
+  expect(screen.getByText('Running… 99 %')).toBeTruthy();
+  frames.frame(100);
+
+  expect(screen.getByText('Pass')).toBeTruthy();
+  expect(button('Play').disabled).toBe(true);
+  expect(button('Step 2 ms').disabled).toBe(true);
+  expect(simTime()).toBe('t = 10.000 s / 10 s');
+  expect(frames.pending).toBe(0);
+});
+
+it('pauses, steps one tick and resets from the controls', async () => {
+  serveWasm(200);
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
+  expect(screen.getByText('Paused at 0 %')).toBeTruthy();
+  expect(frames.pending).toBe(0);
+
+  fireEvent.click(button('Step 2 ms'));
+  fireEvent.click(button('Step 2 ms'));
+  expect(simTime()).toBe('t = 0.004 s / 10 s');
+
+  fireEvent.click(button('Play'));
+  frames.frame(0);
+  frames.frame(10);
+  expect(simTime()).toBe('t = 0.014 s / 10 s');
+
+  fireEvent.click(button('Reset'));
+  expect(simTime()).toBe('t = 0.000 s / 10 s');
+  expect(screen.getByText('Paused at 0 %')).toBeTruthy();
+  expect(button('Play').disabled).toBe(false);
+});
+
+it('starts over from Reset after the run ended', async () => {
+  serveWasm(200);
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Run to end' }));
+  fireEvent.click(button('Reset'));
+
+  expect(screen.queryByText('Pass')).toBeNull();
+  expect(button('Play').disabled).toBe(false);
+  expect(button('Run to end').disabled).toBe(false);
 });

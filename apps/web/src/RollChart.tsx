@@ -1,7 +1,17 @@
-import type { AxisSample } from '@dronelab/scenarios';
-import { useCallback, useMemo, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import type { AxisSample, AxisScenario } from '@dronelab/scenarios';
+import { useCallback, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 
-import { crosshairKey, formatDeg, linePath, linearScale, nearestIndex, niceTicks } from './chart';
+import {
+  crosshairKey,
+  formatDeg,
+  growPath,
+  linearScale,
+  nearestIndex,
+  niceTicks,
+  stableDomain,
+  type GrowingPath,
+  type Scale,
+} from './chart';
 
 const DEG = 180 / Math.PI;
 const HEIGHT = 320;
@@ -9,14 +19,15 @@ const MARGIN = { top: 12, right: 16, bottom: 32, left: 48 };
 const KEY_STEP_S = 0.1;
 
 export interface RollChartProps {
+  // Grows while the run plays. The axes are sized from the scenario rather than from the samples so
+  // far, so they do not rescale every frame.
   samples: readonly AxisSample[];
-  settledFromS: number;
-  maxSettledErrorRad: number;
+  scenario: Pick<AxisScenario, 'durationS' | 'initial' | 'targetRollRad' | 'criteria'>;
 }
 
 export function RollChart(props: RollChartProps) {
   const [width, setWidth] = useState(0);
-  const [hover, setHover] = useState<number | null>(null);
+  const [hoverS, setHoverS] = useState<number | null>(null);
 
   const measure = useCallback((el: HTMLDivElement | null) => {
     if (!el) return;
@@ -27,53 +38,89 @@ export function RollChart(props: RollChartProps) {
 
   return (
     <div ref={measure} className="plot">
-      {width > 0 && <RollChartView {...props} width={width} hover={hover} onHover={setHover} />}
+      {width > 0 && <RollChartView {...props} width={width} hoverS={hoverS} onHover={setHoverS} />}
     </div>
   );
 }
 
-export interface RollChartViewProps extends RollChartProps {
-  width: number;
-  hover: number | null;
-  onHover(index: number | null): void;
+interface LineCache {
+  x: Scale;
+  y: Scale;
+  roll: GrowingPath<AxisSample> | null;
+  target: GrowingPath<AxisSample> | null;
 }
 
-export function RollChartView({ samples, settledFromS, maxSettledErrorRad, width, hover, onHover }: RollChartViewProps) {
-  const geometry = useMemo(() => {
-    const times = samples.map((s) => s.tS);
-    const tEnd = times[times.length - 1] ?? 0;
-    const degs = samples.flatMap((s) => [s.rollRad * DEG, s.targetRollRad * DEG]);
-    const yMin = Math.min(0, ...degs) - 1;
-    const yMax = Math.max(0, ...degs) + 1;
-    const x = linearScale([0, tEnd], [MARGIN.left, width - MARGIN.right]);
+export interface RollChartViewProps extends RollChartProps {
+  width: number;
+  // Sim time the readout is at, in s. It shows the sample nearest to it, found again on every render,
+  // so a readout under a still pointer follows the run as it grows.
+  hoverS: number | null;
+  onHover(tS: number | null): void;
+}
+
+export function RollChartView({ samples, scenario, width, hoverS, onHover }: RollChartViewProps) {
+  const { durationS } = scenario;
+  const { settledFromS } = scenario.criteria;
+  const bandCenterDeg = scenario.targetRollRad * DEG;
+  const bandHalfDeg = scenario.criteria.maxSettledErrorRad * DEG;
+  const initialDeg = scenario.initial.rollRad * DEG;
+
+  const [yMin, yMax] = useMemo(() => {
+    let lo = Number.POSITIVE_INFINITY;
+    let hi = Number.NEGATIVE_INFINITY;
+    const include = (rad: number) => {
+      if (!Number.isFinite(rad)) return;
+      lo = Math.min(lo, rad * DEG);
+      hi = Math.max(hi, rad * DEG);
+    };
+    for (const s of samples) {
+      include(s.rollRad);
+      include(s.targetRollRad);
+    }
+    const base = [Math.min(initialDeg, bandCenterDeg - bandHalfDeg), Math.max(initialDeg, bandCenterDeg + bandHalfDeg)] as const;
+    return stableDomain(base, lo, hi);
+  }, [samples, initialDeg, bandCenterDeg, bandHalfDeg]);
+
+  const axes = useMemo(() => {
+    const x = linearScale([0, durationS], [MARGIN.left, width - MARGIN.right]);
     const y = linearScale([yMin, yMax], [HEIGHT - MARGIN.bottom, MARGIN.top]);
     return {
-      times,
-      tEnd,
       x,
       y,
-      xTicks: niceTicks(0, tEnd, Math.max(2, Math.floor(width / 90))),
-      yTicks: niceTicks(yMin, yMax, 5),
-      roll: linePath(samples.map((s) => [x(s.tS), y(s.rollRad * DEG)])),
-      target: linePath(samples.map((s) => [x(s.tS), y(s.targetRollRad * DEG)])),
+      xTicks: niceTicks(0, durationS, Math.max(2, Math.floor(width / 90))),
+      yTicks: niceTicks(yMin, yMax, 6),
     };
-  }, [samples, width]);
+  }, [durationS, width, yMin, yMax]);
+  const { x, y } = axes;
 
-  const { times, tEnd, x, y } = geometry;
-  const bandCenterDeg = (samples[0]?.targetRollRad ?? 0) * DEG;
-  const bandHalfDeg = maxSettledErrorRad * DEG;
-  const keyStep = Math.max(1, Math.round(KEY_STEP_S / ((times[1] ?? 1) - (times[0] ?? 0))));
-  const hovered = hover === null ? undefined : samples[hover];
+  // A cache, not state: growPath checks it against the samples before extending it, so one left ahead
+  // by a render React threw away only costs a rebuild.
+  const paths = useRef<LineCache | null>(null);
+  const lines = useMemo(() => {
+    const prev = paths.current?.x === x && paths.current.y === y ? paths.current : null;
+    const roll = growPath(prev?.roll ?? null, samples, (s) => [x(s.tS), y(s.rollRad * DEG)]);
+    const target = growPath(prev?.target ?? null, samples, (s) => [x(s.tS), y(s.targetRollRad * DEG)]);
+    paths.current = { x, y, roll, target };
+    return { roll: roll?.d ?? '', target: target?.d ?? '' };
+  }, [samples, x, y]);
+
+  const keyStep = Math.max(1, Math.round(KEY_STEP_S / ((samples[1]?.tS ?? 1) - (samples[0]?.tS ?? 0))));
+  const hoverIndex = useMemo(() => {
+    if (hoverS === null) return null;
+    const times = samples.map((s) => s.tS);
+    return nearestIndex(times, hoverS);
+  }, [samples, hoverS]);
+  const hovered = hoverIndex === null ? undefined : samples[hoverIndex];
 
   const onPointerMove = (e: PointerEvent<SVGSVGElement>) => {
     const left = e.currentTarget.getBoundingClientRect().left;
-    onHover(nearestIndex(times, x.invert(e.clientX - left)));
+    onHover(x.invert(e.clientX - left));
   };
   const onKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
-    const next = crosshairKey(e.key, hover, samples.length, keyStep);
+    const next = crosshairKey(e.key, hoverIndex, samples.length, keyStep);
     if (next === undefined) return;
     e.preventDefault();
-    onHover(next);
+    onHover(next === null ? null : (samples[next]?.tS ?? null));
   };
 
   return (
@@ -82,7 +129,7 @@ export function RollChartView({ samples, settledFromS, maxSettledErrorRad, width
         width={width}
         height={HEIGHT}
         role="img"
-        aria-label={`Roll and target angle over ${tEnd.toFixed(0)} s. Arrow keys move the readout.`}
+        aria-label={`Roll and target angle over ${durationS} s. Arrow keys move the readout.`}
         tabIndex={0}
         onPointerMove={onPointerMove}
         onPointerLeave={() => onHover(null)}
@@ -92,7 +139,7 @@ export function RollChartView({ samples, settledFromS, maxSettledErrorRad, width
         <rect
           className="band"
           x={x(settledFromS)}
-          width={x(tEnd) - x(settledFromS)}
+          width={x(durationS) - x(settledFromS)}
           y={y(bandCenterDeg + bandHalfDeg)}
           height={y(bandCenterDeg - bandHalfDeg) - y(bandCenterDeg + bandHalfDeg)}
         />
@@ -100,7 +147,7 @@ export function RollChartView({ samples, settledFromS, maxSettledErrorRad, width
           pass band ±{formatDeg(bandHalfDeg)} from {settledFromS} s
         </text>
 
-        {geometry.yTicks.map((v) => (
+        {axes.yTicks.map((v) => (
           <g key={`y${v}`}>
             <line className="grid" x1={MARGIN.left} x2={width - MARGIN.right} y1={y(v)} y2={y(v)} />
             <text className="tick" x={MARGIN.left - 8} y={y(v)} dy="0.32em" textAnchor="end">
@@ -109,14 +156,14 @@ export function RollChartView({ samples, settledFromS, maxSettledErrorRad, width
           </g>
         ))}
         <line className="axis" x1={MARGIN.left} x2={width - MARGIN.right} y1={HEIGHT - MARGIN.bottom} y2={HEIGHT - MARGIN.bottom} />
-        {geometry.xTicks.map((t) => (
+        {axes.xTicks.map((t) => (
           <text key={`x${t}`} className="tick" x={x(t)} y={HEIGHT - MARGIN.bottom + 20} textAnchor="middle">
             {t} s
           </text>
         ))}
 
-        <path className="line series-target" d={geometry.target} />
-        <path className="line series-roll" d={geometry.roll} />
+        <path className="line series-target" d={lines.target} />
+        <path className="line series-roll" d={lines.roll} />
 
         {hovered && (
           <g className="crosshair">

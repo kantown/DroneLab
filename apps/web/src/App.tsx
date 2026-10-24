@@ -5,7 +5,9 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { everyNth, formatDeg } from './chart';
 import { RollChart } from './RollChart';
+import { RunProgress, Timeline } from './Timeline';
 import { useAxisSim } from './useAxisSim';
+import { useTimeline } from './useTimeline';
 
 const DEG = 180 / Math.PI;
 const TABLE_EVERY_S = 0.1;
@@ -26,15 +28,10 @@ export function App({ scenario = rollRecovery }: { scenario?: AxisScenario }) {
 
   const { live, error: simError } = useAxisSim(scenario, core);
   const error = loadError ?? simError;
-  useEffect(() => {
-    if (live && !live.done) live.step(Number.POSITIVE_INFINITY);
-  }, [live]);
-
   const s = scenario;
-  const run = useMemo(
-    () => (live?.done ? { samples: live.samples, verdict: evaluateAxisRun(live.samples, s.criteria) } : null),
-    [live, s.criteria],
-  );
+  const timeline = useTimeline(live, s.controlDtS);
+
+  const verdict = useMemo(() => (live?.done ? evaluateAxisRun(live.samples, s.criteria) : null), [live, s.criteria]);
   const tableEvery = Math.round(TABLE_EVERY_S / s.controlDtS);
 
   return (
@@ -50,16 +47,21 @@ export function App({ scenario = rollRecovery }: { scenario?: AxisScenario }) {
         </header>
 
         {error && <p className="verdict">{error}</p>}
-        {!run && !error && <p className="subtitle">Running scenario…</p>}
+        {!live && !error && <p className="subtitle">Loading flight core…</p>}
 
-        {run && (
+        {live && (
           <>
-            <p className="verdict">
-              <span className={run.verdict.passed ? 'icon good' : 'icon critical'} aria-hidden="true">
-                {run.verdict.passed ? '✓' : '✗'}
-              </span>
-              {run.verdict.passed ? 'Pass' : `Fail: ${run.verdict.failures.join('; ')}`}
-            </p>
+            {verdict ? (
+              <p className="verdict">
+                <span className={verdict.passed ? 'icon good' : 'icon critical'} aria-hidden="true">
+                  {verdict.passed ? '✓' : '✗'}
+                </span>
+                {verdict.passed ? 'Pass' : `Fail: ${verdict.failures.join('; ')}`}
+              </p>
+            ) : (
+              <RunProgress playing={timeline.playing} tick={live.tick} controlDtS={s.controlDtS} durationS={s.durationS} />
+            )}
+            <Timeline controls={timeline} tick={live.tick} done={live.done} controlDtS={s.controlDtS} durationS={s.durationS} />
             <ul className="legend">
               <li>
                 <span className="key series-roll" />
@@ -70,11 +72,7 @@ export function App({ scenario = rollRecovery }: { scenario?: AxisScenario }) {
                 Target
               </li>
             </ul>
-            <RollChart
-              samples={run.samples}
-              settledFromS={s.criteria.settledFromS}
-              maxSettledErrorRad={s.criteria.maxSettledErrorRad}
-            />
+            <RollChart samples={live.samples} scenario={s} />
             <details>
               <summary>Table (every {TABLE_EVERY_S} s)</summary>
               <table>
@@ -88,7 +86,7 @@ export function App({ scenario = rollRecovery }: { scenario?: AxisScenario }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {everyNth(run.samples, tableEvery).map((row) => (
+                  {everyNth(live.samples, tableEvery).map((row) => (
                     <tr key={row.tS}>
                       <td>{row.tS.toFixed(1)}</td>
                       <td>{formatDeg(row.rollRad * DEG, 2)}</td>
