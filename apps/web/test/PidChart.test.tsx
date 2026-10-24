@@ -99,3 +99,15 @@ it('steps 0.1 s per arrow key, jumps with Home/End, hides on Escape and blur', (
   expect(readout(container)).toBeNull();
   expect(fireEvent.keyDown(svg, { key: 'Tab' })).toBe(true);
 });
+
+it('still steps by one sample when the control period is longer than the 0.1 s key step', () => {
+  const coarse = samples.slice(0, 5).map((s, k) => ({ ...s, tS: k * 0.5 }));
+  const { container } = render(<PidChart samples={coarse} events={[]} durationS={4} controlDtS={0.5} />);
+  act(() => resize?.([{ contentRect: { width: 600 } }]));
+  const svg = container.querySelector('svg');
+  if (!svg) throw new Error('chart not rendered');
+
+  fireEvent.keyDown(svg, { key: 'ArrowRight' });
+  fireEvent.keyDown(svg, { key: 'ArrowRight' });
+  expect(readout(container)).toBe('t = 0.500 s');
+});

@@ -83,6 +83,24 @@ it('draws axes and empty paths before the first tick', () => {
   expect(html).toContain('with 0 gain changes marked');
 });
 
+it.each<[string, AxisSample[]]>([
+  ['before the first tick', []],
+  ['when every term is zero', samples.map((s) => ({ ...s, output: { ...s.output, rollPid: { p: 0, i: 0, d: 0, out: 0 } } }))],
+])('keeps the y axis open %s instead of collapsing it onto the bottom axis', (_, data) => {
+  const html = render({ data });
+  expect([...html.matchAll(/text-anchor="end">[^<]+</g)].length).toBeGreaterThan(2);
+
+  // The plot spans y = 12..168, with the bottom axis at 168.
+  const zeroY = Number(/y="([\d.]+)" dy="0.32em" text-anchor="end">0</.exec(html)?.[1]);
+  expect(zeroY).toBeGreaterThan(12 + 20);
+  expect(zeroY).toBeLessThan(168 - 20);
+  for (const term of ['p', 'i', 'd']) {
+    const ys = [...(path(html, term) ?? '').matchAll(/,([\d.]+)/g)].map((m) => Number(m[1]));
+    expect(ys).toHaveLength(data.length);
+    expect(ys.every((y) => Math.abs(y - zeroY) < 0.1)).toBe(true);
+  }
+});
+
 it('shows no readout without hover', () => {
   expect(render()).not.toContain('tooltip');
 });

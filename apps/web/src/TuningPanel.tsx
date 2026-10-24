@@ -16,10 +16,11 @@ const GAINS = [
 type Gain = (typeof GAINS)[number]['key'];
 
 // A negative gain turns the loop into positive feedback, so it is rejected as a typo rather than applied.
+// The core holds gains as float32, where a double past ~3.4e38 is already Infinity.
 export function parseGain(text: string): number | null {
   if (!/^\s*\+?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i.test(text)) return null;
   const value = Number(text);
-  return Number.isFinite(value) ? value : null;
+  return Number.isFinite(Math.fround(value)) ? value : null;
 }
 
 interface Drafts {

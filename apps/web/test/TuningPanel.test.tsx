@@ -49,6 +49,11 @@ describe('parseGain', () => {
   it('reads plain, leading-plus and exponent forms', () => {
     expect(['0.3', '.5', '3.', '+1', '1e-3', ' 2 ', '0'].map(parseGain)).toEqual([0.3, 0.5, 3, 1, 0.001, 2, 0]);
   });
+
+  it('rejects a value the core cannot hold as a finite float32', () => {
+    expect(parseGain('3e38')).toBe(3e38);
+    expect(parseGain('1e39')).toBeNull();
+  });
 });
 
 it("shows the run's gains, and the roll and P, I, D of the latest tick", async () => {
@@ -112,7 +117,7 @@ it('keeps a draft across ticks until it is applied', async () => {
   expect(live().events.map((e) => e.tick)).toEqual([8]);
 });
 
-it.each(['', '  ', 'abc', '.', '-0.1', '0x1', '1,5', '1e999', 'Infinity', 'NaN'])(
+it.each(['', '  ', 'abc', '.', '-0.1', '0x1', '1,5', '1e39', '1e999', 'Infinity', 'NaN'])(
   'never applies %j and marks it invalid',
   async (text) => {
     const { kp } = await renderRunning();
