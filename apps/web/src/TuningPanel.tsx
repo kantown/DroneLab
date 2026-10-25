@@ -1,4 +1,4 @@
-import type { FlightParams, PidParams } from '@dronelab/flight-wasm';
+import type { AxisFlightParams, PidParams } from '@dronelab/flight-wasm';
 import type { AxisEventAt } from '@dronelab/scenarios';
 import { useId, type KeyboardEvent } from 'react';
 
@@ -13,8 +13,8 @@ interface Gain {
   id: string;
   name: string;
   unit: string;
-  get(params: FlightParams): number;
-  set(params: FlightParams, value: number): FlightParams;
+  get(params: AxisFlightParams): number;
+  set(params: AxisFlightParams, value: number): AxisFlightParams;
 }
 
 const pidGain = (name: keyof PidParams, unit: string): Gain => ({
@@ -46,22 +46,22 @@ const GROUPS = [
 ];
 
 const sameFields = <T extends object>(a: T, b: T) => (Object.keys(a) as (keyof T)[]).every((k) => a[k] === b[k]);
-const sameParams = (a: FlightParams, b: FlightParams) =>
+const sameParams = (a: AxisFlightParams, b: AxisFlightParams) =>
   a.baseThrottle === b.baseThrottle && sameFields(a.roll, b.roll) && sameFields(a.attitude, b.attitude);
 
 // Reset keeps the gains tuned in the run, so tune, reset and watch the recovery again is one loop.
-export function keepTunedGains(live: LiveAxisSim, defaults: FlightParams): AxisEventAt[] {
+export function keepTunedGains(live: LiveAxisSim, defaults: AxisFlightParams): AxisEventAt[] {
   return sameParams(live.params, defaults) ? [] : [{ tick: 0, event: { kind: 'params', flight: live.params } }];
 }
 
 // replaying: Reset then plays the recording again rather than keeping the gains.
-export function TuningPanel({ live, defaults, replaying = false }: { live: LiveAxisSim; defaults: FlightParams; replaying?: boolean }) {
+export function TuningPanel({ live, defaults, replaying = false }: { live: LiveAxisSim; defaults: AxisFlightParams; replaying?: boolean }) {
   const id = useId();
   const { params, done } = live;
   const { text, edit } = useDrafts<string>(params);
 
   // apply() throws once the run is over, and a blur or a click can still land after the last tick.
-  const apply = (flight: FlightParams) => {
+  const apply = (flight: AxisFlightParams) => {
     try {
       live.apply({ kind: 'params', flight });
     } catch {

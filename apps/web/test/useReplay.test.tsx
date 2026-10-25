@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
-import { createFlightCore } from '@dronelab/flight-wasm';
+import { createAxisFlightCore } from '@dronelab/flight-wasm';
 import {
   createAxisRecording,
   createAxisSim,
@@ -32,7 +32,7 @@ function reread(recording: AxisRecording): AxisRecording {
 }
 
 async function recordingOf(schedule: AxisEventAt[]): Promise<AxisRecording> {
-  const sim = createAxisSim(rollRecovery, await createFlightCore(wasm), schedule);
+  const sim = createAxisSim(rollRecovery, await createAxisFlightCore(wasm), schedule);
   while (!sim.done) sim.step();
   return reread(createAxisRecording(rollRecovery, sim));
 }
@@ -46,7 +46,7 @@ const kickedLate = await recordingOf([kickAt(3000, -50)]);
 
 // Wired as in App: the scenario comes from the replay, the initial one from rollRecovery.
 async function renderReplay() {
-  const core = await createFlightCore(wasm);
+  const core = await createAxisFlightCore(wasm);
   const checks: (AxisReplayCheck | null)[] = [];
   const view = renderHook(
     ({ replay }: { replay: AxisRecording | null }) => {

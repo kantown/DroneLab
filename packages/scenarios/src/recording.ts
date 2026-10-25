@@ -1,4 +1,4 @@
-import type { EstimatorParams, FlightCore, FlightParams } from '@dronelab/flight-wasm';
+import type { EstimatorParams, AxisFlightCore, AxisFlightParams } from '@dronelab/flight-wasm';
 import { createImu, idealImuParams, type Imu, type ImuParams, type ImuReading } from '@dronelab/sim-sensors';
 
 import {
@@ -35,14 +35,14 @@ export interface LegacyAxisRecording {
   samples: AxisSampleBase[];
 }
 
-export type LegacyFlightParams = Omit<FlightParams, 'attitude'>;
+export type LegacyAxisFlightParams = Omit<AxisFlightParams, 'attitude'>;
 
 export interface LegacyAxisScenario extends Omit<AxisScenario, 'flight'> {
-  flight: LegacyFlightParams;
+  flight: LegacyAxisFlightParams;
 }
 
 export type LegacyAxisEvent =
-  | { kind: 'params'; flight: LegacyFlightParams }
+  | { kind: 'params'; flight: LegacyAxisFlightParams }
   | { kind: 'imu'; params: ImuParams }
   | { kind: 'disturb'; deltaRollRad: number; deltaRollRateRadS: number };
 
@@ -131,7 +131,7 @@ function parseLegacy(recording: Record<string, unknown>, version: 1 | 2): Legacy
   return { format: AXIS_RECORDING_FORMAT, version, scenario, events, samples };
 }
 
-const withEstimator = (flight: LegacyFlightParams): FlightParams => ({ ...flight, attitude: rollRecovery.flight.attitude });
+const withEstimator = (flight: LegacyAxisFlightParams): AxisFlightParams => ({ ...flight, attitude: rollRecovery.flight.attitude });
 
 export function compareAxisSamples(recorded: readonly AxisSample[], replayed: readonly AxisSample[]): AxisReplayCheck {
   for (const [tick, a] of recorded.entries()) {
@@ -182,7 +182,7 @@ const SAMPLE_FIELDS: readonly (readonly [string, (s: AxisSample) => number])[] =
 ];
 
 // Never stepped: it only lets the parser run the sim's own checks without a real core.
-const INERT_CORE: FlightCore = {
+const INERT_CORE: AxisFlightCore = {
   setParams() {},
   reset() {},
   update() {
@@ -242,7 +242,7 @@ function parseScenario<F>(value: unknown, path: string, flight: Parse<F>, imu: P
   };
 }
 
-function parseLegacyFlight(value: unknown, path: string): LegacyFlightParams {
+function parseLegacyFlight(value: unknown, path: string): LegacyAxisFlightParams {
   const flight = object(value, path);
   return {
     roll: numbers(flight.roll, `${path}.roll`, ['kp', 'ki', 'kd', 'iLimit', 'outLimit']),
@@ -250,7 +250,7 @@ function parseLegacyFlight(value: unknown, path: string): LegacyFlightParams {
   };
 }
 
-function parseFlight(value: unknown, path: string): FlightParams {
+function parseFlight(value: unknown, path: string): AxisFlightParams {
   const legacy = parseLegacyFlight(value, path);
   return { ...legacy, attitude: numbers(object(value, path).attitude, `${path}.attitude`, ESTIMATOR_KEYS) };
 }

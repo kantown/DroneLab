@@ -1,4 +1,4 @@
-import type { FlightCore, FlightParams } from '@dronelab/flight-wasm';
+import type { AxisFlightCore, AxisFlightParams } from '@dronelab/flight-wasm';
 import type { ImuParams } from '@dronelab/sim-sensors';
 import {
   createAxisSim,
@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 interface Snapshot {
   samples: readonly AxisSample[];
   events: readonly AxisEventAt[];
-  params: FlightParams;
+  params: AxisFlightParams;
   imuParams: ImuParams;
   tick: number;
   done: boolean;
@@ -35,7 +35,7 @@ export interface AxisSimHook {
 }
 
 // A new scenario or core starts a new run.
-export function useAxisSim(scenario: AxisScenario, core: FlightCore | null): AxisSimHook {
+export function useAxisSim(scenario: AxisScenario, core: AxisFlightCore | null): AxisSimHook {
   const sim = useRef<AxisSim | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [error, setError] = useState<string | null>(null);

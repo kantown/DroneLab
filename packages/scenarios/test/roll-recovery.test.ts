@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
-import { createFlightCore, FLIGHT_FLAG_UNALIGNED } from '@dronelab/flight-wasm';
+import { createAxisFlightCore, FLIGHT_FLAG_UNALIGNED } from '@dronelab/flight-wasm';
 import { idealImuParams, mpu6050ImuParams, STANDARD_GRAVITY_MS2, type ImuParams } from '@dronelab/sim-sensors';
 import { expect, it } from 'vitest';
 
@@ -20,7 +20,7 @@ import {
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
 
 const DEG = Math.PI / 180;
-const run = async (scenario: AxisScenario, schedule: AxisEventAt[] = []) => runAxisScenario(scenario, await createFlightCore(wasm), schedule);
+const run = async (scenario: AxisScenario, schedule: AxisEventAt[] = []) => runAxisScenario(scenario, await createAxisFlightCore(wasm), schedule);
 const withImu = (params: ImuParams, seed = 7): AxisScenario => ({ ...rollRecovery, imu: { seed, params } });
 const gyroBias = (radS: number): ImuParams => ({ ...idealImuParams, gyroBiasRadS: { x: radS, y: 0, z: 0 } });
 const tickAt = (tS: number) => Math.round(tS / rollRecovery.controlDtS);
@@ -218,7 +218,7 @@ it('settles level at 360 deg after a kick that flips it past 180 deg, and passes
 });
 
 it('reproduces a live session, kicked and retuned mid-run, from its event log', async () => {
-  const core = await createFlightCore(wasm);
+  const core = await createAxisFlightCore(wasm);
   const live = createAxisSim(rollRecovery, core);
 
   while (live.tick < tickAt(3)) live.step();
@@ -236,7 +236,7 @@ it('reproduces a live session, kicked and retuned mid-run, from its event log', 
 
 it('reproduces a noisy session, kicked and with a gyro bias switched on mid-run, from its event log', async () => {
   const noisy = withImu(mpu6050ImuParams);
-  const core = await createFlightCore(wasm);
+  const core = await createAxisFlightCore(wasm);
   const live = createAxisSim(noisy, core);
   while (live.tick < 1500) live.step();
   live.apply({ kind: 'imu', params: { ...mpu6050ImuParams, gyroBiasRadS: { x: 5 * DEG, y: 0, z: 0 } } });

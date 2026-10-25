@@ -1,4 +1,4 @@
-import { createFlightCore, type FlightCore } from '@dronelab/flight-wasm';
+import { createAxisFlightCore, type AxisFlightCore } from '@dronelab/flight-wasm';
 import wasmUrl from '@dronelab/flight-wasm/wasm/flight_core.wasm?url';
 import {
   evaluateAxisRun,
@@ -27,14 +27,14 @@ import { useTimeline } from './useTimeline';
 const DEG = 180 / Math.PI;
 const TABLE_EVERY_S = 0.1;
 
-async function loadFlightCore(): Promise<FlightCore> {
+async function loadAxisFlightCore(): Promise<AxisFlightCore> {
   const response = await fetch(wasmUrl);
   if (!response.ok) throw new Error(`flight_core.wasm: HTTP ${response.status}`);
-  return createFlightCore(await response.arrayBuffer());
+  return createAxisFlightCore(await response.arrayBuffer());
 }
 
 export function App({ scenario: initialScenario = rollRecovery }: { scenario?: AxisScenario }) {
-  const [core, setCore] = useState<FlightCore | null>(null);
+  const [core, setCore] = useState<AxisFlightCore | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [replay, setReplay] = useState<AxisRecording | null>(null);
   // A file this core cannot replay is only viewed, over the live run or a replay: the page shows its
@@ -44,7 +44,7 @@ export function App({ scenario: initialScenario = rollRecovery }: { scenario?: A
   const scenario = replay?.scenario ?? initialScenario;
 
   useEffect(() => {
-    loadFlightCore().then(setCore, (e: unknown) => setLoadError(String(e)));
+    loadAxisFlightCore().then(setCore, (e: unknown) => setLoadError(String(e)));
   }, []);
 
   const { live, error: simError } = useAxisSim(scenario, core);

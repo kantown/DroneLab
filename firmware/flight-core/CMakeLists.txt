@@ -11,7 +11,7 @@ endif()
 
 set(FLIGHT_CORE_WARNINGS -Wall -Wextra -Wpedantic -Werror -Wconversion -Wdouble-promotion)
 
-add_library(flight_core STATIC src/pid.c src/flight.c src/estimator.c)
+add_library(flight_core STATIC src/pid.c src/axis_flight.c src/estimator.c)
 target_include_directories(flight_core PUBLIC include)
 target_compile_options(flight_core PRIVATE ${FLIGHT_CORE_WARNINGS} -ffp-contract=off)
 
@@ -46,7 +46,7 @@ if(FLIGHT_CORE_TESTS)
     endif()
 
     enable_testing()
-    foreach(name pid flight estimator)
+    foreach(name pid axis_flight estimator)
         add_executable(test_${name} test/test_${name}.c)
         target_link_libraries(test_${name} PRIVATE flight_core unity)
         add_test(NAME ${name} COMMAND test_${name})

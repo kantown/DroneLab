@@ -5,7 +5,7 @@ export interface AxisState {
   rollRateRadS: number;
 }
 
-// Commands in [0, 1]; same field names as FlightOutput so its result can be passed straight in.
+// Commands in [0, 1]; same field names as AxisFlightOutput so its result can be passed straight in.
 export interface AxisMotors {
   motorLeft: number;
   motorRight: number;

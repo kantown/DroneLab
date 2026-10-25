@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
-import { createFlightCore, type FlightCore } from '@dronelab/flight-wasm';
+import { createAxisFlightCore, type AxisFlightCore } from '@dronelab/flight-wasm';
 import { rollRecovery, runAxisScenario } from '@dronelab/scenarios';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { useCallback } from 'react';
@@ -30,7 +30,7 @@ afterEach(() => {
 
 // Records every step(n) the timeline makes; useAxisSim copies the run once per call.
 async function renderTimeline() {
-  const core = await createFlightCore(wasm);
+  const core = await createAxisFlightCore(wasm);
   const steps: number[] = [];
   const view = renderHook(() => {
     const { live } = useAxisSim(rollRecovery, core);
@@ -53,9 +53,9 @@ async function renderTimeline() {
 }
 
 it('waits for a sim, then plays at 1x from its first frame', async () => {
-  const core = await createFlightCore(wasm);
-  const view = renderHook(({ c }: { c: FlightCore | null }) => useTimeline(useAxisSim(rollRecovery, c).live, DT), {
-    initialProps: { c: null as FlightCore | null },
+  const core = await createAxisFlightCore(wasm);
+  const view = renderHook(({ c }: { c: AxisFlightCore | null }) => useTimeline(useAxisSim(rollRecovery, c).live, DT), {
+    initialProps: { c: null as AxisFlightCore | null },
   });
   expect(view.result.current).toMatchObject({ playing: false, speed: 1 });
   expect(frames.pending).toBe(0);
@@ -140,7 +140,7 @@ it('plays the same run whatever the frame timing', async () => {
   frames.frame(0);
   for (let i = 0; !live().done; i++) frames.frame([7, 100, 33, 1][i % 4] ?? 16);
 
-  expect(live().samples).toEqual(runAxisScenario(rollRecovery, await createFlightCore(wasm)));
+  expect(live().samples).toEqual(runAxisScenario(rollRecovery, await createAxisFlightCore(wasm)));
 });
 
 it('pauses and resumes the loop, counting no wall time while paused', async () => {
@@ -229,7 +229,7 @@ it('cancels the pending frame on unmount', async () => {
 });
 
 it('hands Reset the schedule the caller builds from the run being reset', async () => {
-  const core = await createFlightCore(wasm);
+  const core = await createAxisFlightCore(wasm);
   const kick = { kind: 'disturb' as const, deltaRollRateRadS: 0.1 };
   const seen: number[] = [];
   const view = renderHook(() => {

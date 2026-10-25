@@ -34,7 +34,7 @@ typedef struct {
 
 typedef struct {
     float roll_rad;
-} ControlTarget;
+} AxisControlTarget;
 
 typedef struct {
     float kp;
@@ -65,7 +65,7 @@ typedef struct {
     PidParams roll;
     float base_throttle;
     EstimatorParams attitude;
-} FlightParams;
+} AxisFlightParams;
 
 typedef struct {
     float p;
@@ -82,6 +82,6 @@ typedef struct {
     /* Identity until aligned. */
     Quat attitude;
     Vec3 gyro_bias_rad_s;
-} FlightOutput;
+} AxisFlightOutput;
 
 #endif

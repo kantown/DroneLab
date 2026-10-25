@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
-import { createFlightCore } from '@dronelab/flight-wasm';
+import { createAxisFlightCore } from '@dronelab/flight-wasm';
 import {
   createAxisRecording,
   rollRecovery,
@@ -44,7 +44,7 @@ afterEach(() => {
 
 // A live run that nothing steps unless the test does.
 async function renderPanel(onImport: (recording: ImportedAxisRecording) => void = () => {}) {
-  const core = await createFlightCore(wasm);
+  const core = await createAxisFlightCore(wasm);
   let current: LiveAxisSim | null = null;
   function Harness() {
     const { live } = useAxisSim(rollRecovery, core);

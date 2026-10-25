@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
-import { createFlightCore, type FlightCore } from '@dronelab/flight-wasm';
+import { createAxisFlightCore, type AxisFlightCore } from '@dronelab/flight-wasm';
 import { rollRecovery, type AxisScenario } from '@dronelab/scenarios';
 import { idealImuParams, mpu6050ImuParams, STANDARD_GRAVITY_MS2, type ImuParams } from '@dronelab/sim-sensors';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -30,7 +30,7 @@ const live = () => {
   return current;
 };
 
-function Panel({ core, replaying }: { core: FlightCore; replaying?: boolean }) {
+function Panel({ core, replaying }: { core: AxisFlightCore; replaying?: boolean }) {
   current = useAxisSim(scenario, core).live;
   return current && <ImuPanel live={current} defaults={noisy} replaying={replaying} />;
 }
@@ -48,7 +48,7 @@ const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', {
 
 // A run in progress: ticks 0..4 have run, tick 5 is next.
 async function renderRunning(replaying?: boolean) {
-  render(<Panel core={await createFlightCore(wasm)} replaying={replaying} />);
+  render(<Panel core={await createAxisFlightCore(wasm)} replaying={replaying} />);
   act(() => live().step(5));
   return { gyro: field('Gyro noise σ'), accel: field('Accel noise σ'), bias: field('Gyro bias x'), accelBias: field('Accel bias y') };
 }
