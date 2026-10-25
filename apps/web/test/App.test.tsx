@@ -3,10 +3,12 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
 import { quadRollRecovery, type QuadScenario } from '@dronelab/scenarios';
+import { idealImuParams } from '@dronelab/sim-sensors';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { App } from '../src/App';
+import { formatSigned } from '../src/chart';
 import { fakeFrames } from './frames';
 
 let frames: ReturnType<typeof fakeFrames>;
@@ -150,7 +152,8 @@ it('changes the setpoint mid-run from the setpoint panel, and Reset starts over 
   expect(inGroup('Setpoint', 'Pitch').value).toBe('0');
   fireEvent.click(button('Run to end'));
   expect(tableRows('Pitch table (every 0.1 s)').at(-1)?.[1]).toBe('0.00');
-});
+  // A thousand single steps, each rendering every table.
+}, 20_000);
 
 it('offers the kick only once the quad is released', async () => {
   serveWasm(200);
@@ -254,4 +257,47 @@ it('starts over from Reset after the run ended', async () => {
   expect(screen.queryByText('Pass')).toBeNull();
   expect(button('Play').disabled).toBe(false);
   expect(button('Run to end').disabled).toBe(false);
+});
+
+it('places the 3D view at the time hovered on any chart, and back at the latest when the hover ends', async () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private readonly resized: (entries: { contentRect: { width: number } }[]) => void) {}
+      observe() {
+        this.resized([{ contentRect: { width: 600 } }]);
+      }
+      disconnect() {}
+    },
+  );
+  serveWasm(200);
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Run to end' }));
+  // Without WebGL there is no scene, but the readout still follows the charts.
+  expect(await screen.findByText(/^The 3D view needs WebGL: /)).toBeTruthy();
+  const readout = () => document.querySelector('.view-readout')?.textContent;
+  expect(readout()).toMatch(/^Latest: t = 10\.000 s · /);
+
+  const plot = screen.getByRole('img', { name: /^Altitude / });
+  plot.getBoundingClientRect = () => ({ left: 0 }) as DOMRect;
+  // The plot spans x = 48..584 for t = 0..10 s.
+  fireEvent.pointerMove(plot, { clientX: 48 + 536 * 0.1 });
+  const [, north, east, down] = tableRows('Position table (every 0.1 s)')[10] ?? [];
+  expect(readout()).toBe(
+    `Hovered: t = 1.000 s · north ${north} m, east ${east} m, altitude ${formatSigned(-Number(down), 2)} m, heading 0°`,
+  );
+
+  fireEvent.pointerLeave(plot);
+  expect(readout()).toMatch(/^Latest: t = 10\.000 s · /);
+});
+
+it('charts the bias estimate against the scenario’s true gyro bias', async () => {
+  serveWasm(200);
+  const biased = { ...idealImuParams, gyroBiasRadS: { x: 0.01, y: 0, z: 0 } };
+  render(<App scenario={{ ...quadRollRecovery, imu: { seed: 0, params: biased } }} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Run to end' }));
+  const rows = tableRows('Gyro bias table (every 0.1 s)');
+  expect(rows[0]?.slice(1, 3)).toEqual(['–', `+${((0.01 * 180) / Math.PI).toFixed(3)}`]);
+  // The core seeds its estimate from the still window it aligns to.
+  expect(Number(rows.at(-1)?.[1])).toBeCloseTo((0.01 * 180) / Math.PI, 2);
 });

@@ -1,7 +1,7 @@
 import type { AxisSampleBase } from '@dronelab/scenarios';
-import { useCallback, useMemo, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useCallback, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 
-import { crosshairKey, linePath, linearScale, nearestIndex, niceTicks } from './chart';
+import { crosshairKey, extendPaths, extendValues, linearScale, nearestIndex, niceTicks, roundedDomain, type SeriesPaths, type SeriesValues } from './chart';
 
 interface Timed {
   tS: number;
@@ -10,6 +10,7 @@ interface Timed {
 // The roll chart's margins, so every plot puts the same t at the same x.
 const MARGIN = { top: 12, right: 16, bottom: 32, left: 48 };
 const KEY_STEP_S = 0.1;
+const Y_TICKS = 5;
 
 // For a chart whose width follows its container.
 export function useWidth() {
@@ -66,49 +67,53 @@ export interface TimeChartViewProps<S extends Timed> {
 // Line chart over the run's time axis, with 0 always on the y axis, a crosshair and a readout.
 export function TimeChartView<S extends Timed>(props: TimeChartViewProps<S>) {
   const { samples, series, markers, band, durationS, controlDtS, width, height, label, format, hoverS, onHover } = props;
-  const geometry = useMemo(() => {
-    const times = samples.map((s) => s.tS);
-    // A float32 overflow in the core can turn a value infinite; leaving it out keeps the rest of the
-    // chart. A loop, not Math.min(...values): a long run has more values than a call takes arguments.
-    let lo = Math.min(0, band?.min ?? 0);
-    let hi = Math.max(0, band?.max ?? 0);
-    for (const s of samples) {
-      for (const line of series) {
-        const v = line.value(s);
-        if (!Number.isFinite(v)) continue;
-        lo = Math.min(lo, v);
-        hi = Math.max(hi, v);
-      }
-    }
-    // A floor on the padding keeps an all-zero run (or no samples yet) from collapsing the axis.
-    const pad = Math.max(0.1 * (hi - lo), 0.01);
-    const x = linearScale([0, durationS], [MARGIN.left, width - MARGIN.right]);
-    const y = linearScale([lo - pad, hi + pad], [height - MARGIN.bottom, MARGIN.top]);
-    return {
-      times,
-      x,
-      y,
-      xTicks: niceTicks(0, durationS, Math.max(2, Math.floor(width / 90))),
-      yTicks: niceTicks(lo - pad, hi + pad, 5),
-      lines: series.map((line) => ({ key: line.key, d: linePath(samples.map((s) => [x(s.tS), y(line.value(s))])) })),
-    };
-  }, [samples, series, band?.min, band?.max, durationS, width, height]);
+  // Caches, not state: each is checked against what it was built from before it is extended, so one
+  // left ahead by a render React threw away only costs a rebuild. Late in a run the extremes hold, so a
+  // frame costs its new samples alone.
+  const valueCache = useRef<SeriesValues<S, TimeSeries<S>> | null>(null);
+  const data = useMemo(() => (valueCache.current = extendValues(valueCache.current, samples, series)), [samples, series]);
+  const [yMin, yMax] = roundedDomain(Math.min(0, band?.min ?? 0, data.lo), Math.max(0, band?.max ?? 0, data.hi));
 
-  const { times, x, y } = geometry;
+  const scales = useMemo(
+    () => ({
+      x: linearScale([0, durationS], [MARGIN.left, width - MARGIN.right]),
+      y: linearScale([yMin, yMax], [height - MARGIN.bottom, MARGIN.top]),
+      xTicks: niceTicks(0, durationS, Math.max(2, Math.floor(width / 90))),
+      yTicks: niceTicks(yMin, yMax, Y_TICKS),
+    }),
+    [yMin, yMax, durationS, width, height],
+  );
+  const { x, y } = scales;
+
+  const pathCache = useRef<SeriesPaths | null>(null);
+  const lines = useMemo(() => {
+    pathCache.current = extendPaths(pathCache.current, data, x, y);
+    return series.map((line, k) => ({ key: line.key, d: pathCache.current?.d[k] ?? '' }));
+  }, [data, series, x, y]);
+  const geometry = { ...scales, lines };
   const keyStep = Math.max(1, Math.round(KEY_STEP_S / controlDtS));
-  const hoverIndex = useMemo(() => (hoverS === null ? null : nearestIndex(times, hoverS)), [times, hoverS]);
+  // On data, not times: the times array is the cache's own and grows in place.
+  const hoverIndex = useMemo(() => (hoverS === null ? null : nearestIndex(data.times, hoverS)), [data, hoverS]);
   const hovered = hoverIndex === null ? undefined : samples[hoverIndex];
+  // Plots that share a hover all show the readout, but only the one that set it announces it.
+  const [ownS, setOwnS] = useState<number | null>(null);
+  const active = ownS === hoverS;
+  const hover = (tS: number | null) => {
+    setOwnS(tS);
+    onHover(tS);
+  };
 
   const onPointerMove = (e: PointerEvent<SVGSVGElement>) => {
     const left = e.currentTarget.getBoundingClientRect().left;
-    onHover(x.invert(e.clientX - left));
+    hover(x.invert(e.clientX - left));
   };
   const onKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
     const next = crosshairKey(e.key, hoverIndex, samples.length, keyStep);
     if (next === undefined) return;
     e.preventDefault();
-    onHover(next === null ? null : (samples[next]?.tS ?? null));
+    hover(next === null ? null : (samples[next]?.tS ?? null));
   };
+  const leave = () => hover(null);
 
   return (
     <>
@@ -119,9 +124,9 @@ export function TimeChartView<S extends Timed>(props: TimeChartViewProps<S>) {
         aria-label={label}
         tabIndex={0}
         onPointerMove={onPointerMove}
-        onPointerLeave={() => onHover(null)}
+        onPointerLeave={leave}
         onKeyDown={onKeyDown}
-        onBlur={() => onHover(null)}
+        onBlur={leave}
       >
         {band && (
           <>
@@ -184,7 +189,7 @@ export function TimeChartView<S extends Timed>(props: TimeChartViewProps<S>) {
       {hovered && (
         <div
           className="tooltip"
-          role="status"
+          role={active ? 'status' : undefined}
           // Capped at the room on its side, so on a narrow plot a row wraps rather than spilling past
           // the edge of the page.
           style={

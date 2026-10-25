@@ -1,0 +1,49 @@
+/* The model's colours come from the same tokens, read off the page when the scene is built and again
+   when the colour scheme changes. */
+.quad-view {
+  margin-top: 24px;
+}
+
+.view-stage {
+  position: relative;
+  min-height: 240px;
+}
+
+.view-stage canvas {
+  display: block;
+  border-radius: 8px;
+  background: var(--page);
+  touch-action: none;
+}
+
+.view-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+}
+
+.view-readout {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.key.view-clockwise {
+  background: var(--quad-slot-1);
+}
+
+.key.view-counter-clockwise {
+  background: var(--quad-slot-2);
+}
+
+.key.view-nose {
+  background: var(--text-primary);
+}
+
+.key.view-track {
+  background: var(--text-secondary);
+}

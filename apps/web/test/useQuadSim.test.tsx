@@ -130,6 +130,27 @@ it('applies events to the live run and publishes them with the current params an
   expect(live().events).toHaveLength(3);
 });
 
+it('publishes the same events array while the run adds none, and a new one when it adds or restarts', async () => {
+  const { live } = await renderLive();
+  act(() => live().apply(kick));
+  const events = live().events;
+  act(() => live().step(3));
+  expect(live().events).toBe(events);
+
+  act(() => live().apply(kick));
+  expect(live().events).toEqual([
+    { tick: 0, event: kick },
+    { tick: 3, event: kick },
+  ]);
+  const target = { ...scenario.target, yawRateRadS: 0.5 };
+  const schedule = [
+    { tick: 0, event: { kind: 'setpoint', target } },
+    { tick: 0, event: kick },
+  ] as const;
+  act(() => live().reset(schedule));
+  expect(live().events).toEqual(schedule);
+});
+
 it('publishes the IMU params an imu event sets, and the scenario ones again after a reset', async () => {
   const { live } = await renderLive();
   const imu = { ...scenario.imu.params, gyroSigmaRadS: 0.01 };

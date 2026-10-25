@@ -37,6 +37,16 @@ export function niceTicks(min: number, max: number, approxCount: number): number
   return ticks;
 }
 
+// Padded, and rounded out to whole steps of about a twentieth of the span: the domain holds still while
+// new data stays inside it, so a live run redraws its paths only when it grows past a step, and the
+// steps are fine enough that the data still fills most of the plot.
+export function roundedDomain(lo: number, hi: number): Interval {
+  // A floor on the padding keeps an all-zero run (or no samples yet) from collapsing the axis.
+  const pad = Math.max(0.05 * (hi - lo), 0.01);
+  const step = niceStep((hi - lo + 2 * pad) / 20);
+  return [Math.floor((lo - pad) / step) * step, Math.ceil((hi + pad) / step) * step];
+}
+
 // Covers `base` and the data, rounded out to whole units sized from `base` alone: the domain holds
 // still while the data stays inside it and then grows by whole units, so a live run does not rescale
 // every frame. No data is dataMin = Infinity, dataMax = -Infinity.
@@ -91,6 +101,80 @@ export function growPath<T extends object>(
     d += segment(x, y, d === '');
   }
   return { d, count: items.length, last };
+}
+
+// Each series' value at each item, kept as a run grows so that a frame computes its new items alone.
+// A new run brings new item objects, and a shorter or other list has no item at the old last index,
+// so either fails the identity check and is computed afresh, as is a new list of series.
+export interface SeriesValues<T, L> {
+  series: readonly L[];
+  count: number;
+  last: T | undefined;
+  times: number[];
+  values: number[][];
+  // Over the finite values only, so a float32 overflow in the core leaves the rest of a chart readable;
+  // Infinity and -Infinity while there are none.
+  lo: number;
+  hi: number;
+}
+
+export function extendValues<T extends { tS: number }, L extends { value(item: T): number }>(
+  prev: SeriesValues<T, L> | null,
+  items: readonly T[],
+  series: readonly L[],
+): SeriesValues<T, L> {
+  const extend = prev !== null && prev.series === series && items[prev.count - 1] === prev.last;
+  const next: SeriesValues<T, L> = extend
+    ? { ...prev }
+    : { series, count: 0, last: undefined, times: [], values: series.map(() => []), lo: Infinity, hi: -Infinity };
+  // Written by index and cut to length, so arrays left ahead by a render React threw away stay aligned.
+  for (let i = next.count; i < items.length; i++) {
+    const item = items[i]!;
+    next.times[i] = item.tS;
+    series.forEach((line, k) => {
+      const v = line.value(item);
+      next.values[k]![i] = v;
+      if (!Number.isFinite(v)) return;
+      next.lo = Math.min(next.lo, v);
+      next.hi = Math.max(next.hi, v);
+    });
+  }
+  next.times.length = items.length;
+  for (const values of next.values) values.length = items.length;
+  next.count = items.length;
+  next.last = items[items.length - 1];
+  return next;
+}
+
+// linePath of each series in `data`, appending to `prev` while the values only grew and the scales
+// held, so a frame formats its new points alone.
+export interface SeriesPaths {
+  values: number[][];
+  x: Scale;
+  y: Scale;
+  count: number;
+  d: string[];
+  broken: boolean[];
+}
+
+export function extendPaths(prev: SeriesPaths | null, data: Pick<SeriesValues<unknown, unknown>, 'count' | 'times' | 'values'>, x: Scale, y: Scale): SeriesPaths {
+  const extend = prev !== null && prev.values === data.values && prev.x === x && prev.y === y && data.count >= prev.count;
+  const start = extend ? prev.count : 0;
+  const d = extend ? [...prev.d] : data.values.map(() => '');
+  const broken = extend ? [...prev.broken] : data.values.map(() => true);
+  data.values.forEach((values, k) => {
+    for (let i = start; i < data.count; i++) {
+      const px = x(data.times[i]!);
+      const py = y(values[i]!);
+      if (!Number.isFinite(px) || !Number.isFinite(py)) {
+        broken[k] = true;
+        continue;
+      }
+      d[k] += segment(px, py, broken[k]!);
+      broken[k] = false;
+    }
+  });
+  return { values: data.values, x, y, count: data.count, d, broken };
 }
 
 export function nearestIndex(sorted: readonly number[], value: number): number {
