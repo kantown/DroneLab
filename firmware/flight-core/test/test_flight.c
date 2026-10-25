@@ -252,7 +252,8 @@ static void test_a_nose_up_pitch_past_vertical_stays_a_pitch(void) {
     }
 }
 
-static void test_an_upside_down_estimate_gives_a_finite_limited_setpoint(void) {
+/* Upside down any way back is as good, but there must be one: the setpoint is the full tilt rate. */
+static void test_an_upside_down_estimate_turns_back_at_the_tilt_rate_limit(void) {
     const Quat upside_down[] = {
         {0.0f, 1.0f, 0.0f, 0.0f},
         {0.0f, 0.0f, 1.0f, 0.0f},
@@ -262,7 +263,7 @@ static void test_an_upside_down_estimate_gives_a_finite_limited_setpoint(void) {
     for (int i = 0; i < 4; i++) {
         Vec3 sp = setpoint(upside_down[i], target(0.1f, -0.1f, 0.2f, 0.5f));
         TEST_ASSERT_TRUE(isfinite(sp.x) && isfinite(sp.y));
-        TEST_ASSERT_TRUE(sqrtf(sp.x * sp.x + sp.y * sp.y) <= 3.0f + 1e-5f);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 3.0f, sqrtf(sp.x * sp.x + sp.y * sp.y));
         TEST_ASSERT_EQUAL_FLOAT(0.2f, sp.z);
     }
 }
@@ -507,6 +508,8 @@ static void test_the_quad_seeds_the_gyro_bias_from_a_still_window(void) {
 
 static void test_reset_clears_the_pids_the_rate_loop_and_the_estimator(void) {
     wind_up();
+    tick(level_frame(vec(0.5f, 0.5f, 0.5f)), hover);
+    TEST_ASSERT_TRUE(state.rate_derivative_rad_s2.x != 0.0f);
     flight_reset(&state);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, state.roll_rate.i_term);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, state.pitch_rate.i_term);
@@ -551,7 +554,7 @@ int main(void) {
     RUN_TEST(test_an_estimate_at_the_target_tilt_gives_no_roll_or_pitch_setpoint);
     RUN_TEST(test_the_same_tilt_under_any_heading_gives_the_same_setpoint);
     RUN_TEST(test_a_nose_up_pitch_past_vertical_stays_a_pitch);
-    RUN_TEST(test_an_upside_down_estimate_gives_a_finite_limited_setpoint);
+    RUN_TEST(test_an_upside_down_estimate_turns_back_at_the_tilt_rate_limit);
     RUN_TEST(test_the_yaw_rate_setpoint_is_the_targets);
     RUN_TEST(test_until_aligned_every_motor_is_zero_even_on_failsafe);
     RUN_TEST(test_level_and_still_runs_all_four_at_the_throttle);
