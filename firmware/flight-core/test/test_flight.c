@@ -537,6 +537,11 @@ static ControlTarget position_target(float throttle) {
     return t;
 }
 
+static ControlTarget mission_target(float throttle) {
+    ControlTarget t = {.throttle = throttle, .mode = FLIGHT_MODE_MISSION};
+    return t;
+}
+
 /* Outside ANGLE, and failing safe on a field the mode reads. */
 static ControlTarget unflyable(float throttle) {
     ControlTarget t = position_target(throttle);
@@ -545,9 +550,8 @@ static ControlTarget unflyable(float throttle) {
 }
 
 static void test_a_mode_the_core_does_not_fly_fails_safe(void) {
-    /* MISSION until the mission lands. */
-    const FlightMode modes[] = {FLIGHT_MODE_MISSION, 4u, UINT32_MAX};
-    for (int i = 0; i < 3; i++) {
+    const FlightMode modes[] = {4u, UINT32_MAX};
+    for (int i = 0; i < 2; i++) {
         wind_up();
         float i_term = state.roll_rate.i_term;
         FlightOutput out = tick(level_frame(vec(-0.5f, 0.0f, 0.0f)), in_mode(modes[i], hover));
@@ -668,14 +672,16 @@ static void test_the_navigation_command_drives_the_angle_loop_and_the_mixer(void
 }
 
 static void test_entering_navigation_from_a_held_angle_tilt_moves_no_motor_much(void) {
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 3; i++) {
         setUp();
         navigable();
         hold_estimate(tilt(10.0f * DEG, -5.0f * DEG));
         ControlTarget angle = target(10.0f * DEG, -5.0f * DEG, 0.0f, 0.5f);
         still(angle);
         FlightOutput before = still(angle);
-        ControlTarget t = i == 0 ? position_target(1.0f) : in_mode(FLIGHT_MODE_ALTITUDE, angle);
+        const ControlTarget entered[] = {position_target(1.0f), in_mode(FLIGHT_MODE_ALTITUDE, angle),
+                                         mission_target(1.0f)};
+        ControlTarget t = entered[i];
         t.throttle = 1.0f;
         FlightOutput after = still(t);
         TEST_ASSERT_EQUAL_UINT32(0, after.flags);
@@ -686,8 +692,8 @@ static void test_entering_navigation_from_a_held_angle_tilt_moves_no_motor_much(
 }
 
 static void test_entering_navigation_after_zero_throttle_starts_at_the_hover_throttle(void) {
-    const FlightMode modes[] = {FLIGHT_MODE_ALTITUDE, FLIGHT_MODE_POSITION};
-    for (int i = 0; i < 2; i++) {
+    const FlightMode modes[] = {FLIGHT_MODE_ALTITUDE, FLIGHT_MODE_POSITION, FLIGHT_MODE_MISSION};
+    for (int i = 0; i < 3; i++) {
         setUp();
         navigable();
         params.navigation.hover_throttle = 0.45f;
@@ -875,7 +881,10 @@ static void test_navigation_outputs_are_finite_and_in_range_for_any_params(void)
             params.navigation.velocity.kp = values[b];
             params.navigation.climb.kp = values[a];
             params.navigation.heading_kp = values[b];
+            params.navigation.acceptance_radius_m = values[a];
             navigable();
+            const Waypoint route[2] = {{HOME_LAT + 300, HOME_LON, 2.0f}, {HOME_LAT, HOME_LON + 300, 1.0f}};
+            TEST_ASSERT_TRUE(flight_load_mission(&state, route, 2, 0));
             ControlTarget t = position_target(1.0f);
             t.latitude_bam = HOME_LAT + 300;
             t.altitude_m = 2.0f;
@@ -883,9 +892,171 @@ static void test_navigation_outputs_are_finite_and_in_range_for_any_params(void)
             for (int c = 0; c < 3; c++) {
                 assert_motors_in_range(still(t));
                 assert_motors_in_range(still(in_mode(FLIGHT_MODE_ALTITUDE, target(values[c], 0.1f, 0.0f, 1.0f))));
+                assert_motors_in_range(still(mission_target(1.0f)));
             }
         }
     }
+}
+
+static void test_mission_flies_its_waypoint_through_the_cascade_facing_along_the_leg(void) {
+    navigable();
+    const Waypoint route[1] = {{HOME_LAT + 300, HOME_LON - 400, 1.0f}};
+    TEST_ASSERT_TRUE(flight_load_mission(&state, route, 1, 0));
+    still(mission_target(1.0f));
+    FlightOutput out = still(mission_target(1.0f));
+    TEST_ASSERT_EQUAL_UINT32(0, out.flags);
+    Vec3 ned = geo_ned(&state.position.estimate.home, route[0].latitude_bam, route[0].longitude_bam, 1.0f);
+    TEST_ASSERT_TRUE(ned.x > 1.0f && ned.y < -1.0f);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.4f * ned.x, out.velocity_setpoint_m_s.x);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.4f * ned.y, out.velocity_setpoint_m_s.y);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, -0.75f, out.velocity_setpoint_m_s.z);
+    /* The leg starts where the quad entered MISSION, at home. */
+    TEST_ASSERT_EQUAL_FLOAT(atan2f(ned.y, ned.x), out.heading_target_rad);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, -1.0f, out.rate_setpoint_rad_s.z);
+}
+
+static void test_mission_output_carries_the_index_it_moves_on_to(void) {
+    navigable();
+    const Waypoint route[2] = {{HOME_LAT, HOME_LON, 0.0f}, {HOME_LAT + 300, HOME_LON, 1.0f}};
+    TEST_ASSERT_TRUE(flight_load_mission(&state, route, 2, 0));
+    FlightOutput out = still(mission_target(1.0f));
+    TEST_ASSERT_EQUAL_UINT32(1, state.mission.index);
+    TEST_ASSERT_EQUAL_UINT32(1, out.mission_index);
+    TEST_ASSERT_TRUE(out.velocity_setpoint_m_s.x > 0.1f);
+}
+
+static void test_mission_reaches_a_waypoint_within_the_params_radius(void) {
+    navigable();
+    params.navigation.acceptance_radius_m = 3.0f;
+    const Waypoint route[2] = {{HOME_LAT, HOME_LON, 2.0f}, {HOME_LAT + 300, HOME_LON, 1.0f}};
+    TEST_ASSERT_TRUE(flight_load_mission(&state, route, 2, 0));
+    TEST_ASSERT_EQUAL_UINT32(1, still(mission_target(1.0f)).mission_index);
+}
+
+static void test_an_empty_mission_holds_the_heading_the_quad_has(void) {
+    navigable();
+    hold_estimate(heading(0.6f));
+    FlightOutput out = still(mission_target(1.0f));
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.6f, out.heading_target_rad);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.0f, out.rate_setpoint_rad_s.z);
+}
+
+static void test_a_failsafe_or_stopped_tick_leaves_the_mission_index(void) {
+    navigable();
+    const Waypoint route[2] = {{HOME_LAT, HOME_LON, 0.0f}, {HOME_LAT + 300, HOME_LON, 1.0f}};
+    TEST_ASSERT_TRUE(flight_load_mission(&state, route, 2, 0));
+    FlightOutput out = tick(level_frame(vec(NAN, 0.0f, 0.0f)), mission_target(1.0f));
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(0, out.mission_index);
+    out = still(mission_target(NAN));
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE, out.flags);
+    out = still(mission_target(0.0f));
+    TEST_ASSERT_EQUAL_UINT32(0, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(0, state.mission.index);
+    TEST_ASSERT_EQUAL_UINT32(1, still(mission_target(1.0f)).mission_index);
+}
+
+static void test_mission_reads_no_target_field_but_the_throttle(void) {
+    navigable();
+    const Waypoint route[1] = {{HOME_LAT + 300, HOME_LON - 400, 1.0f}};
+    TEST_ASSERT_TRUE(flight_load_mission(&state, route, 1, 0));
+    FlightOutput plain = still(mission_target(1.0f));
+    setUp();
+    navigable();
+    TEST_ASSERT_TRUE(flight_load_mission(&state, route, 1, 0));
+    ControlTarget t = mission_target(1.0f);
+    t.roll_rad = NAN;
+    t.pitch_rad = INFINITY;
+    t.yaw_rate_rad_s = NAN;
+    t.climb_rate_m_s = -INFINITY;
+    t.latitude_bam = INT32_MIN;
+    t.longitude_bam = INT32_MIN;
+    t.altitude_m = NAN;
+    t.heading_rad = INFINITY;
+    FlightOutput out = still(t);
+    TEST_ASSERT_EQUAL_UINT32(0, out.flags);
+    TEST_ASSERT_EQUAL_MEMORY(&plain, &out, sizeof out);
+}
+
+static void test_entering_mission_again_starts_from_where_the_quad_is(void) {
+    for (int i = 0; i < 2; i++) {
+        setUp();
+        navigable();
+        /* Empty, so it holds where it was entered. */
+        still(mission_target(1.0f));
+        state.position.estimate.position_m = vec(5.0f, 0.0f, 0.0f);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, -2.0f, still(mission_target(1.0f)).velocity_setpoint_m_s.x);
+        still(i == 0 ? position_target(1.0f) : mission_target(0.0f));
+        TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.0f, still(mission_target(1.0f)).velocity_setpoint_m_s.x);
+    }
+}
+
+static void test_a_mission_reload_continues_from_the_index_it_carries(void) {
+    navigable();
+    const Waypoint route[3] = {
+        {HOME_LAT + 300, HOME_LON, 1.0f}, {HOME_LAT, HOME_LON + 400, 1.0f}, {HOME_LAT - 300, HOME_LON, 1.0f}};
+    TEST_ASSERT_TRUE(flight_load_mission(&state, route, 3, 0));
+    TEST_ASSERT_TRUE(still(mission_target(1.0f)).velocity_setpoint_m_s.x > 0.1f);
+    TEST_ASSERT_TRUE(flight_load_mission(&state, route, 3, 2));
+    FlightOutput out = still(mission_target(1.0f));
+    TEST_ASSERT_EQUAL_UINT32(2, out.mission_index);
+    TEST_ASSERT_TRUE(out.velocity_setpoint_m_s.x < -0.1f);
+}
+
+static void test_without_position_mission_holds_level_with_altitude_and_heading_held(void) {
+    /* Empty without a horizontal estimate, then a mission without home. */
+    for (int i = 0; i < 2; i++) {
+        setUp();
+        navigable();
+        PositionEstimate *estimate = &state.position.estimate;
+        if (i == 0) estimate->horizontal_valid = false;
+        if (i == 1) {
+            estimate->has_home = false;
+            const Waypoint route[2] = {{HOME_LAT + 300, HOME_LON - 400, 5.0f}, {HOME_LAT, HOME_LON, 5.0f}};
+            TEST_ASSERT_TRUE(flight_load_mission(&state, route, 2, 0));
+        }
+        hold_estimate(heading(0.6f));
+        estimate->position_m = vec(0.0f, 0.0f, -5.0f);
+        still(mission_target(1.0f));
+        /* Sunk a metre and yawed right. */
+        hold_estimate(heading(0.9f));
+        estimate->position_m = vec(0.0f, 0.0f, -4.0f);
+        FlightOutput out = still(mission_target(1.0f));
+        TEST_ASSERT_EQUAL_UINT32(0, out.flags);
+        TEST_ASSERT_EQUAL_UINT32(0, out.mission_index);
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, out.tilt_target_roll_rad);
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, out.tilt_target_pitch_rad);
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, out.velocity_setpoint_m_s.x);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, -0.75f, out.velocity_setpoint_m_s.z);
+        TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.6f, out.heading_target_rad);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, -0.6f, out.rate_setpoint_rad_s.z);
+    }
+}
+
+static void test_without_altitude_mission_levels_at_the_hover_throttle_and_keeps_its_index(void) {
+    navigable();
+    state.position.estimate.vertical_valid = false;
+    const Waypoint route[2] = {{HOME_LAT, HOME_LON, 0.0f}, {HOME_LAT + 300, HOME_LON, 1.0f}};
+    TEST_ASSERT_TRUE(flight_load_mission(&state, route, 2, 0));
+    FlightOutput out = still(mission_target(1.0f));
+    TEST_ASSERT_EQUAL_UINT32(0, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(0, out.mission_index);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, out.tilt_target_pitch_rad);
+    assert_motors(0.5f, 0.5f, 0.5f, 0.5f, out);
+}
+
+static void test_mission_holds_the_heading_the_quad_has_when_its_heading_becomes_known(void) {
+    navigable();
+    state.attitude.has_heading = false;
+    hold_estimate(heading(0.3f));
+    still(mission_target(1.0f));
+    state.attitude.has_heading = true;
+    hold_estimate(heading(1.0f));
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 1.0f, still(mission_target(1.0f)).heading_target_rad);
+    hold_estimate(heading(1.2f));
+    FlightOutput out = still(mission_target(1.0f));
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 1.0f, out.heading_target_rad);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, -0.4f, out.rate_setpoint_rad_s.z);
 }
 
 static void test_angle_ignores_the_target_fields_it_does_not_read(void) {
@@ -1114,6 +1285,17 @@ int main(void) {
     RUN_TEST(test_a_non_finite_throttle_fails_safe_in_altitude_and_position);
     RUN_TEST(test_angle_clears_the_navigation_loops_so_entering_again_primes_them);
     RUN_TEST(test_navigation_outputs_are_finite_and_in_range_for_any_params);
+    RUN_TEST(test_mission_flies_its_waypoint_through_the_cascade_facing_along_the_leg);
+    RUN_TEST(test_mission_output_carries_the_index_it_moves_on_to);
+    RUN_TEST(test_mission_reaches_a_waypoint_within_the_params_radius);
+    RUN_TEST(test_an_empty_mission_holds_the_heading_the_quad_has);
+    RUN_TEST(test_a_failsafe_or_stopped_tick_leaves_the_mission_index);
+    RUN_TEST(test_mission_reads_no_target_field_but_the_throttle);
+    RUN_TEST(test_entering_mission_again_starts_from_where_the_quad_is);
+    RUN_TEST(test_a_mission_reload_continues_from_the_index_it_carries);
+    RUN_TEST(test_without_position_mission_holds_level_with_altitude_and_heading_held);
+    RUN_TEST(test_without_altitude_mission_levels_at_the_hover_throttle_and_keeps_its_index);
+    RUN_TEST(test_mission_holds_the_heading_the_quad_has_when_its_heading_becomes_known);
     RUN_TEST(test_angle_ignores_the_target_fields_it_does_not_read);
     RUN_TEST(test_fresh_navigation_sensors_are_ignored_for_now);
     RUN_TEST(test_the_collective_is_what_the_mixer_gets);

@@ -170,6 +170,8 @@ static bool target_flyable(const ControlTarget *target) {
     case FLIGHT_MODE_POSITION:
         return geo_latitude_valid(target->latitude_bam) && isfinite(target->altitude_m) &&
                isfinite(target->heading_rad);
+    case FLIGHT_MODE_MISSION:
+        return true;
     default:
         return false;
     }
@@ -196,6 +198,14 @@ static NavigationCommand navigate(FlightState *state, const FlightParams *params
         .position_m = geo_ned(&estimate->home, target->latitude_bam, target->longitude_bam, target->altitude_m),
         .heading_rad = target->heading_rad,
     };
+    if (target->mode == FLIGHT_MODE_MISSION) {
+        bool entering = state->navigation.mode != FLIGHT_MODE_MISSION;
+        MissionGoal leg = mission_update(&state->mission, estimate, navigation_heading(&state->attitude.attitude),
+                                         state->attitude.has_heading, params->navigation.acceptance_radius_m,
+                                         entering);
+        goal.position_m = leg.position_m;
+        goal.heading_rad = leg.heading_rad;
+    }
     NavigationInput input = {
         .attitude = state->attitude.attitude,
         .has_heading = state->attitude.has_heading,
@@ -272,6 +282,7 @@ FlightOutput flight_update(FlightState *state, const FlightParams *params, const
         out.velocity_setpoint_m_s = command.velocity_setpoint_m_s;
         out.acceleration_setpoint_m_s2 = command.acceleration_setpoint_m_s2;
         out.heading_target_rad = command.heading_target_rad;
+        out.mission_index = state->mission.index;
     }
 
     Vec3 setpoint = flight_rate_setpoint(&state->attitude.attitude, &angle, params);

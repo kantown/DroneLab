@@ -29,7 +29,7 @@
 /* The GPS fix was taken this tick. */
 #define SENSOR_FRESH_GPS (1u << 2)
 
-/* What the target asks of the core. One it does not know fails safe, and so far this core flies ANGLE, ALTITUDE and POSITION. Without an altitude estimate, which this core does not make yet, ALTITUDE and POSITION fly level at the hover throttle. */
+/* What the target asks of the core. One it does not know fails safe. Without an altitude estimate, which this core does not make yet, ALTITUDE, POSITION and MISSION fly level at the hover throttle. */
 typedef uint32_t FlightMode;
 /* Roll, pitch, yaw rate and throttle as the collective. */
 #define FLIGHT_MODE_ANGLE 0u
@@ -37,7 +37,7 @@ typedef uint32_t FlightMode;
 #define FLIGHT_MODE_ALTITUDE 1u
 /* Flies to and holds the target latitude, longitude, altitude and heading. */
 #define FLIGHT_MODE_POSITION 2u
-/* Flies the loaded waypoints in order, facing along each leg. */
+/* Flies the loaded waypoints in order and holds the last, facing along each leg; reads no target field but the throttle. Empty, it holds the position and heading the quad had when MISSION was entered or the mission emptied, each of horizontal position, altitude and heading from the first tick it is known. */
 #define FLIGHT_MODE_MISSION 3u
 
 /* Waypoints a mission holds. */
@@ -154,7 +154,7 @@ typedef struct {
     /* Yaw rate setpoint per radian of heading error, 1/s. */
     float heading_kp;
     float max_yaw_rate_rad_s;
-    /* A waypoint counts as reached within this distance, in three dimensions. */
+    /* A waypoint counts as reached within this distance, in three dimensions. A leg no longer than it horizontally keeps the heading held. */
     float acceptance_radius_m;
 } NavigationParams;
 
@@ -243,7 +243,7 @@ typedef struct {
     float heading_target_rad;
     /* What the mixer gets, in [0, 1]; 0 while the motors are stopped. */
     float collective;
-    /* The waypoint flown next. */
+    /* The waypoint flown next, the last once it is reached. */
     uint32_t mission_index;
 } FlightOutput;
 

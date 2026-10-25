@@ -116,7 +116,7 @@ it('reads an i32 TS writes as signed', () => {
 
 it('fails safe in a mode it does not fly, at the last collective whatever the throttle', () => {
   core.update(level(), { ...hover, throttle: 0.6 }, DT);
-  for (const mode of [FLIGHT_MODE_MISSION, 4, 0xffffffff]) {
+  for (const mode of [4, 0xffffffff]) {
     expect(core.update(level(), { ...hover, mode: mode as ControlTarget['mode'], throttle: 1 }, DT)).toMatchObject({
       flags: FLIGHT_FLAG_FAILSAFE,
       motorFrontLeft: expect.closeTo(0.6, 6),
@@ -125,10 +125,10 @@ it('fails safe in a mode it does not fly, at the last collective whatever the th
   }
 });
 
-it('flies altitude and position, level at the hover throttle without an altitude estimate', () => {
+it('flies altitude, position and mission, level at the hover throttle without an altitude estimate', () => {
   core.setParams({ ...params, navigation: { ...params.navigation, hoverThrottle: 0.45 } });
   core.update(level(), hover, DT);
-  for (const mode of [FLIGHT_MODE_ALTITUDE, FLIGHT_MODE_POSITION] as const) {
+  for (const mode of [FLIGHT_MODE_ALTITUDE, FLIGHT_MODE_POSITION, FLIGHT_MODE_MISSION] as const) {
     expect(core.update(level(), { ...hover, mode, rollRad: 0.3, throttle: 1 }, DT)).toMatchObject({
       flags: 0,
       tiltTargetRollRad: 0,
@@ -139,6 +139,24 @@ it('flies altitude and position, level at the hover throttle without an altitude
   expect(core.update(level(), { ...hover, mode: FLIGHT_MODE_POSITION, latitudeBam: 2 ** 30 + 1 }, DT).flags).toBe(
     FLIGHT_FLAG_FAILSAFE,
   );
+});
+
+it('flies a mission from the index it carries, which stays without a position to judge it by', () => {
+  core.setParams({ ...params, navigation: { ...params.navigation, hoverThrottle: 0.45 } });
+  core.update(level(), hover, DT);
+  const route: Waypoint[] = [
+    { latitudeBam: 1000, longitudeBam: -2000, altitudeM: 3 },
+    { latitudeBam: 0, longitudeBam: 0, altitudeM: 0 },
+  ];
+  expect(core.loadMission(route, 0)).toBe(true);
+  const mission: ControlTarget = { ...hover, mode: FLIGHT_MODE_MISSION, rollRad: Number.NaN, throttle: 1 };
+  expect(core.update(level(), mission, DT)).toMatchObject({
+    flags: 0,
+    missionIndex: 0,
+    collective: expect.closeTo(0.45, 6),
+  });
+  expect(core.loadMission(route, 1)).toBe(true);
+  expect(core.update(level(), mission, DT)).toMatchObject({ flags: 0, missionIndex: 1 });
 });
 
 it('ignores fresh navigation sensors and the fields angle mode does not read', () => {

@@ -24,14 +24,14 @@ export const SENSOR_FRESH_BARO = 2 ** 1;
 // The GPS fix was taken this tick.
 export const SENSOR_FRESH_GPS = 2 ** 2;
 
-// What the target asks of the core. One it does not know fails safe, and so far this core flies ANGLE, ALTITUDE and POSITION. Without an altitude estimate, which this core does not make yet, ALTITUDE and POSITION fly level at the hover throttle.
+// What the target asks of the core. One it does not know fails safe. Without an altitude estimate, which this core does not make yet, ALTITUDE, POSITION and MISSION fly level at the hover throttle.
 // Roll, pitch, yaw rate and throttle as the collective.
 export const FLIGHT_MODE_ANGLE = 0;
 // Roll, pitch and yaw rate as in ANGLE; the climb rate moves the altitude the collective holds.
 export const FLIGHT_MODE_ALTITUDE = 1;
 // Flies to and holds the target latitude, longitude, altitude and heading.
 export const FLIGHT_MODE_POSITION = 2;
-// Flies the loaded waypoints in order, facing along each leg.
+// Flies the loaded waypoints in order and holds the last, facing along each leg; reads no target field but the throttle. Empty, it holds the position and heading the quad had when MISSION was entered or the mission emptied, each of horizontal position, altitude and heading from the first tick it is known.
 export const FLIGHT_MODE_MISSION = 3;
 export type FlightMode = typeof FLIGHT_MODE_ANGLE | typeof FLIGHT_MODE_ALTITUDE | typeof FLIGHT_MODE_POSITION | typeof FLIGHT_MODE_MISSION;
 
@@ -149,7 +149,7 @@ export interface NavigationParams {
   // Yaw rate setpoint per radian of heading error, 1/s.
   headingKp: number;
   maxYawRateRadS: number;
-  // A waypoint counts as reached within this distance, in three dimensions.
+  // A waypoint counts as reached within this distance, in three dimensions. A leg no longer than it horizontally keeps the heading held.
   acceptanceRadiusM: number;
 }
 
@@ -238,7 +238,7 @@ export interface FlightOutput {
   headingTargetRad: number;
   // What the mixer gets, in [0, 1]; 0 while the motors are stopped.
   collective: number;
-  // The waypoint flown next.
+  // The waypoint flown next, the last once it is reached.
   missionIndex: number;
 }
 
