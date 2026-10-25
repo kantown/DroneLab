@@ -2,20 +2,20 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
-import { createAxisFlightCore, type AxisFlightCore } from '@dronelab/flight-wasm';
-import { rollRecovery, runAxisScenario } from '@dronelab/scenarios';
+import { createFlightCore, type FlightCore } from '@dronelab/flight-wasm';
+import { quadRollRecovery, runQuadScenario } from '@dronelab/scenarios';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { useCallback } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { MAX_FRAME_S } from '../src/clock';
-import { useAxisSim } from '../src/useAxisSim';
+import { useQuadSim } from '../src/useQuadSim';
 import { useTimeline } from '../src/useTimeline';
 import { fakeFrames } from './frames';
 
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
-const DT = rollRecovery.controlDtS;
-const lastTick = rollRecovery.durationS / DT;
+const DT = quadRollRecovery.controlDtS;
+const lastTick = quadRollRecovery.durationS / DT;
 
 let frames: ReturnType<typeof fakeFrames>;
 
@@ -28,12 +28,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-// Records every step(n) the timeline makes; useAxisSim copies the run once per call.
+// Records every step(n) the timeline makes; useQuadSim copies the run once per call.
 async function renderTimeline() {
-  const core = await createAxisFlightCore(wasm);
+  const core = await createFlightCore(wasm);
   const steps: number[] = [];
   const view = renderHook(() => {
-    const { live } = useAxisSim(rollRecovery, core);
+    const { live } = useQuadSim(quadRollRecovery, core);
     const sim = live?.step;
     const step = useCallback(
       (ticks: number) => {
@@ -53,9 +53,9 @@ async function renderTimeline() {
 }
 
 it('waits for a sim, then plays at 1x from its first frame', async () => {
-  const core = await createAxisFlightCore(wasm);
-  const view = renderHook(({ c }: { c: AxisFlightCore | null }) => useTimeline(useAxisSim(rollRecovery, c).live, DT), {
-    initialProps: { c: null as AxisFlightCore | null },
+  const core = await createFlightCore(wasm);
+  const view = renderHook(({ c }: { c: FlightCore | null }) => useTimeline(useQuadSim(quadRollRecovery, c).live, DT), {
+    initialProps: { c: null as FlightCore | null },
   });
   expect(view.result.current).toMatchObject({ playing: false, speed: 1 });
   expect(frames.pending).toBe(0);
@@ -140,7 +140,7 @@ it('plays the same run whatever the frame timing', async () => {
   frames.frame(0);
   for (let i = 0; !live().done; i++) frames.frame([7, 100, 33, 1][i % 4] ?? 16);
 
-  expect(live().samples).toEqual(runAxisScenario(rollRecovery, await createAxisFlightCore(wasm)));
+  expect(live().samples).toEqual(runQuadScenario(quadRollRecovery, await createFlightCore(wasm)));
 });
 
 it('pauses and resumes the loop, counting no wall time while paused', async () => {
@@ -229,11 +229,11 @@ it('cancels the pending frame on unmount', async () => {
 });
 
 it('hands Reset the schedule the caller builds from the run being reset', async () => {
-  const core = await createAxisFlightCore(wasm);
-  const kick = { kind: 'disturb' as const, deltaRollRateRadS: 0.1 };
+  const core = await createFlightCore(wasm);
+  const kick = { kind: 'kick' as const, deltaBodyRateRadS: { x: 0.1, y: 0, z: 0 } };
   const seen: number[] = [];
   const view = renderHook(() => {
-    const { live } = useAxisSim(rollRecovery, core);
+    const { live } = useQuadSim(quadRollRecovery, core);
     return {
       live,
       timeline: useTimeline(live, DT, (from) => {

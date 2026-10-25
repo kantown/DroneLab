@@ -204,7 +204,8 @@ h2 {
 
 .tooltip-row {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 0 8px;
   align-items: center;
   color: var(--text-secondary);
 }

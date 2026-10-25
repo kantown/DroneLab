@@ -1,24 +1,17 @@
-import {
-  createAxisRecording,
-  isReplayable,
-  parseAxisRecording,
-  type AxisReplayCheck,
-  type AxisScenario,
-  type ImportedAxisRecording,
-} from '@dronelab/scenarios';
+import { createQuadRecording, type QuadReplayCheck, type QuadScenario } from '@dronelab/scenarios';
 import { useRef, useState, type ChangeEvent } from 'react';
 
-import { downloadJson, recordingFileName } from './recordingFile';
-import type { LiveAxisSim } from './useAxisSim';
+import { downloadJson, isAxisRecording, parseRecording, recordingFileName, type ImportedRecording } from './recordingFile';
+import type { LiveQuadSim } from './useQuadSim';
 import './run-tools.css';
 
 interface RecordingPanelProps {
-  scenario: AxisScenario;
-  live: Pick<LiveAxisSim, 'done' | 'events' | 'samples'>;
-  imported: ImportedAxisRecording | null;
+  scenario: QuadScenario;
+  live: Pick<LiveQuadSim, 'done' | 'events' | 'samples'>;
+  imported: ImportedRecording | null;
   // Null until the replayed run is done.
-  check: AxisReplayCheck | null;
-  onImport(recording: ImportedAxisRecording): void;
+  check: QuadReplayCheck | null;
+  onImport(recording: ImportedRecording): void;
   onClose(): void;
 }
 
@@ -28,11 +21,11 @@ export function RecordingPanel({ scenario, live, imported, check, onImport, onCl
   const fileInput = useRef<HTMLInputElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
   // Export writes the live run, which the page does not show while a recording is viewed.
-  const viewing = imported !== null && !isReplayable(imported);
+  const viewing = imported !== null && isAxisRecording(imported);
 
   const exportRun = () => {
     try {
-      downloadJson(JSON.stringify(createAxisRecording(scenario, live)), recordingFileName(scenario.name));
+      downloadJson(JSON.stringify(createQuadRecording(scenario, live)), recordingFileName(scenario.name));
       setProblem(null);
     } catch (e) {
       setProblem(`Export failed: ${message(e)}`);
@@ -45,7 +38,7 @@ export function RecordingPanel({ scenario, live, imported, check, onImport, onCl
     e.target.value = '';
     if (!file) return;
     try {
-      onImport(parseAxisRecording(JSON.parse(await file.text())));
+      onImport(parseRecording(JSON.parse(await file.text())));
       setProblem(null);
     } catch (error) {
       setProblem(`Import failed: ${message(error)}`);
@@ -56,7 +49,9 @@ export function RecordingPanel({ scenario, live, imported, check, onImport, onCl
     <section className="card recording" aria-labelledby="recording-title">
       <header>
         <h2 id="recording-title">Recording</h2>
-        <p className="subtitle">Save the finished run as JSON, or load one to replay it on this flight core.</p>
+        <p className="subtitle">
+          Save the finished run as JSON, or load one to replay it on this flight core. A single-axis run loads for viewing.
+        </p>
       </header>
       <div className="recording-actions">
         <button type="button" onClick={exportRun} disabled={!live.done || viewing}>
@@ -96,19 +91,19 @@ function ImportStatus({ imported, check }: Pick<RecordingPanelProps, 'imported' 
   return (
     <div role="status">
       {imported &&
-        (isReplayable(imported) ? (
-          <ReplayStatus check={check} />
-        ) : (
+        (isAxisRecording(imported) ? (
           <p className="verdict">
-            Showing the recorded run: version {imported.version} was recorded by a controller that read the true roll, so it
-            cannot be replayed on this core.
+            Showing the recorded run: a single-axis run (version {imported.version}) from the pivot this page no longer
+            simulates, so it cannot be replayed.
           </p>
+        ) : (
+          <ReplayStatus check={check} />
         ))}
     </div>
   );
 }
 
-export function ReplayStatus({ check }: { check: AxisReplayCheck | null }) {
+export function ReplayStatus({ check }: { check: QuadReplayCheck | null }) {
   return (
     <p className={check ? 'verdict' : 'tool-hint'}>
       {check ? (

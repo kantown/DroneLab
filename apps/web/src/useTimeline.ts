@@ -1,8 +1,8 @@
-import type { AxisEventAt } from '@dronelab/scenarios';
+import type { QuadEventAt } from '@dronelab/scenarios';
 import { useEffect, useState } from 'react';
 
 import { advanceClock } from './clock';
-import type { LiveAxisSim } from './useAxisSim';
+import type { LiveQuadSim } from './useQuadSim';
 
 export interface TimelineControls {
   // False while there is no sim and once the run is done.
@@ -21,9 +21,9 @@ export interface TimelineControls {
 // ticks themselves are the same at any speed.
 // restartSchedule: what Reset hands the new run, e.g. the gains tuned in the run being reset.
 export function useTimeline(
-  live: LiveAxisSim | null,
+  live: LiveQuadSim | null,
   controlDtS: number,
-  restartSchedule?: (live: LiveAxisSim) => readonly AxisEventAt[],
+  restartSchedule?: (live: LiveQuadSim) => readonly QuadEventAt[],
 ): TimelineControls {
   const [wantPlay, setWantPlay] = useState(true);
   const [speed, setSpeed] = useState(1);

@@ -111,18 +111,13 @@ function parseCurrent(recording: Record<string, unknown>): AxisRecording {
   checkScenario(scenario);
   const events = parseEvents(recording.events, 'events', parseEvent);
   checkReplays(scenario, events);
-  return {
-    format: AXIS_RECORDING_FORMAT,
-    version: AXIS_RECORDING_VERSION,
-    scenario,
-    events,
-    samples: array(recording.samples, 'samples').map((sample, i) => parseSample(sample, `samples[${i}]`)),
-  };
+  const samples = array(recording.samples, 'samples').map((sample, i) => parseSample(sample, `samples[${i}]`));
+  checkSampleTimes(samples, scenario);
+  return { format: AXIS_RECORDING_FORMAT, version: AXIS_RECORDING_VERSION, scenario, events, samples };
 }
 
 // Held to the sim's own checks as a version 3 file is, with an estimator added that is never run,
-// so that a file which parses shows a run the sim could have run. Without a replay to check its
-// samples, they must also be one per controller tick, each at its tick's time.
+// so that a file which parses shows a run the sim could have run.
 function parseLegacy(recording: Record<string, unknown>, version: 1 | 2): LegacyAxisRecording {
   // An ideal IMU reads the same whatever its seed, so version 1 samples, which predate the IMU, get
   // theirs from their state.
@@ -136,6 +131,13 @@ function parseLegacy(recording: Record<string, unknown>, version: 1 | 2): Legacy
     events.map(({ tick, event }) => ({ tick, event: event.kind === 'params' ? { kind: 'params', flight: withEstimator(event.flight) } : event })),
   );
   const samples = array(recording.samples, 'samples').map((sample, i) => parseSampleBase(sample, `samples[${i}]`, v1));
+  checkSampleTimes(samples, scenario);
+  return { format: AXIS_RECORDING_FORMAT, version, scenario, events, samples };
+}
+
+// The app shows axis files of every version without replaying them, so nothing else checks that the
+// samples are one per controller tick, each at its tick's time.
+function checkSampleTimes(samples: readonly AxisSampleBase[], scenario: Pick<AxisScenario, 'durationS' | 'controlDtS'>) {
   const ticks = Math.round(scenario.durationS / scenario.controlDtS) + 1;
   if (samples.length !== ticks) throw new Error(`samples must hold one sample per controller tick, ${ticks}, got ${samples.length}`);
   for (const [tick, sample] of samples.entries()) {
@@ -143,7 +145,6 @@ function parseLegacy(recording: Record<string, unknown>, version: 1 | 2): Legacy
     const tS = tick * scenario.controlDtS;
     if (sample.tS !== tS) throw new Error(`samples[${tick}].tS must be ${tS}, got ${sample.tS}`);
   }
-  return { format: AXIS_RECORDING_FORMAT, version, scenario, events, samples };
 }
 
 const withEstimator = (flight: LegacyAxisFlightParams): AxisFlightParams => ({ ...flight, attitude: rollRecovery.flight.attitude });

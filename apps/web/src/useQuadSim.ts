@@ -1,55 +1,67 @@
-import type { AxisFlightCore, AxisFlightParams } from '@dronelab/flight-wasm';
+import type { ControlTarget, FlightCore, FlightParams } from '@dronelab/flight-wasm';
 import type { ImuParams } from '@dronelab/sim-sensors';
 import {
-  createAxisSim,
-  type AxisEvent,
-  type AxisEventAt,
-  type AxisSample,
-  type AxisScenario,
-  type AxisSim,
+  createQuadSim,
+  type QuadEvent,
+  type QuadEventAt,
+  type QuadSample,
+  type QuadScenario,
+  type QuadSim,
 } from '@dronelab/scenarios';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 interface Snapshot {
-  samples: readonly AxisSample[];
-  events: readonly AxisEventAt[];
-  params: AxisFlightParams;
+  samples: readonly QuadSample[];
+  events: readonly QuadEventAt[];
+  params: FlightParams;
   imuParams: ImuParams;
+  target: ControlTarget;
+  // Whether the next tick reads the vehicle held.
+  held: boolean;
   tick: number;
   done: boolean;
 }
 
-export interface LiveAxisSim extends Snapshot {
+export interface LiveQuadSim extends Snapshot {
   // step and apply are stable across renders and always drive the current sim, so a loop holding an
   // old copy cannot step a sim that reset() replaced on the same core.
   step(ticks: number): void;
-  apply(event: AxisEvent): void;
+  apply(event: QuadEvent): void;
   // Throws if the sim rejects the schedule; the current run then carries on untouched.
-  reset(schedule?: readonly AxisEventAt[]): void;
+  reset(schedule?: readonly QuadEventAt[]): void;
 }
 
-export interface AxisSimHook {
-  live: LiveAxisSim | null;
+export interface QuadSimHook {
+  live: LiveQuadSim | null;
   // Why the scenario could not start; live is null meanwhile.
   error: string | null;
 }
 
 // A new scenario or core starts a new run.
-export function useAxisSim(scenario: AxisScenario, core: AxisFlightCore | null): AxisSimHook {
-  const sim = useRef<AxisSim | null>(null);
+export function useQuadSim(scenario: QuadScenario, core: FlightCore | null): QuadSimHook {
+  const sim = useRef<QuadSim | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const publish = useCallback(() => {
     const s = sim.current;
     setSnapshot(
-      s && { samples: s.samples.slice(), events: s.events.slice(), params: s.params, imuParams: s.imuParams, tick: s.tick, done: s.done },
+      s && {
+        samples: s.samples.slice(),
+        events: s.events.slice(),
+        params: s.params,
+        imuParams: s.imuParams,
+        target: s.target,
+        held: s.held,
+        tick: s.tick,
+        done: s.done,
+      },
     );
   }, []);
 
   const reset = useCallback(
-    (schedule?: readonly AxisEventAt[]) => {
-      sim.current = core && createAxisSim(scenario, core, schedule);
+    (schedule?: readonly QuadEventAt[]) => {
+      sim.current = core && createQuadSim(scenario, core, schedule);
       publish();
     },
     [scenario, core, publish],
@@ -66,7 +78,7 @@ export function useAxisSim(scenario: AxisScenario, core: AxisFlightCore | null):
   );
 
   const apply = useCallback(
-    (event: AxisEvent) => {
+    (event: QuadEvent) => {
       sim.current?.apply(event);
       publish();
     },

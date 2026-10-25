@@ -119,16 +119,18 @@ describe('createAxisRecording', () => {
     });
   });
 
-  it('is a copy that later steps and edits to the scenario do not reach', () => {
+  it('is a copy that later edits to the scenario and the run do not reach', () => {
     const source = structuredClone(scenario);
     const sim = createAxisSim(source, recordingCore().core);
-    sim.step();
-    const recording = createAxisRecording(source, sim);
+    while (!sim.done) sim.step();
+    const samples = structuredClone([...sim.samples]);
+    const recording = createAxisRecording(source, { events: sim.events, samples });
 
-    sim.step();
+    samples[0]!.rollRad = 7;
+    samples.pop();
     source.flight.roll.kp = 7;
     source.initial.rollRad = 7;
-    expect(recording.samples).toHaveLength(1);
+    expect(recording.samples).toEqual(sim.samples);
     expect(recording.scenario).toEqual(scenario);
   });
 
@@ -378,6 +380,8 @@ describe('parseAxisRecording', () => {
     let input = tampered('scenario.durationS', 600);
     input = edit(input, 'scenario.physicsDtS', 0.002 / 100);
     input = edit(input, 'events[1].tick', 300_000);
+    const [first] = recording.samples;
+    input = edit(input, 'samples', Array.from({ length: 300_001 }, (_, tick) => ({ ...first, tS: tick * 0.002 })));
     expect(parseAxisRecording(input)).toMatchObject({
       scenario: { durationS: 600, physicsDtS: 0.002 / 100, controlDtS: 0.002 },
       events: [{ tick: 1 }, { tick: 300_000 }],
@@ -466,18 +470,18 @@ describe('a version 1 or 2 recording', () => {
   it.each([
     ['cut short', recording.samples.length - 1],
     ['with one sample too many', recording.samples.length + 1],
-  ])('rejects samples %s, which no replay would catch', (_, count) => {
-    const samples = (v2 as { samples: unknown[] }).samples;
-    const resized = Array.from({ length: count }, (_, i) => samples[Math.min(i, samples.length - 1)]);
-    for (const file of [v2, v1]) {
+  ])('rejects samples %s in every version, as no replay catches it now', (_, count) => {
+    for (const file of [json(recording), v2, v1]) {
+      const { samples } = file as { samples: unknown[] };
+      const resized = Array.from({ length: count }, (_, i) => samples[Math.min(i, samples.length - 1)]);
       expect(() => parseAxisRecording(edit(file, 'samples', resized))).toThrow(
         new Error(`samples must hold one sample per controller tick, 6, got ${count}`),
       );
     }
   });
 
-  it('rejects a sample away from its tick', () => {
-    for (const file of [v2, v1]) {
+  it('rejects a sample away from its tick in every version', () => {
+    for (const file of [json(recording), v2, v1]) {
       expect(() => parseAxisRecording(edit(file, 'samples[3].tS', 0.0061))).toThrow(
         new Error(`samples[3].tS must be ${3 * scenario.controlDtS}, got 0.0061`),
       );
@@ -629,14 +633,10 @@ describe('replaying a recording', () => {
       });
     });
 
-    it('catches a recording cut short', () => {
+    it('refuses a recording cut short before it is replayed', () => {
       const edited = JSON.parse(file);
       edited.samples.pop();
-      expect(replay(parseReplayable(edited), core)).toEqual({
-        matches: false,
-        tick: 5000,
-        reason: 'the recording has 5000 samples, the replay 5001',
-      });
+      expect(() => parseAxisRecording(edited)).toThrow(new Error('samples must hold one sample per controller tick, 5001, got 5000'));
     });
   });
 });

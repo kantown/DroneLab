@@ -81,8 +81,7 @@ export function ImuChartView({ panel, events, durationS, ...rest }: ImuChartView
       {...rest}
       durationS={durationS}
       series={series}
-      markerTicks={imuTicks}
-      markerClass="imu-change-marker"
+      markers={imuTicks.map((tick) => ({ tick, className: 'imu-change-marker' }))}
       height={HEIGHT}
       label={`${describe(durationS)}, with ${imuTicks.length} IMU ${imuTicks.length === 1 ? 'change' : 'changes'} marked. Arrow keys move the readout.`}
       format={format}

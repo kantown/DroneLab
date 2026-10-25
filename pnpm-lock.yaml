@@ -190,6 +190,9 @@ importers:
       '@dronelab/flight-wasm':
         specifier: workspace:*
         version: link:../../packages/flight-wasm
+      '@dronelab/physics':
+        specifier: workspace:*
+        version: link:../../packages/physics
       '@dronelab/scenarios':
         specifier: workspace:*
         version: link:../../packages/scenarios

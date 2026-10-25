@@ -134,8 +134,7 @@ export function AttitudeChartView({ panel, events, initialImu, durationS, ...res
       {...rest}
       durationS={durationS}
       series={series}
-      markerTicks={alignedS === null ? [] : [Math.round(alignedS / controlDtS)]}
-      markerClass="aligned-marker"
+      markers={alignedS === null ? [] : [{ tick: Math.round(alignedS / controlDtS), className: 'aligned-marker' }]}
       height={HEIGHT}
       label={`${describe(durationS)}, ${marked}. Arrow keys move the readout.`}
       format={format}

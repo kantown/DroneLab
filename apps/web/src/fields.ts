@@ -15,6 +15,24 @@ export function parseNonNegative(text: string): number | null {
   return /^\s*-/.test(text) ? null : parseSigned(text);
 }
 
+export function parseInRange(text: string, min: number, max: number): number | null {
+  const value = parseSigned(text);
+  return value !== null && value >= min && value <= max ? value : null;
+}
+
+// Six significant digits hide the float noise the unit conversions leave in the last digits.
+export const show = (value: number) => String(Number(value.toPrecision(6)));
+
+// Whether two trees of plain objects hold the same numbers at the same keys.
+export function sameValues(a: unknown, b: unknown): boolean {
+  if (typeof a !== 'object' || a === null || typeof b !== 'object' || b === null) return a === b;
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => sameValues((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]))
+  );
+}
+
 // Text typed into fields over the values `over`. Once `over` changes (a field applied, the run
 // changing it, or a reset) the drafts are stale and the fields show the run again.
 export function useDrafts<K extends string>(over: object) {
