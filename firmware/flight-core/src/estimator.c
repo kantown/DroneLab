@@ -98,6 +98,7 @@ void estimator_reset(EstimatorState *state) {
     state->attitude = (Quat){1.0f, 0.0f, 0.0f, 0.0f};
     state->gyro_bias_rad_s = (Vec3){0.0f, 0.0f, 0.0f};
     state->aligned = false;
+    state->has_heading = false;
     state->unaligned_s = 0.0f;
     start_window(state);
 }

@@ -1,4 +1,4 @@
-import type { ControlTarget } from '@dronelab/flight-wasm';
+import type { QuadTarget } from '@dronelab/scenarios';
 
 import { FieldGroup, type Field } from './FieldGroup';
 import { parseInRange, parseSigned, sameValues } from './fields';
@@ -8,7 +8,7 @@ import './pid.css';
 const DEG = Math.PI / 180;
 
 // Past a half turn the same tilt is reached the other way round.
-const angle = (key: 'rollRad' | 'pitchRad', label: string): Field<ControlTarget> => ({
+const angle = (key: 'rollRad' | 'pitchRad', label: string): Field<QuadTarget> => ({
   key,
   label,
   unit: '°',
@@ -18,7 +18,7 @@ const angle = (key: 'rollRad' | 'pitchRad', label: string): Field<ControlTarget>
   error: 'Enter −180 to 180',
 });
 
-const FIELDS: readonly Field<ControlTarget>[] = [
+const FIELDS: readonly Field<QuadTarget>[] = [
   angle('rollRad', 'Roll'),
   angle('pitchRad', 'Pitch'),
   {
@@ -44,7 +44,7 @@ const FIELDS: readonly Field<ControlTarget>[] = [
 
 export interface SetpointPanelProps {
   live: Pick<LiveQuadSim, 'target' | 'done' | 'apply'>;
-  defaults: ControlTarget;
+  defaults: QuadTarget;
   // The collective command whose thrust carries the vehicle's weight.
   hoverThrottle: number;
   replaying?: boolean;
@@ -55,7 +55,7 @@ export function SetpointPanel({ live, defaults, hoverThrottle, replaying = false
   const { target, done } = live;
 
   // apply() throws once the run is over, and a blur or a click can still land after the last tick.
-  const apply = (next: ControlTarget) => {
+  const apply = (next: QuadTarget) => {
     try {
       live.apply({ kind: 'setpoint', target: next });
     } catch {

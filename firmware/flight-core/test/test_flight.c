@@ -508,6 +508,145 @@ static void test_failsafe_at_zero_throttle_still_leaves_the_pids_untouched(void)
     TEST_ASSERT_EQUAL_FLOAT(i_term, state.roll_rate.i_term);
 }
 
+static ControlTarget in_mode(FlightMode mode, ControlTarget t) {
+    t.mode = mode;
+    return t;
+}
+
+static void test_a_mode_the_core_does_not_fly_fails_safe(void) {
+    /* ALTITUDE, POSITION and MISSION until the navigation control lands. */
+    const FlightMode modes[] = {FLIGHT_MODE_ALTITUDE, FLIGHT_MODE_POSITION, FLIGHT_MODE_MISSION, 4u, UINT32_MAX};
+    for (int i = 0; i < 5; i++) {
+        wind_up();
+        float i_term = state.roll_rate.i_term;
+        FlightOutput out = tick(level_frame(vec(-0.5f, 0.0f, 0.0f)), in_mode(modes[i], hover));
+        TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE, out.flags);
+        TEST_ASSERT_EQUAL_FLOAT(i_term, state.roll_rate.i_term);
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, out.rate_setpoint_rad_s.x);
+        flight_reset(&state);
+    }
+}
+
+static void test_a_failsafe_outside_angle_holds_the_last_collective_whatever_the_throttle(void) {
+    align_level();
+    still(target(0.0f, 0.0f, 0.0f, 0.6f));
+    FlightOutput out = still(in_mode(FLIGHT_MODE_POSITION, target(0.0f, 0.0f, 0.0f, 1.0f)));
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE, out.flags);
+    assert_motors(0.6f, 0.6f, 0.6f, 0.6f, out);
+    TEST_ASSERT_EQUAL_FLOAT(0.6f, out.collective);
+    out = still(in_mode(FLIGHT_MODE_POSITION, target(0.0f, 0.0f, 0.0f, 0.2f)));
+    assert_motors(0.6f, 0.6f, 0.6f, 0.6f, out);
+
+    /* A failsafe in ANGLE runs at the target throttle, which is then the last collective. */
+    out = still(target(NAN, 0.0f, 0.0f, 0.3f));
+    assert_motors(0.3f, 0.3f, 0.3f, 0.3f, out);
+    assert_motors(0.3f, 0.3f, 0.3f, 0.3f, still(in_mode(FLIGHT_MODE_POSITION, target(0.0f, 0.0f, 0.0f, 1.0f))));
+
+    /* The throttle still switches the motors off, and they then stay off. */
+    const float offs[] = {0.0f, -1.0f, NAN, INFINITY};
+    for (int i = 0; i < 4; i++) {
+        still(target(0.0f, 0.0f, 0.0f, 0.6f));
+        out = still(in_mode(FLIGHT_MODE_POSITION, target(0.0f, 0.0f, 0.0f, offs[i])));
+        TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE, out.flags);
+        assert_motors(0.0f, 0.0f, 0.0f, 0.0f, out);
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, out.collective);
+        out = still(in_mode(FLIGHT_MODE_POSITION, target(0.0f, 0.0f, 0.0f, 1.0f)));
+        assert_motors(0.0f, 0.0f, 0.0f, 0.0f, out);
+    }
+}
+
+static void test_a_failsafe_after_the_motors_stopped_keeps_them_stopped_outside_angle(void) {
+    align_level();
+    still(target(0.0f, 0.0f, 0.0f, 0.6f));
+    still(target(0.0f, 0.0f, 0.0f, 0.0f));
+    assert_motors(0.0f, 0.0f, 0.0f, 0.0f, still(in_mode(FLIGHT_MODE_MISSION, hover)));
+
+    flight_reset(&state);
+    params.attitude.align_samples = 2;
+    still(target(0.0f, 0.0f, 0.0f, 0.6f));
+    assert_motors(0.0f, 0.0f, 0.0f, 0.0f, still(in_mode(FLIGHT_MODE_MISSION, hover)));
+}
+
+static void test_angle_ignores_the_target_fields_it_does_not_read(void) {
+    align_level();
+    ControlTarget t = target(0.1f, -0.1f, 0.2f, 0.5f);
+    FlightOutput plain = still(t);
+    flight_reset(&state);
+    align_level();
+    t.climb_rate_m_s = NAN;
+    t.latitude_bam = INT32_MIN;
+    t.altitude_m = INFINITY;
+    t.heading_rad = NAN;
+    FlightOutput out = still(t);
+    TEST_ASSERT_EQUAL_UINT32(0, out.flags);
+    TEST_ASSERT_EQUAL_MEMORY(&plain, &out, sizeof out);
+}
+
+static void test_fresh_navigation_sensors_are_ignored_for_now(void) {
+    align_level();
+    FlightOutput plain = still(hover);
+    flight_reset(&state);
+    align_level();
+    SensorFrame frame = level_frame(vec(0.0f, 0.0f, 0.0f));
+    frame.mag_ut = vec(NAN, 20.0f, 40.0f);
+    frame.pressure_pa = NAN;
+    frame.gps = (GpsFix){.latitude_bam = INT32_MIN, .longitude_bam = 5, .velocity_m_s = {INFINITY, 0.0f, 0.0f}};
+    frame.fresh = SENSOR_FRESH_MAG | SENSOR_FRESH_BARO | SENSOR_FRESH_GPS;
+    FlightOutput out = tick(frame, hover);
+    TEST_ASSERT_EQUAL_MEMORY(&plain, &out, sizeof out);
+}
+
+static void test_the_collective_is_what_the_mixer_gets(void) {
+    params.attitude.align_samples = 2;
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, still(hover).collective);
+    TEST_ASSERT_EQUAL_FLOAT(0.5f, still(hover).collective);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, still(target(0.0f, 0.0f, 0.0f, 1.5f)).collective);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, still(target(0.0f, 0.0f, 0.0f, 0.0f)).collective);
+    TEST_ASSERT_EQUAL_FLOAT(0.7f, still(target(NAN, 0.0f, 0.0f, 0.7f)).collective);
+}
+
+static void test_the_tilt_target_is_the_targets_while_the_rate_loop_runs(void) {
+    align_level();
+    FlightOutput out = still(target(0.1f, -0.2f, 0.0f, 0.5f));
+    TEST_ASSERT_EQUAL_FLOAT(0.1f, out.tilt_target_roll_rad);
+    TEST_ASSERT_EQUAL_FLOAT(-0.2f, out.tilt_target_pitch_rad);
+    out = still(target(0.1f, -0.2f, 0.0f, 0.0f));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, out.tilt_target_roll_rad);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, out.tilt_target_pitch_rad);
+}
+
+static void test_the_output_carries_the_estimate_home_and_the_mission_index(void) {
+    align_level();
+    const Waypoint items[3] = {{0, 0, 1.0f}, {1, 1, 2.0f}, {2, 2, 3.0f}};
+    TEST_ASSERT_TRUE(flight_load_mission(&state, items, 3, 1));
+    PositionEstimate *estimate = &state.position.estimate;
+    estimate->position_m = vec(1.0f, -2.0f, -3.0f);
+    estimate->velocity_m_s = vec(0.5f, 0.25f, -0.125f);
+    TEST_ASSERT_TRUE(geo_reference(&estimate->home, -1000, 2000));
+    FlightOutput out = still(hover);
+    TEST_ASSERT_EQUAL_UINT32(1, out.mission_index);
+    TEST_ASSERT_EQUAL_FLOAT(-2.0f, out.position_m.y);
+    TEST_ASSERT_EQUAL_FLOAT(-0.125f, out.velocity_m_s.z);
+    /* Until home exists, whatever the reference holds is not home. */
+    TEST_ASSERT_EQUAL_INT32(0, out.home_latitude_bam);
+    TEST_ASSERT_EQUAL_INT32(0, out.home_longitude_bam);
+    estimate->has_home = true;
+    out = still(hover);
+    TEST_ASSERT_EQUAL_INT32(-1000, out.home_latitude_bam);
+    TEST_ASSERT_EQUAL_INT32(2000, out.home_longitude_bam);
+}
+
+static void test_a_mission_load_goes_to_the_state_and_a_bad_one_is_refused(void) {
+    const Waypoint items[2] = {{10, -20, 1.0f}, {30, -40, 2.0f}};
+    TEST_ASSERT_TRUE(flight_load_mission(&state, items, 2, 5));
+    TEST_ASSERT_EQUAL_UINT32(2, state.mission.count);
+    TEST_ASSERT_EQUAL_UINT32(1, state.mission.index);
+    TEST_ASSERT_EQUAL_INT32(-40, state.mission.items[1].longitude_bam);
+    const Waypoint bad[1] = {{0, 0, NAN}};
+    TEST_ASSERT_FALSE(flight_load_mission(&state, bad, 1, 0));
+    TEST_ASSERT_EQUAL_UINT32(2, state.mission.count);
+}
+
 static void test_a_bad_target_still_lets_the_estimator_take_the_frame(void) {
     align_level();
     const ControlTarget bad[] = {
@@ -549,6 +688,31 @@ static void test_reset_clears_the_pids_the_rate_loop_and_the_estimator(void) {
     TEST_ASSERT_EQUAL_FLOAT(0.0f, state.last_rate_rad_s.x);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, state.rate_derivative_rad_s2.x);
     TEST_ASSERT_FALSE(state.attitude.aligned);
+}
+
+static void test_reset_clears_the_mission_the_estimate_and_the_collective(void) {
+    align_level();
+    const Waypoint items[2] = {{10, -20, 1.0f}, {30, -40, 2.0f}};
+    TEST_ASSERT_TRUE(flight_load_mission(&state, items, 2, 1));
+    state.position.estimate.has_home = true;
+    state.position.estimate.horizontal_valid = true;
+    state.position.estimate.position_m = vec(1.0f, 2.0f, 3.0f);
+    state.navigation.velocity_north.i_term = 0.5f;
+    state.navigation.velocity_east.i_term = -0.5f;
+    state.navigation.climb.i_term = 0.25f;
+    state.attitude.has_heading = true;
+    still(hover);
+    flight_reset(&state);
+    TEST_ASSERT_EQUAL_UINT32(0, state.mission.count);
+    TEST_ASSERT_EQUAL_UINT32(0, state.mission.index);
+    TEST_ASSERT_FALSE(state.position.estimate.has_home);
+    TEST_ASSERT_FALSE(state.position.estimate.horizontal_valid);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, state.position.estimate.position_m.x);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, state.navigation.velocity_north.i_term);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, state.navigation.velocity_east.i_term);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, state.navigation.climb.i_term);
+    TEST_ASSERT_FALSE(state.attitude.has_heading);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, state.collective);
 }
 
 static void test_outputs_are_finite_and_in_range_for_any_input(void) {
@@ -605,9 +769,19 @@ int main(void) {
     RUN_TEST(test_failsafe_runs_all_four_at_the_target_throttle_and_leaves_the_pids_untouched);
     RUN_TEST(test_failsafe_with_a_throttle_that_is_not_finite_stops_the_motors);
     RUN_TEST(test_failsafe_at_zero_throttle_still_leaves_the_pids_untouched);
+    RUN_TEST(test_a_mode_the_core_does_not_fly_fails_safe);
+    RUN_TEST(test_a_failsafe_outside_angle_holds_the_last_collective_whatever_the_throttle);
+    RUN_TEST(test_a_failsafe_after_the_motors_stopped_keeps_them_stopped_outside_angle);
+    RUN_TEST(test_angle_ignores_the_target_fields_it_does_not_read);
+    RUN_TEST(test_fresh_navigation_sensors_are_ignored_for_now);
+    RUN_TEST(test_the_collective_is_what_the_mixer_gets);
+    RUN_TEST(test_the_tilt_target_is_the_targets_while_the_rate_loop_runs);
+    RUN_TEST(test_the_output_carries_the_estimate_home_and_the_mission_index);
+    RUN_TEST(test_a_mission_load_goes_to_the_state_and_a_bad_one_is_refused);
     RUN_TEST(test_a_bad_target_still_lets_the_estimator_take_the_frame);
     RUN_TEST(test_the_quad_seeds_the_gyro_bias_from_a_still_window);
     RUN_TEST(test_reset_clears_the_pids_the_rate_loop_and_the_estimator);
+    RUN_TEST(test_reset_clears_the_mission_the_estimate_and_the_collective);
     RUN_TEST(test_outputs_are_finite_and_in_range_for_any_input);
     return UNITY_END();
 }

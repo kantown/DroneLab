@@ -1,13 +1,7 @@
-import {
-  FLIGHT_FLAG_FAILSAFE,
-  FLIGHT_FLAG_UNALIGNED,
-  type EstimatorParams,
-  type PidOutput,
-  type PidParams,
-  type Quat,
-  type Vec3,
-} from '@dronelab/flight-wasm';
+import { FLIGHT_FLAG_FAILSAFE, FLIGHT_FLAG_UNALIGNED, type PidOutput, type PidParams, type Quat, type Vec3 } from '@dronelab/flight-wasm';
 import type { ImuParams, ImuReading } from '@dronelab/sim-sensors';
+
+import type { ImuEstimatorParams } from './parse';
 
 // The single-axis runs the page recorded before the quad, on the spec §4 v0 pivot: one roll axis on
 // a frictionless pivot through the centre of mass. Nothing runs them any more; they are only shown.
@@ -27,7 +21,7 @@ export interface AxisParams {
 export interface AxisFlightParams {
   roll: PidParams;
   baseThrottle: number;
-  attitude: EstimatorParams;
+  attitude: ImuEstimatorParams;
 }
 
 export interface AxisFlightOutput {

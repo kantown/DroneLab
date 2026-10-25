@@ -5,11 +5,43 @@
 
 #include <stdint.h>
 
-/* A non-finite IMU value or target, a dt that is not positive and finite, or an estimator step that would not be finite: no correction and the PIDs untouched, the motors at the target throttle when finite, 0 while unaligned. A frame the estimator rejects leaves it untouched too. */
+/* A non-finite IMU value, a target field the mode reads that is not finite, a mode the core does not know, a dt that is not positive and finite, or an estimator step that would not be finite: no correction and the loops untouched. While the throttle is on, the motors run at it in ANGLE and at the last collective in any other mode; 0 while unaligned. A frame the estimator rejects leaves it untouched too. */
 #define FLIGHT_FLAG_FAILSAFE (1u << 0)
 
 /* The estimator has not aligned since the reset: every motor 0, no correction. */
 #define FLIGHT_FLAG_UNALIGNED (1u << 1)
+
+/* The attitude has no heading from the magnetometer: no usable field since alignment, or none for the magnetometer timeout. Navigation then holds level with a yaw rate of 0. This core does not set it yet. */
+#define FLIGHT_FLAG_NO_HEADING (1u << 2)
+
+/* No barometer reference yet, or no fresh pressure for the barometer timeout: the vertical estimate coasts. This core does not set it yet. */
+#define FLIGHT_FLAG_NO_ALTITUDE (1u << 3)
+
+/* No home yet, or no fresh GPS fix for the GPS timeout: the horizontal estimate coasts. This core does not set it yet. */
+#define FLIGHT_FLAG_NO_POSITION (1u << 4)
+
+/* The magnetometer field was read this tick. */
+#define SENSOR_FRESH_MAG (1u << 0)
+
+/* The pressure was read this tick. */
+#define SENSOR_FRESH_BARO (1u << 1)
+
+/* The GPS fix was taken this tick. */
+#define SENSOR_FRESH_GPS (1u << 2)
+
+/* What the target asks of the core. One it does not know fails safe, and so far this core flies only ANGLE. */
+typedef uint32_t FlightMode;
+/* Roll, pitch, yaw rate and throttle as the collective. */
+#define FLIGHT_MODE_ANGLE 0u
+/* Roll, pitch and yaw rate as in ANGLE; the climb rate moves the altitude the collective holds. */
+#define FLIGHT_MODE_ALTITUDE 1u
+/* Flies to and holds the target latitude, longitude, altitude and heading. */
+#define FLIGHT_MODE_POSITION 2u
+/* Flies the loaded waypoints in order, facing along each leg. */
+#define FLIGHT_MODE_MISSION 3u
+
+/* Waypoints a mission holds. */
+#define FLIGHT_MISSION_CAPACITY 32u
 
 typedef struct {
     float x;
@@ -25,11 +57,27 @@ typedef struct {
     float z;
 } Quat;
 
-/* One raw IMU read, body FRD. */
+typedef struct {
+    /* Binary angle: a full turn is 2^32, so one unit is pi/2^31 rad; valid within +-2^30. */
+    int32_t latitude_bam;
+    /* Binary angle: a full turn is 2^32, so one unit is pi/2^31 rad. */
+    int32_t longitude_bam;
+    /* World NED. */
+    Vec3 velocity_m_s;
+} GpsFix;
+
+/* One tick's sensor reads, body FRD. The IMU is read every tick; the others count only when their fresh bit is set, and are ignored otherwise, whatever they hold. This core ignores them all so far. */
 typedef struct {
     Vec3 gyro_rad_s;
     /* Specific force: (0, 0, -g) level and at rest. */
     Vec3 accel_m_s2;
+    /* Magnetic field, microtesla. */
+    Vec3 mag_ut;
+    /* Static pressure. */
+    float pressure_pa;
+    GpsFix gps;
+    /* SENSOR_FRESH_* bits. */
+    uint32_t fresh;
 } SensorFrame;
 
 typedef struct {
@@ -55,7 +103,60 @@ typedef struct {
     float align_gyro_spread_rad_s;
     /* After this long unaligned, the next full window aligns whether still or not, to its latest sample unless still. */
     float align_timeout_s;
+    /* Correction of the heading towards the magnetometer's, about the world vertical only, 1/s. */
+    float mag_kp;
+    /* A field with a smaller horizontal part neither aligns the heading nor corrects it. */
+    float mag_min_horizontal_ut;
+    /* Bearing of magnetic north from true north, east positive. */
+    float declination_rad;
+    /* Hard iron, subtracted from the reading, body FRD. */
+    Vec3 mag_offset_ut;
+    /* Without a usable fresh field this long, the heading coasts on the gyro and FLIGHT_FLAG_NO_HEADING is set. */
+    float mag_timeout_s;
+    /* Accelerometer correction gain while the GPS acceleration is compensated, 1/s; at or below 0 the compensation is off. */
+    float compensated_kp;
 } EstimatorParams;
+
+/* Third-order complementary filter per world axis: gains 3/tau, 3/tau^2 and 1/tau^3 put its error poles at -1/tau. */
+typedef struct {
+    /* North and east, corrected by GPS. */
+    float horizontal_tau_s;
+    /* Down, corrected by the barometer. */
+    float vertical_tau_s;
+    /* Without a fresh fix this long, the horizontal estimate coasts. */
+    float gps_timeout_s;
+    /* Without a fresh pressure this long, the vertical estimate coasts. */
+    float baro_timeout_s;
+    /* First-order low-pass on the GPS velocity's change, the acceleration the attitude estimator compensates. */
+    float acceleration_cutoff_hz;
+} PositionParams;
+
+typedef struct {
+    /* Velocity setpoint per metre of horizontal position error, 1/s. */
+    float position_kp;
+    /* Per horizontal NED axis: acceleration setpoint in m/s^2 from velocity error in m/s. */
+    PidParams velocity;
+    /* Climb rate setpoint per metre of altitude error, 1/s. */
+    float altitude_kp;
+    /* Vertical acceleration setpoint in m/s^2 from climb rate error in m/s. */
+    PidParams climb;
+    /* Collective that holds a level hover. */
+    float hover_throttle;
+    /* Floor of the collective while navigating, above 0 so the mixer never reads it as off. */
+    float min_collective;
+    /* Horizontal. */
+    float max_speed_m_s;
+    float max_climb_m_s;
+    float max_descent_m_s;
+    /* Below g, so the thrust never points down. */
+    float max_descent_acceleration_m_s2;
+    float max_tilt_rad;
+    /* Yaw rate setpoint per radian of heading error, 1/s. */
+    float heading_kp;
+    float max_yaw_rate_rad_s;
+    /* A waypoint counts as reached within this distance, in three dimensions. */
+    float acceptance_radius_m;
+} NavigationParams;
 
 typedef struct {
     float p;
@@ -64,15 +165,35 @@ typedef struct {
     float out;
 } PidOutput;
 
-/* Angle mode. Roll and pitch are the tilt from level as a rotation vector on the heading's forward and right axes, so a pitch past vertical stays a pitch. */
+/* Roll and pitch are the tilt from level as a rotation vector on the heading's forward and right axes, so a pitch past vertical stays a pitch. Each mode reads only its own fields. */
 typedef struct {
     float roll_rad;
     float pitch_rad;
     /* Body FRD. */
     float yaw_rate_rad_s;
-    /* Collective, clamped to [0, 1]; at or below 0 the motors stop and, unless the tick fails safe, the rate integrators clear. */
+    /* The motors' on switch in every mode: at or below 0, or not finite, they stop and, unless the tick fails safe, the rate integrators clear. In ANGLE it is the collective, clamped to [0, 1]. */
     float throttle;
+    FlightMode mode;
+    /* ALTITUDE: up positive. */
+    float climb_rate_m_s;
+    /* POSITION. Binary angle: a full turn is 2^32, so one unit is pi/2^31 rad; valid within +-2^30. */
+    int32_t latitude_bam;
+    /* POSITION. Binary angle: a full turn is 2^32, so one unit is pi/2^31 rad. */
+    int32_t longitude_bam;
+    /* POSITION: above home. */
+    float altitude_m;
+    /* POSITION: from true north, clockwise seen from above. */
+    float heading_rad;
 } ControlTarget;
+
+typedef struct {
+    /* Binary angle: a full turn is 2^32, so one unit is pi/2^31 rad; valid within +-2^30. */
+    int32_t latitude_bam;
+    /* Binary angle: a full turn is 2^32, so one unit is pi/2^31 rad. */
+    int32_t longitude_bam;
+    /* Above home. */
+    float altitude_m;
+} Waypoint;
 
 typedef struct {
     /* Roll and pitch rate setpoint per radian of tilt error, 1/s. */
@@ -85,6 +206,8 @@ typedef struct {
     /* First-order low-pass on the measured rate's derivative that D acts on; not positive leaves it unfiltered. */
     float d_cutoff_hz;
     EstimatorParams attitude;
+    PositionParams position;
+    NavigationParams navigation;
 } FlightParams;
 
 /* Quad X: front-left and rear-right spin clockwise seen from above, front-right and rear-left counter-clockwise. */
@@ -102,6 +225,26 @@ typedef struct {
     /* Identity until aligned. */
     Quat attitude;
     Vec3 gyro_bias_rad_s;
+    /* Estimate, world NED from home; zero until home. */
+    Vec3 position_m;
+    /* Estimate, world NED. */
+    Vec3 velocity_m_s;
+    /* Zero until home. */
+    int32_t home_latitude_bam;
+    int32_t home_longitude_bam;
+    /* World NED; zero while no navigation loop runs. */
+    Vec3 velocity_setpoint_m_s;
+    /* World NED; zero while no navigation loop runs. */
+    Vec3 acceleration_setpoint_m_s2;
+    /* The tilt the angle loop flies to, the target's in ANGLE; zero while the rate loop does not run. */
+    float tilt_target_roll_rad;
+    float tilt_target_pitch_rad;
+    /* Zero unless the mode holds a heading. */
+    float heading_target_rad;
+    /* What the mixer gets, in [0, 1]; 0 while the motors are stopped. */
+    float collective;
+    /* The waypoint flown next. */
+    uint32_t mission_index;
 } FlightOutput;
 
 #endif

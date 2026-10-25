@@ -1,7 +1,6 @@
-import type { EstimatorParams } from '@dronelab/flight-wasm';
 import { idealImuParams, STANDARD_GRAVITY_MS2, type ImuReading } from '@dronelab/sim-sensors';
 
-import type { AxisEventAt, AxisFlightOutput, AxisRecording, AxisSample, AxisScenario } from '../src/index';
+import type { AxisEventAt, AxisFlightOutput, AxisRecording, AxisSample, AxisScenario, ImuEstimatorParams } from '../src/index';
 
 export const scenario: AxisScenario = {
   name: 'test',
@@ -64,7 +63,7 @@ export function axisRecording(): AxisRecording {
   return JSON.parse(JSON.stringify({ format: 'dronelab.axis-run', version: 3, scenario, events, samples }));
 }
 
-export const badEstimatorParams: [string, Partial<EstimatorParams>, RegExp][] = [
+export const badEstimatorParams: [string, Partial<ImuEstimatorParams>, RegExp][] = [
   ['window of 0', { alignSamples: 0 }, /alignSamples must be a whole number in \[1, 4294967295\], got 0$/],
   ['fractional window', { alignSamples: 2.5 }, /alignSamples must be a whole number in \[1, 4294967295\], got 2\.5$/],
   ['window past uint32', { alignSamples: 2 ** 32 }, /alignSamples must be a whole number in \[1, 4294967295\], got 4294967296$/],

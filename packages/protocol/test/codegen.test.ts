@@ -38,6 +38,33 @@ const schema: Schema = { flags: [{ name: 'DEMO_FLAG_LATE', bit: 3, doc: 'Came af
 
 const generated = (path: string) => generateFiles(schema).find((f) => f.path === path)?.contents ?? '';
 
+const fix: StructSpec = {
+  name: 'Fix',
+  fields: [
+    { name: 'latitude_bam', type: 'i32' },
+    { name: 'mode', type: 'DemoMode' },
+  ],
+};
+const named: Schema = {
+  flags: [
+    { name: 'DEMO_FLAG_LATE', bit: 3 },
+    { name: 'DEMO_FRESH_GPS', bit: 3, set: 'DemoFresh' },
+  ],
+  enums: [
+    {
+      name: 'DemoMode',
+      doc: 'What the demo flies.',
+      values: [
+        { name: 'DEMO_MODE_IDLE', value: 0 },
+        { name: 'DEMO_MODE_HOLD', value: 2, doc: 'Stays put.' },
+      ],
+    },
+  ],
+  constants: [{ name: 'DEMO_CAPACITY', value: 32, doc: 'Items it holds.' }],
+  structs: [vec2, fix],
+};
+const generatedNamed = (path: string) => generateFiles(named).find((f) => f.path === path)?.contents ?? '';
+
 describe('the committed contract', () => {
   const flight = JSON.parse(readFileSync(join(root, SCHEMA_PATH), 'utf8')) as Schema;
 
@@ -60,11 +87,21 @@ describe('layout', () => {
     });
   });
 
+  it('takes an enum field as a u32 and an i32 as 4 bytes', () => {
+    expect(layout(named).get('Fix')).toMatchObject({ size: 8, fields: [{ offset: 0 }, { offset: 4 }] });
+  });
+
+  it('lets two flag sets use the same bit', () => {
+    expect(() => layout(named)).not.toThrow();
+  });
+
   const withStruct = (struct: StructSpec): Schema => ({ flags: [], structs: [vec2, struct] });
-  const withFlag = (name: string, bit: number): Schema => ({
-    flags: [{ name: 'DEMO_FLAG_A', bit: 0 }, { name, bit }],
+  const withFlag = (name: string, bit: number, set?: string): Schema => ({
+    flags: [{ name: 'DEMO_FLAG_A', bit: 0, set }, { name, bit, set }],
     structs: [vec2],
   });
+  const withEnum = (values: { name: string; value: number }[], name = 'DemoMode'): Schema => ({ ...named, enums: [{ name, values }] });
+  const withConstant = (name: string, value: number): Schema => ({ ...named, constants: [{ name, value }] });
 
   it.each<[string, Schema, string]>([
     ['a struct name not in PascalCase', withStruct({ ...sample, name: 'sample' }), 'struct sample: name must be PascalCase'],
@@ -94,6 +131,33 @@ describe('layout', () => {
     ['a fractional flag bit', withFlag('DEMO_FLAG_B', 1.5), 'flag DEMO_FLAG_B: bit must be a whole number in [0, 31]'],
     ['a negative flag bit', withFlag('DEMO_FLAG_B', -1), 'flag DEMO_FLAG_B: bit must be a whole number in [0, 31]'],
     ['a flag bit taken twice', withFlag('DEMO_FLAG_B', 0), 'flag DEMO_FLAG_B: bit 0 is taken'],
+    ['a flag bit taken twice in one set', withFlag('DEMO_FLAG_B', 0, 'DemoSet'), 'flag DEMO_FLAG_B: bit 0 is taken in DemoSet'],
+    ['an enum name not in PascalCase', withEnum([{ name: 'DEMO_MODE_IDLE', value: 0 }], 'demoMode'), 'enum demoMode: name must be PascalCase'],
+    [
+      'an enum defined twice',
+      { ...named, enums: [...(named.enums ?? []), { name: 'DemoMode', values: [{ name: 'DEMO_MODE_X', value: 0 }] }] },
+      'enum DemoMode: defined twice',
+    ],
+    ['an enum with no values', withEnum([]), 'enum DemoMode: has no values'],
+    ['a fractional enum value', withEnum([{ name: 'DEMO_MODE_IDLE', value: 0.5 }]), 'enum DemoMode value DEMO_MODE_IDLE: value must be a whole number in [0, 2^32)'],
+    ['a negative enum value', withEnum([{ name: 'DEMO_MODE_IDLE', value: -1 }]), 'enum DemoMode value DEMO_MODE_IDLE: value must be a whole number in [0, 2^32)'],
+    ['an enum value past u32', withEnum([{ name: 'DEMO_MODE_IDLE', value: 2 ** 32 }]), 'enum DemoMode value DEMO_MODE_IDLE: value must be a whole number in [0, 2^32)'],
+    [
+      'an enum value taken twice',
+      withEnum([
+        { name: 'DEMO_MODE_IDLE', value: 1 },
+        { name: 'DEMO_MODE_HOLD', value: 1 },
+      ]),
+      'enum DemoMode value DEMO_MODE_HOLD: value 1 is taken',
+    ],
+    ['an enum value name not in UPPER_SNAKE_CASE', withEnum([{ name: 'idle', value: 0 }]), 'enum DemoMode value idle: name must be UPPER_SNAKE_CASE'],
+    ['an enum value named like a flag', withEnum([{ name: 'DEMO_FLAG_LATE', value: 0 }]), 'enum DemoMode value DEMO_FLAG_LATE: defined twice'],
+    ['a constant named like an enum value', withConstant('DEMO_MODE_HOLD', 1), 'constant DEMO_MODE_HOLD: defined twice'],
+    ['a constant name not in UPPER_SNAKE_CASE', withConstant('capacity', 1), 'constant capacity: name must be UPPER_SNAKE_CASE'],
+    ['a fractional constant', withConstant('DEMO_CAPACITY', 1.5), 'constant DEMO_CAPACITY: value must be a whole number in [0, 2^32)'],
+    ['a negative constant', withConstant('DEMO_CAPACITY', -1), 'constant DEMO_CAPACITY: value must be a whole number in [0, 2^32)'],
+    ['a constant past u32', withConstant('DEMO_CAPACITY', 2 ** 32), 'constant DEMO_CAPACITY: value must be a whole number in [0, 2^32)'],
+    ['a struct named like an enum', { ...named, structs: [{ name: 'DemoMode', fields: [{ name: 'x', type: 'f32' }] }] }, 'struct DemoMode: defined twice'],
   ])('rejects %s', (_, bad, message) => {
     expect(() => layout(bad)).toThrow(message);
     expect(() => generateFiles(bad)).toThrow(message);
@@ -163,6 +227,50 @@ describe('generateFiles', () => {
       ].join('\n'),
     );
     expect(ts).toContain('  view.setFloat32(ptr + 4, value.yM, true);');
+  });
+});
+
+describe('generateFiles with enums, constants and i32', () => {
+  it('declares an enum as a u32 typedef with its values, constants as unsigned, and i32 as int32_t', () => {
+    const header = generatedNamed(C_HEADER_PATH);
+    expect(header).toContain(
+      ['/* What the demo flies. */', 'typedef uint32_t DemoMode;', '#define DEMO_MODE_IDLE 0u', '/* Stays put. */', '#define DEMO_MODE_HOLD 2u', ''].join('\n'),
+    );
+    expect(header).toContain('/* Items it holds. */\n#define DEMO_CAPACITY 32u\n');
+    expect(header).toContain('typedef struct {\n    int32_t latitude_bam;\n    DemoMode mode;\n} Fix;');
+    expect(header.indexOf('typedef uint32_t DemoMode;')).toBeLessThan(header.indexOf('} Fix;'));
+  });
+
+  it('declares an enum in TS as constants and the union of their types', () => {
+    const ts = generatedNamed(TS_PATH);
+    expect(ts).toContain(
+      [
+        '// What the demo flies.',
+        'export const DEMO_MODE_IDLE = 0;',
+        '// Stays put.',
+        'export const DEMO_MODE_HOLD = 2;',
+        'export type DemoMode = typeof DEMO_MODE_IDLE | typeof DEMO_MODE_HOLD;',
+      ].join('\n'),
+    );
+    expect(ts).toContain('// Items it holds.\nexport const DEMO_CAPACITY = 32;');
+    expect(ts).toContain('export interface Fix {\n  latitudeBam: number;\n  mode: DemoMode;\n}');
+  });
+
+  it('writes and reads an i32 signed and an enum as a u32', () => {
+    const ts = generatedNamed(TS_PATH);
+    expect(ts).toContain('  view.setInt32(ptr, value.latitudeBam, true);\n  view.setUint32(ptr + 4, value.mode, true);');
+    expect(ts).toContain('    latitudeBam: view.getInt32(ptr, true),\n    mode: view.getUint32(ptr + 4, true) as DemoMode,');
+  });
+
+  it('gives each struct size for arrays of one', () => {
+    expect(generatedNamed(TS_PATH)).toContain('export const STRUCT_SIZE = {\n  Vec2: 8,\n  Fix: 8,\n} as const;');
+  });
+
+  it('lists every flag, enum value and constant in C and in TS alike', () => {
+    const entries = /#define CONTRACT_VALUES \\\n([\s\S]*?)\n\n/.exec(generatedNamed(C_LAYOUT_PATH))?.[1]?.split(', \\\n').map((e) => e.trim());
+    const order = ['DEMO_FLAG_LATE', 'DEMO_FRESH_GPS', 'DEMO_MODE_IDLE', 'DEMO_MODE_HOLD', 'DEMO_CAPACITY'];
+    expect(entries).toEqual(order);
+    expect(generatedNamed(TS_PATH)).toContain(`export function valuesTable(): number[] {\n  return [\n${order.map((n) => `    ${n},\n`).join('')}  ];\n}`);
   });
 });
 

@@ -143,6 +143,31 @@ void flight_reset(FlightState *state) {
     state->last_rate_rad_s = (Vec3){0.0f, 0.0f, 0.0f};
     state->rate_derivative_rad_s2 = (Vec3){0.0f, 0.0f, 0.0f};
     estimator_reset(&state->attitude);
+    position_reset(&state->position);
+    navigation_reset(&state->navigation);
+    mission_reset(&state->mission);
+    state->collective = 0.0f;
+}
+
+bool flight_load_mission(FlightState *state, const Waypoint *items, uint32_t count, uint32_t current) {
+    return mission_load(&state->mission, items, count, current);
+}
+
+/* Whether this core flies the target's mode, with every field the mode reads finite. */
+static bool target_flyable(const ControlTarget *target) {
+    switch (target->mode) {
+    case FLIGHT_MODE_ANGLE:
+        return isfinite(target->roll_rad) && isfinite(target->pitch_rad) && isfinite(target->yaw_rate_rad_s) &&
+               isfinite(target->throttle);
+    default:
+        return false;
+    }
+}
+
+static void stop_motors(FlightState *state, FlightOutput *out) {
+    out->motor_front_left = out->motor_front_right = out->motor_rear_right = out->motor_rear_left = 0.0f;
+    out->collective = 0.0f;
+    state->collective = 0.0f;
 }
 
 FlightOutput flight_update(FlightState *state, const FlightParams *params, const SensorFrame *sensors,
@@ -153,31 +178,45 @@ FlightOutput flight_update(FlightState *state, const FlightParams *params, const
                                               &sensors->accel_m_s2, dt);
     out.attitude = state->attitude.attitude;
     out.gyro_bias_rad_s = state->attitude.gyro_bias_rad_s;
-
-    bool target_finite = isfinite(target->roll_rad) && isfinite(target->pitch_rad) &&
-                         isfinite(target->yaw_rate_rad_s) && isfinite(target->throttle);
-    if (status == ESTIMATOR_REJECTED || !target_finite) {
-        out.flags = FLIGHT_FLAG_FAILSAFE;
+    const PositionEstimate *estimate = &state->position.estimate;
+    out.position_m = estimate->position_m;
+    out.velocity_m_s = estimate->velocity_m_s;
+    if (estimate->has_home) {
+        out.home_latitude_bam = estimate->home.latitude_bam;
+        out.home_longitude_bam = estimate->home.longitude_bam;
     }
+    out.mission_index = state->mission.index;
+
+    bool failsafe = status == ESTIMATOR_REJECTED || !target_flyable(target);
+    if (failsafe) out.flags = FLIGHT_FLAG_FAILSAFE;
     /* A core that does not know its attitude never spins the motors, failsafe or not. */
     if (!state->attitude.aligned) {
         out.flags |= FLIGHT_FLAG_UNALIGNED;
+        stop_motors(state, &out);
         return out;
     }
-    /* Failsafe comes before zero throttle: the PIDs stay as they were whatever the throttle. */
-    if (out.flags != 0) {
+    /* Zero throttle stands in for disarmed until arming exists (M6/M7), in every mode. Failsafe comes
+       before it: the PIDs stay as they were whatever the throttle. */
+    bool throttle_on = target->throttle > 0.0f && isfinite(target->throttle);
+    if (failsafe) {
         state->rate_primed = false;
-        float throttle = isfinite(target->throttle) ? clamp01(target->throttle) : 0.0f;
-        out.motor_front_left = out.motor_front_right = out.motor_rear_right = out.motor_rear_left = throttle;
+        if (!throttle_on) {
+            stop_motors(state, &out);
+            return out;
+        }
+        /* Outside ANGLE the throttle only switches the motors on, so the collective it held stays. */
+        float collective = target->mode == FLIGHT_MODE_ANGLE ? clamp01(target->throttle) : state->collective;
+        out.motor_front_left = out.motor_front_right = out.motor_rear_right = out.motor_rear_left = collective;
+        out.collective = state->collective = collective;
         return out;
     }
-    /* Zero throttle stands in for disarmed until arming exists (M6/M7): the motors stop, and nothing
-       winds up while they are off to kick them on the way back. */
-    if (!(target->throttle > 0.0f)) {
+    /* Nothing winds up while the motors are off to kick them on the way back. */
+    if (!throttle_on) {
         pid_reset(&state->roll_rate);
         pid_reset(&state->pitch_rate);
         pid_reset(&state->yaw_rate);
         state->rate_primed = false;
+        stop_motors(state, &out);
         return out;
     }
 
@@ -191,7 +230,11 @@ FlightOutput flight_update(FlightState *state, const FlightParams *params, const
     out.pitch_rate_pid = pid_update(&state->pitch_rate, &params->pitch_rate, setpoint.y - rate.y, derivative.y, dt);
     out.yaw_rate_pid = pid_update(&state->yaw_rate, &params->yaw_rate, setpoint.z - rate.z, derivative.z, dt);
 
+    out.tilt_target_roll_rad = target->roll_rad;
+    out.tilt_target_pitch_rad = target->pitch_rad;
+
     Vec3 command = {out.roll_rate_pid.out, out.pitch_rate_pid.out, out.yaw_rate_pid.out};
     flight_mix(target->throttle, &command, &out);
+    out.collective = state->collective = clamp01(target->throttle);
     return out;
 }

@@ -1,22 +1,32 @@
 import { readFile } from 'node:fs/promises';
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
   createFlightCore,
   FLIGHT_FLAG_FAILSAFE,
   FLIGHT_FLAG_UNALIGNED,
+  FLIGHT_MISSION_CAPACITY,
+  FLIGHT_MODE_ALTITUDE,
+  FLIGHT_MODE_ANGLE,
+  FLIGHT_MODE_MISSION,
+  FLIGHT_MODE_POSITION,
   layoutTable,
+  SENSOR_FRESH_GPS,
+  SENSOR_FRESH_MAG,
+  valuesTable,
   type ControlTarget,
   type FlightCore,
   type FlightParams,
   type PidParams,
   type SensorFrame,
+  type Waypoint,
 } from '../src/index';
 
 const wasm = await readFile(new URL('../wasm/flight_core.wasm', import.meta.url));
 
 const G_MS2 = 9.80665;
 const DT = 0.002;
+const ZERO = { x: 0, y: 0, z: 0 };
 const noGains: PidParams = { kp: 0, ki: 0, kd: 0, iLimit: 1, outLimit: 1 };
 // A one-sample window aligns on the first frame; kp = ki = 0 holds the estimate there.
 const params: FlightParams = {
@@ -34,15 +44,54 @@ const params: FlightParams = {
     alignAccelSpreadMS2: 0.5,
     alignGyroSpreadRadS: 0.05,
     alignTimeoutS: 1,
+    magKp: 0,
+    magMinHorizontalUt: 0,
+    declinationRad: 0,
+    magOffsetUt: ZERO,
+    magTimeoutS: 0,
+    compensatedKp: 0,
+  },
+  position: { horizontalTauS: 0, verticalTauS: 0, gpsTimeoutS: 0, baroTimeoutS: 0, accelerationCutoffHz: 0 },
+  navigation: {
+    positionKp: 0,
+    velocity: noGains,
+    altitudeKp: 0,
+    climb: noGains,
+    hoverThrottle: 0,
+    minCollective: 0,
+    maxSpeedMS: 0,
+    maxClimbMS: 0,
+    maxDescentMS: 0,
+    maxDescentAccelerationMS2: 0,
+    maxTiltRad: 0,
+    headingKp: 0,
+    maxYawRateRadS: 0,
+    acceptanceRadiusM: 0,
   },
 };
-const level = (gyro = { x: 0, y: 0, z: 0 }): SensorFrame => ({ gyroRadS: gyro, accelMS2: { x: 0, y: 0, z: -G_MS2 } });
-// What an ideal IMU reads at rest rolled right by this much.
-const rolled = (rad: number): SensorFrame => ({
-  gyroRadS: { x: 0, y: 0, z: 0 },
-  accelMS2: { x: 0, y: -G_MS2 * Math.sin(rad), z: -G_MS2 * Math.cos(rad) },
+const imu = (gyroRadS: SensorFrame['gyroRadS'], accelMS2: SensorFrame['accelMS2']): SensorFrame => ({
+  gyroRadS,
+  accelMS2,
+  magUt: ZERO,
+  pressurePa: 0,
+  gps: { latitudeBam: 0, longitudeBam: 0, velocityMS: ZERO },
+  fresh: 0,
 });
-const hover: ControlTarget = { rollRad: 0, pitchRad: 0, yawRateRadS: 0, throttle: 0.5 };
+const level = (gyro = ZERO): SensorFrame => imu(gyro, { x: 0, y: 0, z: -G_MS2 });
+// What an ideal IMU reads at rest rolled right by this much.
+const rolled = (rad: number): SensorFrame => imu(ZERO, { x: 0, y: -G_MS2 * Math.sin(rad), z: -G_MS2 * Math.cos(rad) });
+const hover: ControlTarget = {
+  rollRad: 0,
+  pitchRad: 0,
+  yawRateRadS: 0,
+  throttle: 0.5,
+  mode: FLIGHT_MODE_ANGLE,
+  climbRateMS: 0,
+  latitudeBam: 0,
+  longitudeBam: 0,
+  altitudeM: 0,
+  headingRad: 0,
+};
 
 let core: FlightCore;
 
@@ -53,6 +102,134 @@ beforeEach(async () => {
 
 it('C struct layout matches the generated TS layout', () => {
   expect(core.layout()).toEqual(layoutTable());
+});
+
+it('C flag, enum and constant values match the generated TS ones', () => {
+  expect(core.values()).toEqual(valuesTable());
+});
+
+it('reads an i32 TS writes as signed', () => {
+  // Read unsigned, the south pole would be past the north one and refused.
+  expect(core.loadMission([{ latitudeBam: -(2 ** 30), longitudeBam: -1, altitudeM: 0 }], 0)).toBe(true);
+  expect(core.loadMission([{ latitudeBam: -(2 ** 30) - 1, longitudeBam: -1, altitudeM: 0 }], 0)).toBe(false);
+});
+
+it('fails safe in a mode it does not fly, at the last collective whatever the throttle', () => {
+  core.update(level(), { ...hover, throttle: 0.6 }, DT);
+  for (const mode of [FLIGHT_MODE_ALTITUDE, FLIGHT_MODE_POSITION, FLIGHT_MODE_MISSION, 4, 0xffffffff]) {
+    expect(core.update(level(), { ...hover, mode: mode as ControlTarget['mode'], throttle: 1 }, DT)).toMatchObject({
+      flags: FLIGHT_FLAG_FAILSAFE,
+      motorFrontLeft: expect.closeTo(0.6, 6),
+      collective: expect.closeTo(0.6, 6),
+    });
+  }
+});
+
+it('ignores fresh navigation sensors and the fields angle mode does not read', () => {
+  const plain = core.update(level(), hover, DT);
+  core.reset();
+  const frame: SensorFrame = {
+    ...level(),
+    magUt: { x: Number.NaN, y: 1, z: 2 },
+    pressurePa: Number.POSITIVE_INFINITY,
+    gps: { latitudeBam: -0x80000000, longitudeBam: 1, velocityMS: { x: Number.NaN, y: 0, z: 0 } },
+    fresh: SENSOR_FRESH_MAG | SENSOR_FRESH_GPS,
+  };
+  const target: ControlTarget = { ...hover, climbRateMS: Number.NaN, altitudeM: Number.NaN, headingRad: Number.NaN };
+  expect(core.update(frame, target, DT)).toEqual(plain);
+});
+
+describe('loadMission', () => {
+  const waypoint = (i: number): Waypoint => ({ latitudeBam: 1000 * i - 5000, longitudeBam: -7 * i - 1, altitudeM: 2 + i });
+  const index = () => core.update(level(), hover, DT).missionIndex;
+
+  it('stores the waypoints in order, as the native load does', () => {
+    const waypoints = [waypoint(0), waypoint(1), waypoint(2)];
+    expect(core.loadMission(waypoints, 1)).toBe(true);
+    expect(core.mission()).toEqual(waypoints);
+    // float32: altitudes a float32 holds exactly round-trip unchanged.
+    const full = Array.from({ length: FLIGHT_MISSION_CAPACITY }, (_, i) => ({ ...waypoint(i), altitudeM: 0.5 * i - 3 }));
+    expect(core.loadMission(full, 0)).toBe(true);
+    expect(core.mission()).toEqual(full);
+    expect(core.loadMission([waypoint(5)], 0)).toBe(true);
+    expect(core.mission()).toEqual([waypoint(5)]);
+  });
+
+  it('loads the waypoints and the index to fly next, clamped into the list', () => {
+    expect(core.loadMission([waypoint(0), waypoint(1), waypoint(2)], 1)).toBe(true);
+    expect(index()).toBe(1);
+    expect(core.loadMission([waypoint(0), waypoint(1)], 7)).toBe(true);
+    expect(index()).toBe(1);
+    // Past 2^32 the module would see the index modulo 2^32, 1 here, rather than one past the end.
+    expect(core.loadMission([waypoint(0), waypoint(1), waypoint(2)], 2 ** 32 + 1)).toBe(true);
+    expect(index()).toBe(2);
+    expect(core.loadMission([], 3)).toBe(true);
+    expect(index()).toBe(0);
+  });
+
+  it('takes a full mission', () => {
+    const full = Array.from({ length: FLIGHT_MISSION_CAPACITY }, (_, i) => waypoint(i));
+    expect(core.loadMission(full, FLIGHT_MISSION_CAPACITY - 1)).toBe(true);
+    expect(index()).toBe(FLIGHT_MISSION_CAPACITY - 1);
+  });
+
+  it('refuses a count over capacity before writing anything, keeping the old mission', () => {
+    expect(core.loadMission([waypoint(0), waypoint(1), waypoint(2)], 2)).toBe(true);
+    // Writing a waypoint means reading it first.
+    const unread = new Proxy(
+      Array.from({ length: FLIGHT_MISSION_CAPACITY + 1 }, (_, i) => waypoint(i)),
+      {
+        get(target, key, receiver) {
+          if (typeof key === 'string' && /^\d+$/.test(key)) throw new Error(`waypoint ${key} was read`);
+          return Reflect.get(target, key, receiver) as unknown;
+        },
+      },
+    );
+    expect(core.loadMission(unread, 0)).toBe(false);
+    expect(index()).toBe(2);
+    expect(core.mission()).toEqual([waypoint(0), waypoint(1), waypoint(2)]);
+  });
+
+  it('refuses a waypoint that does not check, keeping the old mission', () => {
+    expect(core.loadMission([waypoint(0), waypoint(1), waypoint(2)], 2)).toBe(true);
+    expect(core.loadMission([waypoint(0), { ...waypoint(1), latitudeBam: 2 ** 30 + 1 }], 0)).toBe(false);
+    expect(core.loadMission([waypoint(0), { ...waypoint(1), altitudeM: Number.NaN }], 0)).toBe(false);
+    expect(index()).toBe(2);
+    expect(core.mission()).toEqual([waypoint(0), waypoint(1), waypoint(2)]);
+  });
+
+  it.each([
+    ['latitudeBam', Number.NaN],
+    ['latitudeBam', 0.5],
+    ['latitudeBam', 3 * 2 ** 30],
+    ['longitudeBam', 2 ** 31],
+    ['longitudeBam', -(2 ** 31) - 1],
+  ] as const)('rejects a %s of %d, which is no binary angle, keeping the old mission', (key, value) => {
+    expect(core.loadMission([waypoint(0), waypoint(1)], 1)).toBe(true);
+    expect(() => core.loadMission([waypoint(2), { ...waypoint(3), [key]: value }], 0)).toThrow(
+      `waypoints[1].${key} must be a whole number in [-2^31, 2^31), got ${value}`,
+    );
+    expect(core.mission()).toEqual([waypoint(0), waypoint(1)]);
+    expect(index()).toBe(1);
+  });
+
+  it('takes the extreme binary angles', () => {
+    const extremes = [{ latitudeBam: -(2 ** 30), longitudeBam: -(2 ** 31), altitudeM: 0 }, { latitudeBam: 2 ** 30, longitudeBam: 2 ** 31 - 1, altitudeM: 0 }];
+    expect(core.loadMission(extremes, 0)).toBe(true);
+    expect(core.mission()).toEqual(extremes);
+  });
+
+  it('rejects a current that is not a whole number from 0', () => {
+    expect(() => core.loadMission([waypoint(0)], -1)).toThrow('current must be a whole number from 0, got -1');
+    expect(() => core.loadMission([waypoint(0)], 0.5)).toThrow('current must be a whole number from 0, got 0.5');
+  });
+
+  it('is cleared by reset', () => {
+    expect(core.loadMission([waypoint(0), waypoint(1)], 1)).toBe(true);
+    core.reset();
+    expect(index()).toBe(0);
+    expect(core.mission()).toEqual([]);
+  });
 });
 
 it('runs all four motors at the throttle level and still', () => {

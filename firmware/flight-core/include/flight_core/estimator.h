@@ -10,6 +10,8 @@ typedef struct {
     Quat attitude;
     Vec3 gyro_bias_rad_s;
     bool aligned;
+    /* The attitude's heading follows the magnetometer, not just the gyro since alignment. */
+    bool has_heading;
     float unaligned_s;
     /* The alignment window: usable samples so far, their sums and per-axis extremes. */
     uint32_t window_count;

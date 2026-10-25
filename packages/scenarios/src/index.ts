@@ -3,4 +3,4 @@ export * from './quad';
 export * from './quad-recording';
 export * from './quad-scenarios';
 export * from './recording';
-export { describe as describeValue } from './parse';
+export { describe as describeValue, type ImuEstimatorParams } from './parse';

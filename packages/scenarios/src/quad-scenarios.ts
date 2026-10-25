@@ -1,13 +1,12 @@
-import type { FlightParams } from '@dronelab/flight-wasm';
 import { defaultQuadParams, hoverCommand } from '@dronelab/physics';
 import { idealImuParams } from '@dronelab/sim-sensors';
 
-import type { QuadScenario } from './quad';
+import type { QuadFlightParams, QuadScenario } from './quad';
 
 const DEG = Math.PI / 180;
 
 // For defaultQuadParams.
-export const quadFlight: FlightParams = Object.freeze({
+export const quadFlight: QuadFlightParams = Object.freeze({
   // A quarter of the rate loops' crossover, so the cascade does not fight itself.
   angleKp: 6,
   tiltRateLimitRadS: 4,

@@ -2,10 +2,14 @@
 #define FLIGHT_CORE_FLIGHT_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "flight_core/contract.h"
 #include "flight_core/estimator.h"
+#include "flight_core/mission.h"
+#include "flight_core/navigation.h"
 #include "flight_core/pid.h"
+#include "flight_core/position.h"
 
 typedef struct {
     PidState roll_rate;
@@ -17,9 +21,18 @@ typedef struct {
     Vec3 last_rate_rad_s;
     Vec3 rate_derivative_rad_s2;
     EstimatorState attitude;
+    PositionState position;
+    NavigationState navigation;
+    MissionState mission;
+    /* The last tick's, 0 while the motors were stopped: what a failsafe tick outside ANGLE holds. */
+    float collective;
 } FlightState;
 
+/* Also clears the mission. */
 void flight_reset(FlightState *state);
+
+/* See mission_load. */
+bool flight_load_mission(FlightState *state, const Waypoint *items, uint32_t count, uint32_t current);
 
 /* Motor outputs are always finite and within [0, 1]. */
 FlightOutput flight_update(FlightState *state, const FlightParams *params, const SensorFrame *sensors,
