@@ -76,6 +76,12 @@ describe('layout', () => {
       withStruct({ name: 'Bad', fields: [{ name: 'x', type: 'f32' }, { name: 'x', type: 'u32' }] }),
       'Bad.x: defined twice',
     ],
+    ['a field named after a C keyword', withStruct({ name: 'Bad', fields: [{ name: 'default', type: 'f32' }] }), 'Bad.default: name is a C keyword'],
+    [
+      'two fields with the same camelCase name',
+      withStruct({ name: 'Bad', fields: [{ name: 'motor_2_pwm', type: 'f32' }, { name: 'motor2_pwm', type: 'f32' }] }),
+      'Bad.motor2_pwm: is motor2Pwm in TS, like motor_2_pwm',
+    ],
     ['an unknown scalar', withStruct({ name: 'Bad', fields: [{ name: 'x', type: 'f64' }] }), 'Bad.x: unknown type f64'],
     [
       'a struct used before it is defined',
@@ -128,7 +134,7 @@ describe('generateFiles', () => {
 
   it('declares TS interfaces with camelCase fields', () => {
     const ts = generated(TS_PATH);
-    expect(ts).toContain('// Came after its tick.\nexport const DEMO_FLAG_LATE = 1 << 3;');
+    expect(ts).toContain('// Came after its tick.\nexport const DEMO_FLAG_LATE = 2 ** 3;');
     expect(ts).toContain(
       ['// One reading.', 'export interface Sample {', '  tickCount: number;', '  // World NED.', '  pos: Vec2;', '  flags: number;', '}'].join('\n'),
     );
@@ -158,6 +164,13 @@ describe('generateFiles', () => {
     );
     expect(ts).toContain('  view.setFloat32(ptr + 4, value.yM, true);');
   });
+});
+
+it('gives a flag on bit 31 the unsigned value a u32 field decodes to', () => {
+  const top: Schema = { flags: [{ name: 'DEMO_FLAG_TOP', bit: 31 }], structs: [vec2] };
+  const ts = generateFiles(top).find((f) => f.path === TS_PATH)?.contents ?? '';
+  const expression = /export const DEMO_FLAG_TOP = (.+);/.exec(ts)?.[1] ?? '';
+  expect(new Function(`return ${expression}`)()).toBe(0x80000000);
 });
 
 describe('camelCase', () => {

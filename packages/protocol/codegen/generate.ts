@@ -41,6 +41,14 @@ const SCALARS: Record<string, { c: string; get: string; set: string } | undefine
 };
 const SCALAR_SIZE = 4;
 
+// Only C's matter: TS takes reserved words as property names. The rest of C11's start with _ or a
+// capital, which snake_case already rules out.
+const C_KEYWORDS = new Set(
+  'auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while'.split(
+    ' ',
+  ),
+);
+
 export interface FieldLayout extends FieldSpec {
   offset: number;
 }
@@ -59,12 +67,18 @@ export function layout(schema: Schema): Map<string, StructLayout> {
     if (struct.fields.length === 0) throw new Error(`struct ${struct.name}: has no fields`);
 
     const names = new Set<string>();
+    const camelNames = new Map<string, string>();
     let offset = 0;
     const fields = struct.fields.map((field) => {
       const at = `${struct.name}.${field.name}`;
       if (!/^[a-z][a-z0-9]*(_[a-z0-9]+)*$/.test(field.name)) throw new Error(`${at}: name must be snake_case`);
       if (names.has(field.name)) throw new Error(`${at}: defined twice`);
+      if (C_KEYWORDS.has(field.name)) throw new Error(`${at}: name is a C keyword`);
+      const camel = camelCase(field.name);
+      const clash = camelNames.get(camel);
+      if (clash !== undefined) throw new Error(`${at}: is ${camel} in TS, like ${clash}`);
       names.add(field.name);
+      camelNames.set(camel, field.name);
       const size = SCALARS[field.type] ? SCALAR_SIZE : structs.get(field.type)?.size;
       if (size === undefined) throw new Error(`${at}: unknown type ${field.type} (a struct must be defined before use)`);
       const placed = { ...field, offset };
@@ -160,7 +174,8 @@ function tsModule(schema: Schema, structs: Map<string, StructLayout>): string {
   const out = [`// ${BANNER}`, ''];
   for (const flag of schema.flags) {
     if (flag.doc) out.push(`// ${flag.doc}`);
-    out.push(`export const ${flag.name} = 1 << ${flag.bit};`, '');
+    // Not 1 << bit, which is negative for bit 31 while getUint32 reads flags unsigned.
+    out.push(`export const ${flag.name} = 2 ** ${flag.bit};`, '');
   }
   for (const struct of schema.structs) {
     if (struct.doc) out.push(`// ${struct.doc}`);
