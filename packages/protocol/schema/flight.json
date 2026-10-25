@@ -8,6 +8,24 @@
   ],
   "structs": [
     {
+      "name": "Vec3",
+      "fields": [
+        { "name": "x", "type": "f32" },
+        { "name": "y", "type": "f32" },
+        { "name": "z", "type": "f32" }
+      ]
+    },
+    {
+      "name": "Quat",
+      "doc": "Hamilton, w first, body to world.",
+      "fields": [
+        { "name": "w", "type": "f32" },
+        { "name": "x", "type": "f32" },
+        { "name": "y", "type": "f32" },
+        { "name": "z", "type": "f32" }
+      ]
+    },
+    {
       "name": "SensorFrame",
       "fields": [
         { "name": "roll_rad", "type": "f32" },
@@ -26,6 +44,34 @@
         { "name": "kd", "type": "f32" },
         { "name": "i_limit", "type": "f32" },
         { "name": "out_limit", "type": "f32" }
+      ]
+    },
+    {
+      "name": "EstimatorParams",
+      "fields": [
+        { "name": "kp", "type": "f32", "doc": "Correction towards the gravity the accelerometer sees, 1/s." },
+        { "name": "ki", "type": "f32", "doc": "Drives the gyro bias estimate, 1/s^2." },
+        {
+          "name": "bias_limit_rad_s",
+          "type": "f32",
+          "doc": "Per axis, so a wrong correction cannot run the bias estimate away."
+        },
+        { "name": "align_samples", "type": "u32", "doc": "Usable samples in an alignment window; 0 counts as 1." },
+        {
+          "name": "align_accel_spread_m_s2",
+          "type": "f32",
+          "doc": "Largest max - min of an accelerometer axis over a window that still counts as still."
+        },
+        {
+          "name": "align_gyro_spread_rad_s",
+          "type": "f32",
+          "doc": "Largest max - min of a gyro axis over a window that still counts as still."
+        },
+        {
+          "name": "align_timeout_s",
+          "type": "f32",
+          "doc": "After this long unaligned, the next full window aligns whether still or not."
+        }
       ]
     },
     {

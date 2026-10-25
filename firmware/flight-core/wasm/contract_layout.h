@@ -10,6 +10,15 @@
 /* sizeof each struct, then the offset of each of its scalar fields, nested ones depth first:
    the order of layoutTable() in packages/protocol/src/contract.ts. */
 #define CONTRACT_LAYOUT \
+    sizeof(Vec3), \
+    offsetof(Vec3, x), \
+    offsetof(Vec3, y), \
+    offsetof(Vec3, z), \
+    sizeof(Quat), \
+    offsetof(Quat, w), \
+    offsetof(Quat, x), \
+    offsetof(Quat, y), \
+    offsetof(Quat, z), \
     sizeof(SensorFrame), \
     offsetof(SensorFrame, roll_rad), \
     offsetof(SensorFrame, roll_rate_rad_s), \
@@ -21,6 +30,14 @@
     offsetof(PidParams, kd), \
     offsetof(PidParams, i_limit), \
     offsetof(PidParams, out_limit), \
+    sizeof(EstimatorParams), \
+    offsetof(EstimatorParams, kp), \
+    offsetof(EstimatorParams, ki), \
+    offsetof(EstimatorParams, bias_limit_rad_s), \
+    offsetof(EstimatorParams, align_samples), \
+    offsetof(EstimatorParams, align_accel_spread_m_s2), \
+    offsetof(EstimatorParams, align_gyro_spread_rad_s), \
+    offsetof(EstimatorParams, align_timeout_s), \
     sizeof(FlightParams), \
     offsetof(FlightParams, roll.kp), \
     offsetof(FlightParams, roll.ki), \

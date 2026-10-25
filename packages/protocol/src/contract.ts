@@ -3,6 +3,20 @@
 // Non-finite sensors or target: no correction (both motors at base throttle), PID state untouched.
 export const FLIGHT_FLAG_FAILSAFE = 2 ** 0;
 
+export interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+// Hamilton, w first, body to world.
+export interface Quat {
+  w: number;
+  x: number;
+  y: number;
+  z: number;
+}
+
 export interface SensorFrame {
   rollRad: number;
   rollRateRadS: number;
@@ -18,6 +32,23 @@ export interface PidParams {
   kd: number;
   iLimit: number;
   outLimit: number;
+}
+
+export interface EstimatorParams {
+  // Correction towards the gravity the accelerometer sees, 1/s.
+  kp: number;
+  // Drives the gyro bias estimate, 1/s^2.
+  ki: number;
+  // Per axis, so a wrong correction cannot run the bias estimate away.
+  biasLimitRadS: number;
+  // Usable samples in an alignment window; 0 counts as 1.
+  alignSamples: number;
+  // Largest max - min of an accelerometer axis over a window that still counts as still.
+  alignAccelSpreadMS2: number;
+  // Largest max - min of a gyro axis over a window that still counts as still.
+  alignGyroSpreadRadS: number;
+  // After this long unaligned, the next full window aligns whether still or not.
+  alignTimeoutS: number;
 }
 
 export interface FlightParams {
@@ -40,6 +71,36 @@ export interface FlightOutput {
 }
 
 // The structs as laid out in C, little-endian as in WASM and on the Cortex-M targets.
+export function writeVec3(view: DataView, ptr: number, value: Vec3): void {
+  view.setFloat32(ptr, value.x, true);
+  view.setFloat32(ptr + 4, value.y, true);
+  view.setFloat32(ptr + 8, value.z, true);
+}
+
+export function readVec3(view: DataView, ptr: number): Vec3 {
+  return {
+    x: view.getFloat32(ptr, true),
+    y: view.getFloat32(ptr + 4, true),
+    z: view.getFloat32(ptr + 8, true),
+  };
+}
+
+export function writeQuat(view: DataView, ptr: number, value: Quat): void {
+  view.setFloat32(ptr, value.w, true);
+  view.setFloat32(ptr + 4, value.x, true);
+  view.setFloat32(ptr + 8, value.y, true);
+  view.setFloat32(ptr + 12, value.z, true);
+}
+
+export function readQuat(view: DataView, ptr: number): Quat {
+  return {
+    w: view.getFloat32(ptr, true),
+    x: view.getFloat32(ptr + 4, true),
+    y: view.getFloat32(ptr + 8, true),
+    z: view.getFloat32(ptr + 12, true),
+  };
+}
+
 export function writeSensorFrame(view: DataView, ptr: number, value: SensorFrame): void {
   view.setFloat32(ptr, value.rollRad, true);
   view.setFloat32(ptr + 4, value.rollRateRadS, true);
@@ -77,6 +138,28 @@ export function readPidParams(view: DataView, ptr: number): PidParams {
     kd: view.getFloat32(ptr + 8, true),
     iLimit: view.getFloat32(ptr + 12, true),
     outLimit: view.getFloat32(ptr + 16, true),
+  };
+}
+
+export function writeEstimatorParams(view: DataView, ptr: number, value: EstimatorParams): void {
+  view.setFloat32(ptr, value.kp, true);
+  view.setFloat32(ptr + 4, value.ki, true);
+  view.setFloat32(ptr + 8, value.biasLimitRadS, true);
+  view.setUint32(ptr + 12, value.alignSamples, true);
+  view.setFloat32(ptr + 16, value.alignAccelSpreadMS2, true);
+  view.setFloat32(ptr + 20, value.alignGyroSpreadRadS, true);
+  view.setFloat32(ptr + 24, value.alignTimeoutS, true);
+}
+
+export function readEstimatorParams(view: DataView, ptr: number): EstimatorParams {
+  return {
+    kp: view.getFloat32(ptr, true),
+    ki: view.getFloat32(ptr + 4, true),
+    biasLimitRadS: view.getFloat32(ptr + 8, true),
+    alignSamples: view.getUint32(ptr + 12, true),
+    alignAccelSpreadMS2: view.getFloat32(ptr + 16, true),
+    alignGyroSpreadRadS: view.getFloat32(ptr + 20, true),
+    alignTimeoutS: view.getFloat32(ptr + 24, true),
   };
 }
 
@@ -128,12 +211,18 @@ export function readFlightOutput(view: DataView, ptr: number): FlightOutput {
 // the order of CONTRACT_LAYOUT in firmware/flight-core/wasm/contract_layout.h.
 export function layoutTable(): number[] {
   return [
+    // Vec3
+    12, 0, 4, 8,
+    // Quat
+    16, 0, 4, 8, 12,
     // SensorFrame
     8, 0, 4,
     // ControlTarget
     4, 0,
     // PidParams
     20, 0, 4, 8, 12, 16,
+    // EstimatorParams
+    28, 0, 4, 8, 12, 16, 20, 24,
     // FlightParams
     24, 0, 4, 8, 12, 16, 20,
     // PidOutput
