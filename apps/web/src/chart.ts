@@ -52,8 +52,20 @@ export function stableDomain(base: Interval, dataMin: number, dataMax: number): 
 
 const segment = (x: number, y: number, first: boolean) => `${first ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
 
+// A point that is not finite (a value with nothing to show yet, or a float32 overflow) breaks the
+// line there, and the next finite point starts it again.
 export function linePath(points: readonly (readonly [number, number])[]): string {
-  return points.map(([x, y], i) => segment(x, y, i === 0)).join('');
+  let d = '';
+  let broken = true;
+  for (const [x, y] of points) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      broken = true;
+      continue;
+    }
+    d += segment(x, y, broken);
+    broken = false;
+  }
+  return d;
 }
 
 export interface GrowingPath<T> {

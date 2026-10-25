@@ -91,6 +91,12 @@
   font-size: 15px;
 }
 
+.gain-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 32px;
+}
+
 .gains {
   min-width: 0;
   margin: 0;

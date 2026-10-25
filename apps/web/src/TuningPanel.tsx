@@ -1,4 +1,4 @@
-import type { FlightParams } from '@dronelab/flight-wasm';
+import type { FlightParams, PidParams } from '@dronelab/flight-wasm';
 import type { AxisEventAt } from '@dronelab/scenarios';
 import { useId, type KeyboardEvent } from 'react';
 
@@ -9,13 +9,41 @@ import './pid.css';
 
 const DEG = 180 / Math.PI;
 
-// Units follow from P = kp * error, I = sum(ki * error * dt), D = -kd * rate, with the output dimensionless.
-const GAINS = [
-  { key: 'kp', unit: '1/rad' },
-  { key: 'ki', unit: '1/(rad·s)' },
-  { key: 'kd', unit: 's/rad' },
-] as const;
-type Gain = (typeof GAINS)[number]['key'];
+interface Gain {
+  id: string;
+  name: string;
+  unit: string;
+  get(params: FlightParams): number;
+  set(params: FlightParams, value: number): FlightParams;
+}
+
+const pid = (name: keyof PidParams, unit: string): Gain => ({
+  id: `roll-${name}`,
+  name,
+  unit,
+  get: (p) => p.roll[name],
+  set: (p, v) => ({ ...p, roll: { ...p.roll, [name]: v } }),
+});
+const estimator = (name: 'kp' | 'ki', unit: string): Gain => ({
+  id: `attitude-${name}`,
+  name,
+  unit,
+  get: (p) => p.attitude[name],
+  set: (p, v) => ({ ...p, attitude: { ...p.attitude, [name]: v } }),
+});
+
+const GROUPS = [
+  {
+    legend: 'Roll PID gains',
+    // Units follow from P = kp * error, I = sum(ki * error * dt), D = -kd * rate, with the output dimensionless.
+    gains: [pid('kp', '1/rad'), pid('ki', '1/(rad·s)'), pid('kd', 's/rad')],
+  },
+  {
+    legend: 'Estimator gains',
+    // The estimate's error follows s^2 + kp s + ki, so kp is a rate and ki a rate squared.
+    gains: [estimator('kp', '1/s'), estimator('ki', '1/s²')],
+  },
+];
 
 const sameFields = <T extends object>(a: T, b: T) => (Object.keys(a) as (keyof T)[]).every((k) => a[k] === b[k]);
 const sameParams = (a: FlightParams, b: FlightParams) =>
@@ -30,7 +58,7 @@ export function keepTunedGains(live: LiveAxisSim, defaults: FlightParams): AxisE
 export function TuningPanel({ live, defaults, replaying = false }: { live: LiveAxisSim; defaults: FlightParams; replaying?: boolean }) {
   const id = useId();
   const { params, done } = live;
-  const { text, edit } = useDrafts<Gain>(params);
+  const { text, edit } = useDrafts<string>(params);
 
   // apply() throws once the run is over, and a blur or a click can still land after the last tick.
   const apply = (flight: FlightParams) => {
@@ -42,16 +70,16 @@ export function TuningPanel({ live, defaults, replaying = false }: { live: LiveA
   };
 
   const commit = (gain: Gain) => {
-    const draft = text[gain];
+    const draft = text[gain.id];
     const value = draft === undefined ? null : parseNonNegative(draft);
     if (value === null) return;
-    if (value === params.roll[gain]) return edit(gain, undefined);
-    apply({ ...params, roll: { ...params.roll, [gain]: value } });
+    if (value === gain.get(params)) return edit(gain.id, undefined);
+    apply(gain.set(params, value));
   };
 
   const onKeyDown = (gain: Gain) => (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') commit(gain);
-    else if (e.key === 'Escape') edit(gain, undefined);
+    else if (e.key === 'Escape') edit(gain.id, undefined);
   };
 
   const last = live.samples[live.samples.length - 1];
@@ -61,42 +89,49 @@ export function TuningPanel({ live, defaults, replaying = false }: { live: LiveA
 
   return (
     <div className="tuning">
-      <fieldset className="gains">
-        <legend>Roll PID gains</legend>
-        <div className="gain-fields">
-          {GAINS.map(({ key, unit }) => {
-            const draft = text[key];
-            const invalid = draft !== undefined && parseNonNegative(draft) === null;
-            return (
-              <div key={key} className="gain-field">
-                <label htmlFor={`${id}-${key}`}>
-                  {key} <span className="unit">{unit}</span>
-                </label>
-                <input
-                  id={`${id}-${key}`}
-                  type="text"
-                  inputMode="decimal"
-                  autoComplete="off"
-                  spellCheck={false}
-                  disabled={done}
-                  value={draft ?? String(params.roll[key])}
-                  aria-invalid={invalid}
-                  aria-describedby={invalid ? `${id}-${key}-error` : undefined}
-                  onChange={(e) => edit(key, e.target.value)}
-                  onBlur={() => commit(key)}
-                  onKeyDown={onKeyDown(key)}
-                />
-                {invalid && (
-                  <span id={`${id}-${key}-error`} className="field-error">
-                    <span className="icon" aria-hidden="true">
-                      ✗
-                    </span>
-                    Enter a number ≥ 0
-                  </span>
-                )}
+      <div className="gain-sets">
+        <div className="gain-groups">
+          {GROUPS.map(({ legend, gains }) => (
+            <fieldset key={legend} className="gains">
+              <legend>{legend}</legend>
+              <div className="gain-fields">
+                {gains.map((gain) => {
+                  const draft = text[gain.id];
+                  const invalid = draft !== undefined && parseNonNegative(draft) === null;
+                  const field = `${id}-${gain.id}`;
+                  return (
+                    <div key={gain.id} className="gain-field">
+                      <label htmlFor={field}>
+                        {gain.name} <span className="unit">{gain.unit}</span>
+                      </label>
+                      <input
+                        id={field}
+                        type="text"
+                        inputMode="decimal"
+                        autoComplete="off"
+                        spellCheck={false}
+                        disabled={done}
+                        value={draft ?? String(gain.get(params))}
+                        aria-invalid={invalid}
+                        aria-describedby={invalid ? `${field}-error` : undefined}
+                        onChange={(e) => edit(gain.id, e.target.value)}
+                        onBlur={() => commit(gain)}
+                        onKeyDown={onKeyDown(gain)}
+                      />
+                      {invalid && (
+                        <span id={`${field}-error`} className="field-error">
+                          <span className="icon" aria-hidden="true">
+                            ✗
+                          </span>
+                          Enter a number ≥ 0
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
-            );
-          })}
+            </fieldset>
+          ))}
         </div>
         <button
           type="button"
@@ -111,7 +146,7 @@ export function TuningPanel({ live, defaults, replaying = false }: { live: LiveA
             ? `The run has ended; ${replaying ? 'Reset replays the recording.' : 'Reset starts over with these gains.'}`
             : 'Press Enter or leave the field to apply at the next controller tick; Esc reverts.'}
         </p>
-      </fieldset>
+      </div>
 
       <section className="readout" aria-labelledby={`${id}-readout`}>
         <h3 id={`${id}-readout`}>Roll {last ? `at t = ${last.tS.toFixed(3)} s` : 'before the first tick'}</h3>

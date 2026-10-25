@@ -128,6 +128,22 @@ describe('linePath', () => {
       ]),
     ).toBe('M0.0,1.0L2.3,3.0');
   });
+
+  it('breaks the line at a point that is not finite and starts it again after', () => {
+    expect(
+      linePath([
+        [0, NaN],
+        [1, 1],
+        [2, 2],
+        [3, NaN],
+        [4, Infinity],
+        [5, 5],
+        [Infinity, 6],
+        [7, 7],
+      ]),
+    ).toBe('M1.0,1.0L2.0,2.0M5.0,5.0M7.0,7.0');
+    expect(linePath([[0, NaN]])).toBe('');
+  });
 });
 
 describe('nearestIndex', () => {

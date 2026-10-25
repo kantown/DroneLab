@@ -9,8 +9,9 @@ import './pid.css';
 const DEG = Math.PI / 180;
 const MG = 1e-3 * STANDARD_GRAVITY_MS2;
 
-// Each field in the unit a datasheet quotes, converted to SI on the way in and out. Only the gyro x
-// bias: x is the one axis the controller reads.
+// Each field in the unit a datasheet quotes, converted to SI on the way in and out. Biases only where
+// a roll estimate feels them: the gyro x rate it integrates, and accelerometer y, which tilts the
+// gravity it reads when level; a z bias does not move it there.
 const FIELDS = [
   {
     key: 'gyroSigma',
@@ -35,6 +36,14 @@ const FIELDS = [
     signed: true,
     get: (p: ImuParams) => p.gyroBiasRadS.x / DEG,
     set: (p: ImuParams, v: number): ImuParams => ({ ...p, gyroBiasRadS: { ...p.gyroBiasRadS, x: v * DEG } }),
+  },
+  {
+    key: 'accelBiasY',
+    label: 'Accel bias y',
+    unit: 'mg',
+    signed: true,
+    get: (p: ImuParams) => p.accelBiasMS2.y / MG,
+    set: (p: ImuParams, v: number): ImuParams => ({ ...p, accelBiasMS2: { ...p.accelBiasMS2, y: v * MG } }),
   },
 ] as const;
 type Field = (typeof FIELDS)[number]['key'];
@@ -148,7 +157,7 @@ export function ImuPanel({ live, defaults, replaying = false }: { live: LiveAxis
         <p className="tuning-hint">
           {done
             ? `The run has ended; ${replaying ? 'Reset replays the recorded IMU too.' : 'Reset starts over with this IMU.'}`
-            : 'Enter or leaving a field sets the IMU from the next controller tick, which reads its roll rate from the gyro. The noise seed stays the scenario’s.'}
+            : 'Enter or leaving a field sets the IMU from the next controller tick, whose estimate reads the gyro and the accelerometer. The noise seed stays the scenario’s.'}
         </p>
       </fieldset>
     </div>

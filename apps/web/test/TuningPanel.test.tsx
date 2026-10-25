@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 
 import { createFlightCore, type FlightCore } from '@dronelab/flight-wasm';
 import { attitudeRollRad, rollRecovery, type AxisScenario } from '@dronelab/scenarios';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { formatSigned } from '../src/chart';
@@ -18,7 +18,7 @@ const scenario: AxisScenario = {
   ...rollRecovery,
   flight: { ...rollRecovery.flight, attitude: { ...rollRecovery.flight.attitude, alignSamples: 1 } },
 };
-const { roll } = scenario.flight;
+const { roll, attitude } = scenario.flight;
 
 let current: LiveAxisSim | null = null;
 const live = () => {
@@ -37,7 +37,10 @@ afterEach(() => {
   current = null;
 });
 
-const gain = (name: string) => screen.getByLabelText(new RegExp(`^${name} `)) as HTMLInputElement;
+const inGroup = (group: string) => (name: string) =>
+  within(screen.getByRole('group', { name: group })).getByLabelText<HTMLInputElement>(new RegExp(`^${name} `));
+const gain = inGroup('Roll PID gains');
+const estimatorGain = inGroup('Estimator gains');
 const type = (input: HTMLInputElement, text: string) => fireEvent.change(input, { target: { value: text } });
 const press = (input: HTMLInputElement, key: string) => fireEvent.keyDown(input, { key });
 const readout = () =>
@@ -65,6 +68,15 @@ it("shows the run's gains, and the roll and P, I, D of the latest tick", async (
     D: formatSigned(last.output.rollPid.d, 3),
   });
   expect(readout()).toMatchObject({ Actual: expect.stringMatching(/^\+19\.\d\d°$/), P: expect.stringMatching(/^-0\.\d{3}$/) });
+});
+
+it("shows the run's estimator gains in a group of their own, with their units", async () => {
+  await renderRunning();
+  expect([estimatorGain('kp').value, estimatorGain('ki').value]).toEqual(['2', '1']);
+  const group = within(screen.getByRole('group', { name: 'Estimator gains' }));
+  expect(group.getByLabelText('kp 1/s')).toBe(estimatorGain('kp'));
+  expect(group.getByLabelText('ki 1/s²')).toBe(estimatorGain('ki'));
+  expect(group.queryByLabelText(/^kd /)).toBeNull();
 });
 
 it('has no values to show before the first tick', async () => {
@@ -100,6 +112,52 @@ it('applies on leaving the field, on top of the gains applied before', async () 
 
   expect(live().params).toEqual({ ...scenario.flight, roll: { ...roll, kp: 0.3, kd: 0.05 } });
   expect(live().events.map((e) => e.tick)).toEqual([5, 7]);
+});
+
+it.each([
+  ['kp', '3'],
+  ['ki', '0.5'],
+])('applies the estimator %s on Enter at the next controller tick, keeping every other param', async (name, text) => {
+  const { kp } = await renderRunning();
+  type(estimatorGain(name), text);
+  press(estimatorGain(name), 'Enter');
+
+  const flight = { ...scenario.flight, attitude: { ...attitude, [name]: Number(text) } };
+  expect(live().events).toEqual([{ tick: 5, event: { kind: 'params', flight } }]);
+  expect(live().params).toEqual(flight);
+  expect([estimatorGain(name).value, kp.value]).toEqual([text, '0.26']);
+});
+
+it('keeps the PID and the estimator drafts of the same name apart', async () => {
+  const { kp } = await renderRunning();
+  type(kp, '0.3');
+  type(estimatorGain('kp'), '5');
+  expect([kp.value, estimatorGain('kp').value]).toEqual(['0.3', '5']);
+
+  press(estimatorGain('kp'), 'Escape');
+  expect([kp.value, estimatorGain('kp').value]).toEqual(['0.3', '2']);
+  press(kp, 'Enter');
+  expect(live().params).toEqual({ ...scenario.flight, roll: { ...roll, kp: 0.3 } });
+});
+
+it.each(['-1', 'abc'])('never applies an estimator gain of %j and marks it invalid', async (text) => {
+  await renderRunning();
+  const ki = estimatorGain('ki');
+  type(ki, text);
+  press(ki, 'Enter');
+  fireEvent.blur(ki);
+
+  expect(live().events).toEqual([]);
+  expect(ki.getAttribute('aria-invalid')).toBe('true');
+  expect(document.getElementById(ki.getAttribute('aria-describedby') ?? '')?.textContent).toContain('Enter a number ≥ 0');
+});
+
+it('logs nothing for an unchanged estimator gain', async () => {
+  await renderRunning();
+  type(estimatorGain('kp'), '2.0');
+  press(estimatorGain('kp'), 'Enter');
+  expect(live().events).toEqual([]);
+  expect(estimatorGain('kp').value).toBe('2');
 });
 
 it('keeps a draft across ticks until it is applied', async () => {
@@ -159,7 +217,7 @@ it('disables the gains once the run is done and applies nothing left over', asyn
   type(kp, '0.3');
   act(() => live().step(Number.POSITIVE_INFINITY));
 
-  expect([kp, ki, kd].map((input) => input.disabled)).toEqual([true, true, true]);
+  expect([kp, ki, kd, estimatorGain('kp'), estimatorGain('ki')].map((input) => input.disabled)).toEqual([true, true, true, true, true]);
   expect(screen.getByText('The run has ended; Reset starts over with these gains.')).toBeTruthy();
   // A browser blurs a focused field when it gets disabled; React reports a throwing handler instead
   // of rethrowing it.
@@ -238,6 +296,18 @@ describe('keepTunedGains', () => {
     act(() => live().reset(keepTunedGains(live(), scenario.flight)));
     expect([live().tick, live().params, kp.value]).toEqual([0, flight, '0.4']);
   });
+});
+
+it('offers the scenario gains after an estimator-only retune, and restores the estimator too', async () => {
+  await renderRunning();
+  type(estimatorGain('ki'), '4');
+  press(estimatorGain('ki'), 'Enter');
+  const restore = screen.getByRole<HTMLButtonElement>('button', { name: 'Scenario gains' });
+  expect(restore.disabled).toBe(false);
+
+  fireEvent.click(restore);
+  expect(live().params).toEqual(scenario.flight);
+  expect([estimatorGain('ki').value, restore.disabled]).toEqual(['1', true]);
 });
 
 it.each(['ki', 'kd'])('offers the scenario gains after a %s-only retune', async (name) => {
