@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { RollChart, type RollChartProps } from '../src/RollChart';
+import { levelImu } from './samples';
 
 const DEG = Math.PI / 180;
 const output = { motorLeft: 0.5, motorRight: 0.5, rollPid: { p: 0, i: 0, d: 0, out: 0 }, flags: 0 };
@@ -13,6 +14,7 @@ const samples: AxisSample[] = Array.from({ length: 101 }, (_, k) => ({
   rollRad: (10 - k * 0.1) * DEG,
   rollRateRadS: 0,
   targetRollRad: 0,
+  imu: levelImu,
   output,
 }));
 

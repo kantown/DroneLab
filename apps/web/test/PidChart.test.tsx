@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { PidChart } from '../src/PidChart';
+import { levelImu } from './samples';
 
 const CONTROL_DT_S = 0.01;
 // Half of a 1 s run, 0.01 s apart, so one 0.1 s key step is 10 samples.
@@ -12,6 +13,7 @@ const samples: AxisSample[] = Array.from({ length: 51 }, (_, k) => ({
   rollRad: 0,
   rollRateRadS: 0,
   targetRollRad: 0,
+  imu: levelImu,
   output: { motorLeft: 0.5, motorRight: 0.5, rollPid: { p: -0.01 * k, i: 0, d: 0, out: 0 }, flags: 0 },
 }));
 

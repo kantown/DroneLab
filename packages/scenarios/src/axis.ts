@@ -1,9 +1,15 @@
 import type { FlightCore, FlightOutput, FlightParams } from '@dronelab/flight-wasm';
 import { stepAxis, type AxisParams, type AxisState } from '@dronelab/physics';
+import { checkImuParams, createImu, type Imu, type ImuParams, type ImuReading } from '@dronelab/sim-sensors';
 
 export interface AxisCriteria {
   settledFromS: number;
   maxSettledErrorRad: number;
+}
+
+export interface AxisImu {
+  seed: number;
+  params: ImuParams;
 }
 
 export interface AxisScenario {
@@ -15,13 +21,16 @@ export interface AxisScenario {
   targetRollRad: number;
   axis: AxisParams;
   flight: FlightParams;
+  imu: AxisImu;
   criteria: AxisCriteria;
 }
 
-// State the controller saw at tS and what it commanded.
+// The true state at tS, what the IMU read there and what the controller commanded. Until the M2
+// estimator the controller gets the true angle but the gyro's rate.
 export interface AxisSample extends AxisState {
   tS: number;
   targetRollRad: number;
+  imu: ImuReading;
   output: FlightOutput;
 }
 
@@ -33,6 +42,7 @@ export interface AxisVerdict {
 // Applied at the start of controller tick `tick`, before the controller reads the state.
 export type AxisEvent =
   | { kind: 'params'; flight: FlightParams }
+  | { kind: 'imu'; params: ImuParams }
   | { kind: 'disturb'; deltaRollRad: number; deltaRollRateRadS: number };
 
 export interface AxisEventAt {
@@ -45,6 +55,7 @@ export interface AxisSim {
   readonly tick: number;
   readonly done: boolean;
   readonly params: FlightParams;
+  readonly imuParams: ImuParams;
   readonly samples: readonly AxisSample[];
   // Everything applied so far, scheduled or live, in the order it was applied; replaying it as a
   // schedule reproduces the samples.
@@ -58,6 +69,8 @@ export function createAxisSim(scenario: AxisScenario, core: FlightCore, schedule
   const physicsPerControl = wholeRatio(scenario.controlDtS, scenario.physicsDtS, 'controlDtS / physicsDtS');
   const lastTick = wholeRatio(scenario.durationS, scenario.controlDtS, 'durationS / controlDtS');
   checkParams(scenario.flight, 'scenario.flight');
+  checkImuParams(scenario.imu.params, 'scenario.imu.params');
+  const imu = seededImu(scenario.imu.seed);
   // Copied (and frozen) once checked, so the caller cannot slip an unchecked event in later.
   const plan = schedule.map(({ tick, event }, i) => {
     const previous = schedule[i - 1]?.tick ?? 0;
@@ -69,6 +82,7 @@ export function createAxisSim(scenario: AxisScenario, core: FlightCore, schedule
   });
 
   let params = frozenParams(scenario.flight);
+  let imuParams = frozenImuParams(scenario.imu.params);
   core.setParams(params);
   core.reset();
 
@@ -85,6 +99,8 @@ export function createAxisSim(scenario: AxisScenario, core: FlightCore, schedule
     if (event.kind === 'params') {
       params = event.flight;
       core.setParams(params);
+    } else if (event.kind === 'imu') {
+      imuParams = event.params;
     } else {
       state = { rollRad: state.rollRad + event.deltaRollRad, rollRateRadS: state.rollRateRadS + event.deltaRollRateRadS };
     }
@@ -105,13 +121,18 @@ export function createAxisSim(scenario: AxisScenario, core: FlightCore, schedule
     get params() {
       return params;
     },
+    get imuParams() {
+      return imuParams;
+    },
     samples,
     events,
 
     step() {
       if (tick > lastTick) throw new Error(`the run ended at tick ${lastTick}`);
-      const output = core.update(state, target, scenario.controlDtS);
-      const sample = { ...state, tS: tick * scenario.controlDtS, targetRollRad: target.rollRad, output };
+      const reading = imu.read(state, imuParams);
+      const sensors = { rollRad: state.rollRad, rollRateRadS: reading.gyroRadS.x };
+      const output = core.update(sensors, target, scenario.controlDtS);
+      const sample = { ...state, tS: tick * scenario.controlDtS, targetRollRad: target.rollRad, imu: reading, output };
       samples.push(sample);
 
       if (tick < lastTick) {
@@ -173,11 +194,31 @@ function wholeRatio(a: number, b: number, what: string): number {
 }
 
 function frozenCopy(event: AxisEvent): AxisEvent {
-  return Object.freeze(
-    event.kind === 'params'
-      ? { kind: 'params', flight: frozenParams(event.flight) }
-      : { kind: 'disturb', deltaRollRad: event.deltaRollRad, deltaRollRateRadS: event.deltaRollRateRadS },
-  );
+  switch (event.kind) {
+    case 'params':
+      return Object.freeze({ kind: 'params', flight: frozenParams(event.flight) });
+    case 'imu':
+      return Object.freeze({ kind: 'imu', params: frozenImuParams(event.params) });
+    case 'disturb':
+      return Object.freeze({ kind: 'disturb', deltaRollRad: event.deltaRollRad, deltaRollRateRadS: event.deltaRollRateRadS });
+  }
+}
+
+function frozenImuParams(params: ImuParams): ImuParams {
+  return Object.freeze({
+    gyroSigmaRadS: params.gyroSigmaRadS,
+    accelSigmaMS2: params.accelSigmaMS2,
+    gyroBiasRadS: Object.freeze({ ...params.gyroBiasRadS }),
+    accelBiasMS2: Object.freeze({ ...params.accelBiasMS2 }),
+  });
+}
+
+function seededImu(seed: number): Imu {
+  try {
+    return createImu(seed);
+  } catch (e) {
+    throw new Error(`scenario.imu.${e instanceof Error ? e.message : String(e)}`, { cause: e });
+  }
 }
 
 function frozenParams(flight: FlightParams): FlightParams {
@@ -186,6 +227,7 @@ function frozenParams(flight: FlightParams): FlightParams {
 
 function checkEvent(event: AxisEvent, what: string) {
   if (event.kind === 'params') return checkParams(event.flight, `${what}.flight`);
+  if (event.kind === 'imu') return checkImuParams(event.params, `${what}.params`);
   if (event.kind !== 'disturb') throw new Error(`${what}: unknown kind ${String((event as { kind: unknown }).kind)}`);
   if (!Number.isFinite(event.deltaRollRad) || !Number.isFinite(event.deltaRollRateRadS)) {
     throw new Error(`${what}: disturbance must be finite`);

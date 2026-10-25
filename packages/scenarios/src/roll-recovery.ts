@@ -1,3 +1,5 @@
+import { idealImuParams } from '@dronelab/sim-sensors';
+
 import type { AxisScenario } from './axis';
 
 const DEG = Math.PI / 180;
@@ -18,5 +20,7 @@ export const rollRecovery: AxisScenario = {
     roll: { kp: 0.26, ki: 0, kd: 0.0365, iLimit: 0.1, outLimit: 0.5 },
     baseThrottle: 0.5,
   },
+  // Ideal, so the controller sees the true state as in M0.1.
+  imu: { seed: 0, params: idealImuParams },
   criteria: { settledFromS: 5, maxSettledErrorRad: 1 * DEG },
 };

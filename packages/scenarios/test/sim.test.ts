@@ -1,4 +1,5 @@
 import { stepAxis } from '@dronelab/physics';
+import { createImu, idealImuParams, type ImuParams } from '@dronelab/sim-sensors';
 import { describe, expect, it } from 'vitest';
 
 import { createAxisSim, type AxisEvent, type AxisEventAt, type AxisSim } from '../src/index';
@@ -7,6 +8,8 @@ import { fixedOutput, recordingCore, scenario } from './fixtures';
 // The fixture runs ticks 0..5: 0.01 s at 0.002 s per tick, including t = durationS.
 const kick = (deltaRollRad: number): AxisEvent => ({ kind: 'disturb', deltaRollRad, deltaRollRateRadS: 0 });
 const withKp = (kp: number): AxisEvent => ({ kind: 'params', flight: { ...scenario.flight, roll: { ...scenario.flight.roll, kp } } });
+const noisy: ImuParams = { ...idealImuParams, gyroSigmaRadS: 0.1, accelSigmaMS2: 0.2 };
+const toNoisy: AxisEvent = { kind: 'imu', params: noisy };
 const finish = (sim: AxisSim) => {
   while (!sim.done) sim.step();
   return sim;
@@ -46,6 +49,36 @@ describe('createAxisSim', () => {
     const disturbed = { rollRad: held.rollRad + 0.2, rollRateRadS: held.rollRateRadS - 1 };
     expect(rec.calls[1]?.sensors).toEqual(disturbed);
     expect(sample).toMatchObject(disturbed);
+  });
+
+  it('gives the controller the true angle and the gyro rate, and keeps each reading in its sample', () => {
+    const params = { ...idealImuParams, gyroBiasRadS: { x: 0.25, y: 0, z: 0 } };
+    const rec = recordingCore();
+    const sample = createAxisSim({ ...scenario, imu: { seed: 0, params } }, rec.core).step();
+
+    expect(rec.calls[0]?.sensors).toEqual({ rollRad: scenario.initial.rollRad, rollRateRadS: scenario.initial.rollRateRadS + 0.25 });
+    expect(sample).toMatchObject(scenario.initial);
+    expect(sample.imu).toEqual(createImu(0).read(scenario.initial, params));
+  });
+
+  it('switches IMU params from the tick of an imu event, drawing on from the same stream', () => {
+    // The fixture's core ignores its sensors, so the state, and the stream, run the same either way.
+    const switched = finish(createAxisSim(scenario, recordingCore().core, [{ tick: 2, event: toNoisy }]));
+    const ideal = finish(createAxisSim(scenario, recordingCore().core));
+    const noisyFromStart = finish(createAxisSim({ ...scenario, imu: { seed: 0, params: noisy } }, recordingCore().core));
+    const readings = (sim: AxisSim) => sim.samples.map((s) => s.imu);
+
+    expect(readings(switched).slice(0, 2)).toEqual(readings(ideal).slice(0, 2));
+    expect(readings(switched).slice(2)).toEqual(readings(noisyFromStart).slice(2));
+    expect(readings(switched)[2]).not.toEqual(readings(ideal)[2]);
+    expect(switched.imuParams).toEqual(noisy);
+    expect(switched.params).toEqual(scenario.flight);
+  });
+
+  it('draws the noise from the scenario seed', () => {
+    const run = (seed: number) => finish(createAxisSim({ ...scenario, imu: { seed, params: noisy } }, recordingCore().core)).samples;
+    expect(run(5)).toEqual(run(5));
+    expect(run(5)).not.toEqual(run(6));
   });
 
   it('hands new params to the core before the next tick and keeps them', () => {
@@ -91,6 +124,12 @@ describe('createAxisSim', () => {
     sim.apply(withKp(9));
     sim.apply(kick(0.1));
     const [params, disturbance] = sim.events;
+    const bias = { x: 1, y: 2, z: 3 };
+    sim.apply({ kind: 'imu', params: { ...noisy, gyroBiasRadS: bias } });
+    bias.x = 9;
+    expect(sim.imuParams.gyroBiasRadS).toEqual({ x: 1, y: 2, z: 3 });
+    expect([sim.imuParams, sim.imuParams.gyroBiasRadS, sim.imuParams.accelBiasMS2].every(Object.isFrozen)).toBe(true);
+    expect(sim.events[2]?.event.kind === 'imu' && sim.events[2].event.params).toBe(sim.imuParams);
     expect(() => {
       sim.params.roll.kp = 2;
     }).toThrow(TypeError);
@@ -100,10 +139,18 @@ describe('createAxisSim', () => {
     expect(() => {
       if (disturbance) disturbance.tick = 4;
     }).toThrow(TypeError);
-    expect(sim.events).toEqual([
+    expect(sim.events.slice(0, 2)).toEqual([
       { tick: 0, event: withKp(9) },
       { tick: 0, event: kick(0.1) },
     ]);
+  });
+
+  it('hands out the scenario IMU params as a frozen copy', () => {
+    const source = structuredClone({ ...scenario, imu: { seed: 0, params: noisy } });
+    const sim = createAxisSim(source, recordingCore().core);
+    source.imu.params.gyroBiasRadS.x = 4;
+    expect(sim.imuParams).toEqual(noisy);
+    expect([sim.imuParams, sim.imuParams.gyroBiasRadS, sim.imuParams.accelBiasMS2].every(Object.isFrozen)).toBe(true);
   });
 
   it('runs the schedule as checked at creation, whatever the caller does to it afterwards', () => {
@@ -129,6 +176,7 @@ describe('createAxisSim', () => {
       { tick: 0, event: kick(0.1) },
       { tick: 3, event: kick(0.2) },
       { tick: 3, event: withKp(9) },
+      { tick: 4, event: toNoisy },
       { tick: 5, event: kick(0.3) },
     ];
     const rec = recordingCore();
@@ -175,6 +223,8 @@ describe('createAxisSim', () => {
     ]),
     ['a non-finite base throttle', { kind: 'params', flight: { ...scenario.flight, baseThrottle: Number.POSITIVE_INFINITY } }, /flight must be finite/],
     ['a kp that overflows float32', { kind: 'params', flight: { ...scenario.flight, roll: { ...scenario.flight.roll, kp: 1e39 } } }, /flight must be finite as float32/],
+    ['a negative gyro noise', { kind: 'imu', params: { ...noisy, gyroSigmaRadS: -1 } }, /params\.gyroSigmaRadS must be >= 0 and finite as float32/],
+    ['an accel bias past float32', { kind: 'imu', params: { ...noisy, accelBiasMS2: { x: 0, y: 1e39, z: 0 } } }, /params\.accelBiasMS2\.y must be finite as float32/],
     ['an unknown kind', { kind: 'gust' } as unknown as AxisEvent, /unknown kind gust/],
   ])('rejects %s, live or scheduled, without applying it', (_, event, message) => {
     const rec = recordingCore();
@@ -186,6 +236,16 @@ describe('createAxisSim', () => {
     expect(() => createAxisSim(scenario, recordingCore().core, [{ tick: 0, event }])).toThrow(
       new RegExp(`schedule\\[0\\].*${message.source}`),
     );
+  });
+
+  it.each([
+    ['a negative noise', { seed: 0, params: { ...noisy, accelSigmaMS2: -1 } }, /^scenario\.imu\.params\.accelSigmaMS2 must be >= 0/],
+    ['a non-finite bias', { seed: 0, params: { ...noisy, gyroBiasRadS: { x: 0, y: 0, z: Number.NaN } } }, /^scenario\.imu\.params\.gyroBiasRadS\.z must be finite/],
+    ['a fractional seed', { seed: 1.5, params: noisy }, /^scenario\.imu\.seed must be a whole number in \[0, 4294967295\], got 1\.5$/],
+  ])('rejects a scenario IMU with %s before touching the core', (_, imu, message) => {
+    const rec = recordingCore();
+    expect(() => createAxisSim({ ...scenario, imu }, rec.core)).toThrow(message);
+    expect(rec.log).toEqual([]);
   });
 
   it('rejects non-finite scenario params before touching the core', () => {

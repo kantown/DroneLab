@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { RecordingPanel } from '../src/RecordingPanel';
 import { useAxisSim, type LiveAxisSim } from '../src/useAxisSim';
+import { levelImu } from './samples';
 
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
 const exportButton = () => screen.getByRole('button', { name: 'Export run' }) as HTMLButtonElement;
@@ -83,6 +84,7 @@ it('says why a run cannot be exported and downloads nothing', () => {
     rollRad: Number.NaN,
     rollRateRadS: 0,
     targetRollRad: 0,
+    imu: levelImu,
     output: { motorLeft: 0.5, motorRight: 0.5, rollPid: { p: 0, i: 0, d: 0, out: 0 }, flags: 1 },
   };
   render(
@@ -122,7 +124,7 @@ it('hands a valid file to onImport as a parsed recording', async () => {
 
 it.each([
   ['a file that is not JSON', 'roll recovery', /^✗Import failed: .*JSON/],
-  ['a newer version', JSON.stringify({ format: 'dronelab.axis-run', version: 2 }), /^✗Import failed: version must be 1, got 2$/],
+  ['a newer version', JSON.stringify({ format: 'dronelab.axis-run', version: 3 }), /^✗Import failed: version must be 1 or 2, got 3$/],
   [
     'a scenario the sim refuses',
     JSON.stringify({ format: 'dronelab.axis-run', version: 1, scenario: { ...rollRecovery, durationS: 10.0005 }, events: [], samples: [] }),

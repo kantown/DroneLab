@@ -1,9 +1,11 @@
 import type { FlightCore, FlightParams } from '@dronelab/flight-wasm';
+import { createImu, idealImuParams, type Imu, type ImuParams, type ImuReading } from '@dronelab/sim-sensors';
 
-import { createAxisSim, type AxisEvent, type AxisEventAt, type AxisSample, type AxisScenario } from './axis';
+import { createAxisSim, type AxisEvent, type AxisEventAt, type AxisImu, type AxisSample, type AxisScenario } from './axis';
 
 export const AXIS_RECORDING_FORMAT = 'dronelab.axis-run';
-export const AXIS_RECORDING_VERSION = 1;
+// Version 1 (M0.1) predates the IMU and still imports, as a run with an ideal one.
+export const AXIS_RECORDING_VERSION = 2;
 
 // What a run was given (scenario, events) and what it produced (samples), so a replay can be checked.
 export interface AxisRecording {
@@ -41,10 +43,12 @@ export function parseAxisRecording(json: unknown): AxisRecording {
   if (recording.format !== AXIS_RECORDING_FORMAT) {
     throw new Error(`format must be "${AXIS_RECORDING_FORMAT}", got ${describe(recording.format)}`);
   }
-  if (recording.version !== AXIS_RECORDING_VERSION) {
-    throw new Error(`version must be ${AXIS_RECORDING_VERSION}, got ${describe(recording.version)}`);
+  if (recording.version !== 1 && recording.version !== AXIS_RECORDING_VERSION) {
+    throw new Error(`version must be 1 or ${AXIS_RECORDING_VERSION}, got ${describe(recording.version)}`);
   }
-  const scenario = parseScenario(recording.scenario, 'scenario');
+  // An ideal IMU reads the same whatever its seed, so version 1 samples get theirs from their state.
+  const v1 = recording.version === 1 ? createImu(0) : null;
+  const scenario = parseScenario(recording.scenario, 'scenario', v1 !== null);
   checkScenario(scenario);
   const events = parseEvents(recording.events, 'events');
   checkReplays(scenario, events);
@@ -53,7 +57,7 @@ export function parseAxisRecording(json: unknown): AxisRecording {
     version: AXIS_RECORDING_VERSION,
     scenario,
     events,
-    samples: array(recording.samples, 'samples').map((sample, i) => parseSample(sample, `samples[${i}]`)),
+    samples: array(recording.samples, 'samples').map((sample, i) => parseSample(sample, `samples[${i}]`, v1)),
   };
 }
 
@@ -83,6 +87,12 @@ const SAMPLE_FIELDS: readonly (readonly [string, (s: AxisSample) => number])[] =
   ['rollRad', (s) => s.rollRad],
   ['rollRateRadS', (s) => s.rollRateRadS],
   ['targetRollRad', (s) => s.targetRollRad],
+  ['imu.gyroRadS.x', (s) => s.imu.gyroRadS.x],
+  ['imu.gyroRadS.y', (s) => s.imu.gyroRadS.y],
+  ['imu.gyroRadS.z', (s) => s.imu.gyroRadS.z],
+  ['imu.accelMS2.x', (s) => s.imu.accelMS2.x],
+  ['imu.accelMS2.y', (s) => s.imu.accelMS2.y],
+  ['imu.accelMS2.z', (s) => s.imu.accelMS2.z],
   ['output.motorLeft', (s) => s.output.motorLeft],
   ['output.motorRight', (s) => s.output.motorRight],
   ['output.rollPid.p', (s) => s.output.rollPid.p],
@@ -104,8 +114,8 @@ const INERT_CORE: FlightCore = {
 
 // A file of a few hundred bytes can ask for any amount of work, and the app steps a run
 // synchronously and keeps every sample. 300000 controller steps is 10 min at the built-in 500 Hz
-// (77 MB of JSON); 100 physics steps per tick is 25 times the built-in 4 and keeps the worst case,
-// 3e7 physics steps, around a second.
+// (about 140 MB of JSON with a noisy IMU); 100 physics steps per tick is 25 times the built-in 4
+// and keeps the worst case, 3e7 physics steps, around a second.
 const MAX_TICKS = 300_000;
 const MAX_PHYSICS_STEPS_PER_TICK = 100;
 
@@ -137,7 +147,7 @@ function checkReplays(scenario: AxisScenario, events: readonly AxisEventAt[]) {
   }
 }
 
-function parseScenario(value: unknown, path: string): AxisScenario {
+function parseScenario(value: unknown, path: string, v1: boolean): AxisScenario {
   const scenario = object(value, path);
   if (typeof scenario.name !== 'string') throw new Error(`${path}.name must be a string, got ${describe(scenario.name)}`);
   return {
@@ -146,6 +156,7 @@ function parseScenario(value: unknown, path: string): AxisScenario {
     initial: numbers(scenario.initial, `${path}.initial`, ['rollRad', 'rollRateRadS']),
     axis: numbers(scenario.axis, `${path}.axis`, ['maxThrustN', 'armM', 'inertiaKgM2']),
     flight: parseFlight(scenario.flight, `${path}.flight`),
+    imu: v1 ? { seed: 0, params: idealImuParams } : parseImu(scenario.imu, `${path}.imu`),
     criteria: numbers(scenario.criteria, `${path}.criteria`, ['settledFromS', 'maxSettledErrorRad']),
   };
 }
@@ -159,6 +170,22 @@ function parseFlight(value: unknown, path: string): FlightParams {
 }
 
 // Whole, ordered and in range is left to checkReplays, which runs the sim's own tick checks.
+function parseImu(value: unknown, path: string): AxisImu {
+  const imu = object(value, path);
+  return { seed: finite(imu.seed, `${path}.seed`), params: parseImuParams(imu.params, `${path}.params`) };
+}
+
+const XYZ = ['x', 'y', 'z'] as const;
+
+function parseImuParams(value: unknown, path: string): ImuParams {
+  const params = object(value, path);
+  return {
+    ...numbers(params, path, ['gyroSigmaRadS', 'accelSigmaMS2']),
+    gyroBiasRadS: numbers(params.gyroBiasRadS, `${path}.gyroBiasRadS`, XYZ),
+    accelBiasMS2: numbers(params.accelBiasMS2, `${path}.accelBiasMS2`, XYZ),
+  };
+}
+
 function parseEvents(value: unknown, path: string): AxisEventAt[] {
   return array(value, path).map((item, i) => {
     const at = `${path}[${i}]`;
@@ -172,16 +199,19 @@ function parseEvent(value: unknown, path: string): AxisEvent {
   switch (event.kind) {
     case 'params':
       return { kind: 'params', flight: parseFlight(event.flight, `${path}.flight`) };
+    case 'imu':
+      return { kind: 'imu', params: parseImuParams(event.params, `${path}.params`) };
     case 'disturb':
       return { kind: 'disturb', ...numbers(event, path, ['deltaRollRad', 'deltaRollRateRadS']) };
     default:
-      throw new Error(`${path}.kind must be "params" or "disturb", got ${describe(event.kind)}`);
+      throw new Error(`${path}.kind must be "params", "imu" or "disturb", got ${describe(event.kind)}`);
   }
 }
 
-function parseSample(value: unknown, path: string): AxisSample {
+function parseSample(value: unknown, path: string, v1: Imu | null): AxisSample {
   const sample = object(value, path);
   const state = numbers(sample, path, ['tS', 'rollRad', 'rollRateRadS', 'targetRollRad']);
+  const imu = v1 ? v1.read(state, idealImuParams) : parseReading(sample.imu, `${path}.imu`);
   const output = object(sample.output, `${path}.output`);
   const flags = output.flags;
   if (typeof flags !== 'number' || !Number.isInteger(flags) || flags < 0 || flags > 0xffffffff) {
@@ -189,11 +219,20 @@ function parseSample(value: unknown, path: string): AxisSample {
   }
   return {
     ...state,
+    imu,
     output: {
       ...numbers(output, `${path}.output`, ['motorLeft', 'motorRight']),
       rollPid: numbers(output.rollPid, `${path}.output.rollPid`, ['p', 'i', 'd', 'out']),
       flags,
     },
+  };
+}
+
+function parseReading(value: unknown, path: string): ImuReading {
+  const reading = object(value, path);
+  return {
+    gyroRadS: numbers(reading.gyroRadS, `${path}.gyroRadS`, XYZ),
+    accelMS2: numbers(reading.accelMS2, `${path}.accelMS2`, XYZ),
   };
 }
 
