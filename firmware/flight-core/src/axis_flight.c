@@ -22,8 +22,8 @@ void axis_flight_reset(AxisFlightState *state) {
 }
 
 AxisFlightOutput axis_flight_update(AxisFlightState *state, const AxisFlightParams *params,
-                           const SensorFrame *sensors, const AxisControlTarget *target,
-                           float dt) {
+                                    const SensorFrame *sensors, const AxisControlTarget *target,
+                                    float dt) {
     AxisFlightOutput out = {0};
 
     EstimatorStatus status = estimator_update(&state->attitude, &params->attitude,

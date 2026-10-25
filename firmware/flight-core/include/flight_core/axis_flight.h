@@ -14,7 +14,7 @@ void axis_flight_reset(AxisFlightState *state);
 
 /* Motor outputs are always finite and within [0, 1]. */
 AxisFlightOutput axis_flight_update(AxisFlightState *state, const AxisFlightParams *params,
-                           const SensorFrame *sensors, const AxisControlTarget *target,
-                           float dt);
+                                    const SensorFrame *sensors, const AxisControlTarget *target,
+                                    float dt);
 
 #endif
