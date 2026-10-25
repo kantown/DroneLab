@@ -233,11 +233,13 @@ it.each(['ki', 'kd'])('offers the scenario gains after a %s-only retune', async 
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Scenario gains' }).disabled).toBe(false);
 });
 
-it('drops a gain committed in the gap between the last tick and the render that disables the field', async () => {
+it('drops a gain or a restore committed in the gap between the last tick and the render that disables the controls', async () => {
   await renderRunning();
   // What the panel holds when the last playback frame has ended the sim but React has not rendered it.
   const stale: LiveAxisSim = {
     ...live(),
+    // Retuned, so Scenario gains is on offer.
+    params: { ...rollRecovery.flight, roll: { ...roll, kp: 0.4 } },
     apply: () => {
       throw new Error('the run ended at tick 5000');
     },
@@ -248,5 +250,6 @@ it('drops a gain committed in the gap between the last tick and the render that 
 
   type(gain('kp'), '0.5');
   expect(() => press(gain('kp'), 'Enter')).not.toThrow();
+  expect(() => fireEvent.click(screen.getByRole('button', { name: 'Scenario gains' }))).not.toThrow();
   expect(reported).not.toHaveBeenCalled();
 });

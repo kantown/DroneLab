@@ -10,6 +10,7 @@ import {
   type AxisEventAt,
   type AxisScenario,
 } from '@dronelab/scenarios';
+import { mpu6050ImuParams } from '@dronelab/sim-sensors';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -167,6 +168,22 @@ it('replays its own export of a run whose IMU changed mid-run', async () => {
   await importAndRun(exported);
   expect((await replayStatus()).textContent).toBe('✓Replay matches recording');
   expect(bias.value).toBe('2');
+});
+
+it("offers the recording's IMU as the scenario one during a replay, and says Reset replays it", async () => {
+  await renderApp();
+  const noisy = { ...rollRecovery, name: 'noisy recovery', imu: { seed: 3, params: mpu6050ImuParams } };
+  importFile(await recordingFile([], noisy));
+  fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
+  const sigma = screen.getByLabelText<HTMLInputElement>(/^Gyro noise σ /);
+  const bias = screen.getByLabelText<HTMLInputElement>(/^Gyro bias x /);
+  fireEvent.change(bias, { target: { value: '2' } });
+  fireEvent.keyDown(bias, { key: 'Enter' });
+  fireEvent.click(button('Scenario IMU'));
+  expect([sigma.value, bias.value]).toEqual(['0.0790569', '0']);
+
+  fireEvent.click(button('Run to end'));
+  expect(screen.getByText('The run has ended; Reset replays the recorded IMU too.')).toBeTruthy();
 });
 
 it('replays the recording again from Reset', async () => {

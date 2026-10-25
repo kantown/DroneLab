@@ -31,17 +31,21 @@ export function TuningPanel({ live, defaults, replaying = false }: { live: LiveA
   const { params, done } = live;
   const { text, edit } = useDrafts<Gain>(params);
 
-  // apply() throws once the run is over, and a field can still blur after the last tick.
+  // apply() throws once the run is over, and a blur or a click can still land after the last tick.
+  const apply = (flight: FlightParams) => {
+    try {
+      live.apply({ kind: 'params', flight });
+    } catch {
+      // The run ended after the last render; the next one disables the controls and says so.
+    }
+  };
+
   const commit = (gain: Gain) => {
     const draft = text[gain];
     const value = draft === undefined ? null : parseNonNegative(draft);
-    if (value === null || done) return;
+    if (value === null) return;
     if (value === params.roll[gain]) return edit(gain, undefined);
-    try {
-      live.apply({ kind: 'params', flight: { ...params, roll: { ...params.roll, [gain]: value } } });
-    } catch {
-      // The run ended after the last render; the next one disables the field and says so.
-    }
+    apply({ ...params, roll: { ...params.roll, [gain]: value } });
   };
 
   const onKeyDown = (gain: Gain) => (e: KeyboardEvent<HTMLInputElement>) => {
@@ -97,7 +101,7 @@ export function TuningPanel({ live, defaults, replaying = false }: { live: LiveA
           type="button"
           className="restore-gains"
           disabled={done || sameParams(params, defaults)}
-          onClick={() => live.apply({ kind: 'params', flight: defaults })}
+          onClick={() => apply(defaults)}
         >
           Scenario gains
         </button>

@@ -64,18 +64,22 @@ export function ImuPanel({ live, defaults, replaying = false }: { live: LiveAxis
 
   const parse = (field: (typeof FIELDS)[number], draft: string) => (field.signed ? parseSigned : parseNonNegative)(draft);
 
-  // apply() throws once the run is over, and a field can still blur after the last tick.
+  // apply() throws once the run is over, and a blur or a click can still land after the last tick.
+  const apply = (params: ImuParams) => {
+    try {
+      live.apply({ kind: 'imu', params });
+    } catch {
+      // The run ended after the last render; the next one disables the controls and says so.
+    }
+  };
+
   const commit = (field: (typeof FIELDS)[number]) => {
     const draft = text[field.key];
     const value = draft === undefined ? null : parse(field, draft);
-    if (value === null || done) return;
-    const next = field.set(imuParams, value);
-    if (sameImu(next, imuParams)) return edit(field.key, undefined);
-    try {
-      live.apply({ kind: 'imu', params: next });
-    } catch {
-      // The run ended after the last render; the next one disables the field and says so.
-    }
+    if (value === null) return;
+    // Against what the field shows rather than the stored value, which can have more digits.
+    if (value === Number(show(field.get(imuParams)))) return edit(field.key, undefined);
+    apply(field.set(imuParams, value));
   };
 
   const onKeyDown = (field: (typeof FIELDS)[number]) => (e: KeyboardEvent<HTMLInputElement>) => {
@@ -128,7 +132,7 @@ export function ImuPanel({ live, defaults, replaying = false }: { live: LiveAxis
             type="button"
             className="restore-gains"
             disabled={done || sameImu(imuParams, defaults)}
-            onClick={() => live.apply({ kind: 'imu', params: defaults })}
+            onClick={() => apply(defaults)}
           >
             Scenario IMU
           </button>
@@ -136,7 +140,7 @@ export function ImuPanel({ live, defaults, replaying = false }: { live: LiveAxis
             type="button"
             className="restore-gains"
             disabled={done || sameImu(imuParams, mpu6050)}
-            onClick={() => live.apply({ kind: 'imu', params: mpu6050 })}
+            onClick={() => apply(mpu6050)}
           >
             MPU6050 noise
           </button>

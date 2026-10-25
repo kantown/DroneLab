@@ -147,6 +147,19 @@ it('shows the MPU6050 noise rounded to six digits after its unit conversions', a
   expect(button('MPU6050 noise').disabled).toBe(true);
 });
 
+it('logs nothing when the text typed is what the field shows, though the stored value has more digits', async () => {
+  const { gyro } = await renderRunning();
+  fireEvent.click(button('MPU6050 noise'));
+  // Edited and typed back: a change to the text the field already holds raises no change event.
+  type(gyro, '0.079');
+  type(gyro, '0.0790569');
+  press(gyro, 'Enter');
+
+  expect(live().events).toHaveLength(1);
+  expect(live().imuParams.gyroSigmaRadS).toBe(mpu6050ImuParams.gyroSigmaRadS);
+  expect([gyro.value, button('MPU6050 noise').disabled]).toEqual(['0.0790569', true]);
+});
+
 it('restores the scenario IMU at the next tick, and offers it only once it differs', async () => {
   const { bias } = await renderRunning();
   const restore = button('Scenario IMU');
@@ -164,7 +177,10 @@ it('restores the scenario IMU at the next tick, and offers it only once it diffe
 
 it('disables the IMU once the run is done, applies nothing left over and says what Reset does', async () => {
   const { gyro, accel, bias } = await renderRunning();
+  // Applied first, so Scenario IMU and MPU6050 noise would both be on offer but for the end of the run.
   type(bias, '4');
+  press(bias, 'Enter');
+  type(bias, '5');
   act(() => live().step(Number.POSITIVE_INFINITY));
 
   expect([gyro, accel, bias, button('Scenario IMU'), button('MPU6050 noise')].map((el) => el.disabled)).toEqual([
@@ -179,7 +195,7 @@ it('disables the IMU once the run is done, applies nothing left over and says wh
   press(bias, 'Enter');
   fireEvent.blur(bias);
   expect(reported).not.toHaveBeenCalled();
-  expect(live().events).toEqual([]);
+  expect(live().events.map((e) => e.tick)).toEqual([5]);
 });
 
 it('says Reset replays the recorded IMU once a replay has ended', async () => {
@@ -234,11 +250,13 @@ describe('keepTunedImu', () => {
   });
 });
 
-it('drops a value committed in the gap between the last tick and the render that disables the field', async () => {
+it('drops a value or preset committed in the gap between the last tick and the render that disables the controls', async () => {
   await renderRunning();
   // What the panel holds when the last playback frame has ended the sim but React has not rendered it.
   const stale: LiveAxisSim = {
     ...live(),
+    // Neither the scenario IMU nor MPU6050 noise, so both presets are on offer.
+    imuParams: { ...noisy, gyroBiasRadS: { ...noisy.gyroBiasRadS, x: 4 * RAD } },
     apply: () => {
       throw new Error('the run ended at tick 5000');
     },
@@ -247,7 +265,9 @@ it('drops a value committed in the gap between the last tick and the render that
   render(<ImuPanel live={stale} defaults={noisy} />);
   const reported = vi.spyOn(console, 'error');
 
-  type(field('Gyro bias x'), '4');
+  type(field('Gyro bias x'), '5');
   expect(() => press(field('Gyro bias x'), 'Enter')).not.toThrow();
+  expect(() => fireEvent.click(button('Scenario IMU'))).not.toThrow();
+  expect(() => fireEvent.click(button('MPU6050 noise'))).not.toThrow();
   expect(reported).not.toHaveBeenCalled();
 });
