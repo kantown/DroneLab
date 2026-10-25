@@ -1,15 +1,15 @@
-import { rotate, type QuadParams } from '@dronelab/physics';
+import type { QuadParams } from '@dronelab/physics';
 import type { QuadInitial, QuadSample } from '@dronelab/scenarios';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PerspectiveCamera, WebGLRenderer, type Camera, type Scene } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 import { formatSigned, nearestIndex } from './chart';
+import { headingDeg } from './heading';
 import { createQuadScene, type Pose, type Preset, type QuadScene, type SceneColors } from './scene';
 import { SeriesTable } from './QuadCharts';
 import './view.css';
 
-const DEG = 180 / Math.PI;
 const FOV_DEG = 50;
 
 // The part of WebGLRenderer the view uses, so a test can stand in for it without WebGL.
@@ -43,12 +43,6 @@ function sceneColors(el: Element): SceneColors {
     track: css(el, '--text-secondary', '#52514e'),
     grid: css(el, '--axis', '#c3c2b7'),
   };
-}
-
-// Where the nose points, clockwise from north, in whole degrees from 0 to 359.
-export function headingDeg(pose: Pose): number {
-  const nose = rotate(pose.attitude, { x: 1, y: 0, z: 0 });
-  return (Math.round(Math.atan2(nose.y, nose.x) * DEG) + 360) % 360;
 }
 
 const PRESETS: readonly { preset: Preset; label: string }[] = [

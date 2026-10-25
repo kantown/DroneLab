@@ -1,0 +1,121 @@
+/* The markers are elements over the map and take the page's tokens as they change. The track, the
+   route and the fixes are drawn by the map, which reads the same tokens when it starts and when the
+   colour scheme changes. */
+.map-view {
+  margin-top: 24px;
+}
+
+.map-stage {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  min-height: 240px;
+  max-height: 440px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--page);
+}
+
+.map-stage[hidden] {
+  display: none;
+}
+
+.map-attribution {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.map-attribution a {
+  color: inherit;
+}
+
+/* Points north at a rotation of 0; MapLibre turns it to the heading. */
+.map-vehicle {
+  width: 16px;
+  height: 20px;
+  background: var(--quad-slot-1);
+  clip-path: polygon(50% 0, 100% 100%, 50% 78%, 0 100%);
+}
+
+.map-estimate {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--quad-slot-3);
+}
+
+.map-target {
+  width: 20px;
+  height: 20px;
+  border: 3px solid var(--quad-slot-2);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+
+.map-home,
+.map-waypoint {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 2px solid var(--text-secondary);
+  background: var(--surface);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.map-home {
+  border-radius: 4px;
+}
+
+.map-home::after {
+  content: 'H';
+}
+
+.map-waypoint {
+  border-radius: 50%;
+}
+
+.map-waypoint.next {
+  border-color: var(--quad-slot-2);
+}
+
+.key.map-key-truth {
+  background: var(--quad-slot-1);
+}
+
+.key.map-key-estimate,
+.key.map-key-fix {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.key.map-key-estimate {
+  background: var(--quad-slot-3);
+}
+
+.key.map-key-fix {
+  background: var(--quad-slot-4);
+}
+
+.key.map-key-home,
+.key.map-key-target {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--text-secondary);
+  border-radius: 2px;
+}
+
+.key.map-key-target {
+  border-color: var(--quad-slot-2);
+  border-radius: 50%;
+}
+
+.key.map-key-route {
+  background: repeating-linear-gradient(90deg, var(--text-secondary) 0 4px, transparent 4px 7px);
+}

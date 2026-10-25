@@ -291,6 +291,53 @@ it('places the 3D view at the time hovered on any chart, and back at the latest 
   expect(readout()).toMatch(/^Latest: t = 10\.000 s · /);
 });
 
+const located: QuadScenario = { ...quadRollRecovery, origin: { latitudeRad: 0.9, longitudeRad: 0.3, altitudeM: 250 } };
+
+it('says a run without an origin has no location, and loads no map', async () => {
+  serveWasm(200);
+  render(<App />);
+  expect(await screen.findByText('This run has no location, so there is no map: its scenario sets no origin.')).toBeTruthy();
+  expect(screen.queryByText('Loading the map…')).toBeNull();
+});
+
+it('without WebGL says the map needs it, and the 3D view, the charts and the verdict still run', async () => {
+  serveWasm(200);
+  render(<App scenario={located} />);
+  expect(await screen.findByText('The map needs WebGL: WebGL 2 is not available.')).toBeTruthy();
+  fireEvent.click(button('Run to end'));
+  expect(screen.getByText('Pass')).toBeTruthy();
+  expect(screen.getByText(/^The 3D view needs WebGL: /)).toBeTruthy();
+  expect(screen.getByText('Roll table (every 0.1 s)')).toBeTruthy();
+  expect(screen.queryByText(/has no location/)).toBeNull();
+});
+
+it('places the map at the time hovered on any chart, and back at the latest when the hover ends', async () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private readonly resized: (entries: { contentRect: { width: number } }[]) => void) {}
+      observe() {
+        this.resized([{ contentRect: { width: 600 } }]);
+      }
+      disconnect() {}
+    },
+  );
+  serveWasm(200);
+  render(<App scenario={located} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Run to end' }));
+  await screen.findByText(/^The map needs WebGL/);
+  const readout = () => document.querySelector('.map-view .view-readout')?.textContent;
+  expect(readout()).toMatch(/^Latest: t = 10\.000 s · 51\.56\d{4}° N, 17\.18\d{4}° E$/);
+
+  const plot = screen.getByRole('img', { name: /^Altitude / });
+  plot.getBoundingClientRect = () => ({ left: 0 }) as DOMRect;
+  fireEvent.pointerMove(plot, { clientX: 48 + 536 * 0.1 });
+  expect(readout()).toMatch(/^Hovered: t = 1\.000 s · /);
+
+  fireEvent.pointerLeave(plot);
+  expect(readout()).toMatch(/^Latest: t = 10\.000 s · /);
+});
+
 it('charts the bias estimate against the scenario’s true gyro bias', async () => {
   serveWasm(200);
   const biased = { ...idealImuParams, gyroBiasRadS: { x: 0.01, y: 0, z: 0 } };
