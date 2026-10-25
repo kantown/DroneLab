@@ -610,6 +610,15 @@ describe('replaying a recording', () => {
       expect(replay({ ...recording, scenario: { ...noisy, imu: { ...noisy.imu, seed: 8 } } }, core)).toMatchObject({ matches: false, tick: 0 });
     });
 
+    it('replays a version 3 file exported before the axis contract took its Axis prefix', async () => {
+      // Noisy, aligned at tick 24, then kicked, retuned and given a gyro bias, as the build of
+      // 9f0d1ed saved it.
+      const exported = JSON.parse(await readFile(new URL('./axis-run-v3.json', import.meta.url), 'utf8'));
+      const recording = parseReplayable(exported);
+      expect(recording.events.map((e) => e.event.kind)).toEqual(['disturb', 'params', 'imu']);
+      expect(replay(recording, await createFlightCore(wasm))).toEqual({ matches: true });
+    });
+
     it('catches a tampered sample at its tick', () => {
       const edited = JSON.parse(file);
       edited.samples[tickAt(5)].output.motorLeft += 1e-6;
