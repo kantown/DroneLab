@@ -11,8 +11,15 @@
   margin: 0 0 16px;
 }
 
+.disturb-title,
 .disturb label {
   color: var(--text-secondary);
+}
+
+.disturb label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
 }
 
 .disturb input {

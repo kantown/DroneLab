@@ -78,9 +78,3 @@
   stroke: var(--text-muted);
   stroke-width: 1;
 }
-
-.imu-presets {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 8px;
-}

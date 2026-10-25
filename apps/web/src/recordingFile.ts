@@ -1,3 +1,31 @@
+import {
+  AXIS_RECORDING_FORMAT,
+  describeValue,
+  parseAxisRecording,
+  parseQuadRecording,
+  QUAD_RECORDING_FORMAT,
+  type ImportedAxisRecording,
+  type QuadRecording,
+} from '@dronelab/scenarios';
+
+export type ImportedRecording = QuadRecording | ImportedAxisRecording;
+
+export const isAxisRecording = (recording: ImportedRecording): recording is ImportedAxisRecording =>
+  recording.format === AXIS_RECORDING_FORMAT;
+
+// For untrusted input, e.g. JSON.parse of an imported file: a quad run, or a single-axis run of any
+// version. Throws naming the first offending path.
+export function parseRecording(json: unknown): ImportedRecording {
+  if (typeof json === 'object' && json !== null && !Array.isArray(json)) {
+    const { format } = json as { format?: unknown };
+    if (format === AXIS_RECORDING_FORMAT) return parseAxisRecording(json);
+    if (format !== QUAD_RECORDING_FORMAT) {
+      throw new Error(`format must be "${QUAD_RECORDING_FORMAT}" or "${AXIS_RECORDING_FORMAT}", got ${describeValue(format)}`);
+    }
+  }
+  return parseQuadRecording(json);
+}
+
 // Lowercase ASCII letters, digits and dashes only, so the name is safe on every file system.
 export function recordingFileName(scenarioName: string): string {
   const slug = scenarioName

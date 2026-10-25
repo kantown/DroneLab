@@ -2,15 +2,20 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
-import { createAxisFlightCore } from '@dronelab/flight-wasm';
+import { createAxisFlightCore, createFlightCore } from '@dronelab/flight-wasm';
 import {
   createAxisRecording,
   createAxisSim,
+  createQuadRecording,
+  createQuadSim,
+  quadRollRecovery,
   rollRecovery,
   type AxisEventAt,
   type AxisScenario,
+  type QuadEventAt,
+  type QuadScenario,
 } from '@dronelab/scenarios';
-import { idealImuParams, mpu6050ImuParams, STANDARD_GRAVITY_MS2 } from '@dronelab/sim-sensors';
+import { mpu6050ImuParams } from '@dronelab/sim-sensors';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -43,22 +48,47 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const kickAt = (tick: number, degS: number): AxisEventAt => ({
+// Wide enough to draw the charts, so that their readouts show what they plot.
+function drawCharts() {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private readonly resized: (entries: { contentRect: { width: number } }[]) => void) {}
+      observe() {
+        this.resized([{ contentRect: { width: 600 } }]);
+      }
+      disconnect() {}
+    },
+  );
+}
+
+// Both well after the release at tick 349, so they push.
+const kickAt = (tick: number, degS: number): QuadEventAt => ({
   tick,
-  event: { kind: 'disturb', deltaRollRateRadS: degS * DEG },
+  event: { kind: 'kick', deltaBodyRateRadS: { x: degS * DEG, y: -degS * DEG, z: 0 } },
+});
+const pitchAt = (tick: number, deg: number): QuadEventAt => ({
+  tick,
+  event: { kind: 'setpoint', target: { ...quadRollRecovery.target, pitchRad: deg * DEG } },
 });
 
-// A run of `scenario` kicked by `schedule`, as the JSON file an export writes.
-async function recordingFile(schedule: AxisEventAt[], scenario: AxisScenario = rollRecovery): Promise<string> {
+// A quad run of `scenario` given `schedule`, as the JSON file an export writes.
+async function quadFile(schedule: QuadEventAt[], scenario: QuadScenario = quadRollRecovery): Promise<string> {
+  const sim = createQuadSim(scenario, await createFlightCore(wasm), schedule);
+  while (!sim.done) sim.step();
+  return JSON.stringify(createQuadRecording(scenario, sim));
+}
+
+// A single-axis run as the page recorded it before the quad: version 3.
+async function axisFile(schedule: AxisEventAt[], scenario: AxisScenario = rollRecovery) {
   const sim = createAxisSim(scenario, await createAxisFlightCore(wasm), schedule);
   while (!sim.done) sim.step();
-  return JSON.stringify(createAxisRecording(scenario, sim));
+  return JSON.parse(JSON.stringify(createAxisRecording(scenario, sim)));
 }
 
 // The run as M1 wrote it, before the estimator: none of its params or output, and a kick that could
 // also step the roll.
-function asVersion2(file: string) {
-  const recording = JSON.parse(file);
+function asVersion2(recording: ReturnType<typeof JSON.parse>) {
   recording.version = 2;
   delete recording.scenario.flight.attitude;
   for (const { event } of recording.events) {
@@ -72,8 +102,20 @@ function asVersion2(file: string) {
   return recording;
 }
 
+const axisKickAt = (tick: number, degS: number): AxisEventAt => ({ tick, event: { kind: 'disturb', deltaRollRateRadS: degS * DEG } });
+
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
-const actualRoll = () => screen.getByText('Actual', { selector: 'dt' }).nextElementSibling?.textContent;
+const time = () => screen.getByText(/^t = /, { selector: '.timeline-time' }).textContent;
+const tableRows = (summary: string) =>
+  [...(screen.getByText(summary, { selector: 'summary' }).closest('details')?.querySelectorAll('tbody tr') ?? [])].map((tr) =>
+    [...tr.querySelectorAll('td')].map((td) => td.textContent),
+  );
+const inGroup = (group: string, label: string) =>
+  within(screen.getByRole('group', { name: group })).getByLabelText<HTMLInputElement>(new RegExp(`^${label}( |$)`));
+const enter = (input: HTMLInputElement, text: string) => {
+  fireEvent.change(input, { target: { value: text } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+};
 
 async function renderApp() {
   render(<App />);
@@ -95,174 +137,156 @@ async function importAndRun(contents: string) {
 
 const replayStatus = () => screen.findByText(/^Replay (matches|differs)/);
 
+function captureExports() {
+  const blobs: Blob[] = [];
+  vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+    blobs.push(blob as Blob);
+    return 'blob:export';
+  });
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  return blobs;
+}
+
 it('switches to the recorded scenario and replays its events', async () => {
   await renderApp();
-  const tilted = { ...rollRecovery, name: 'tilted recovery', initial: { rollRad: 5 * DEG, rollRateRadS: 0 } };
+  const tilted: QuadScenario = {
+    ...quadRollRecovery,
+    name: 'tilted recovery',
+    initial: { ...quadRollRecovery.initial, attitude: { w: Math.cos(2.5 * DEG), x: Math.sin(2.5 * DEG), y: 0, z: 0 } },
+  };
 
-  await importAndRun(await recordingFile([kickAt(1000, 150)], tilted));
+  await importAndRun(await quadFile([kickAt(1000, 150), pitchAt(1500, 5)], tilted));
 
   expect((await replayStatus()).textContent).toBe('✓Replay matches recording');
   expect(screen.getByRole('heading', { name: 'Tilted recovery' })).toBeTruthy();
-  expect(screen.getByText(/^5° → 0°/)).toBeTruthy();
+  expect(screen.getByText(/^roll 5°, pitch 0° → /)).toBeTruthy();
 });
 
 it('replays each import of an identical scenario with its own events', async () => {
   await renderApp();
-  const early = await recordingFile([kickAt(500, 100)]);
-  const tampered = JSON.parse(await recordingFile([kickAt(2000, -80)]));
-  tampered.samples[2500].output.motorLeft += 1e-6;
+  const early = await quadFile([kickAt(500, 100)]);
+  const tampered = JSON.parse(await quadFile([kickAt(2000, -80)]));
+  tampered.samples[2500].output.motorFrontLeft += 1e-6;
 
   await importAndRun(early);
   expect((await replayStatus()).textContent).toBe('✓Replay matches recording');
   // Without its kick at tick 2000 the replay would already differ there.
   await importAndRun(JSON.stringify(tampered));
-  await screen.findByText(/^Replay differs from recording: output\.motorLeft differs at tick 2500: /);
+  await screen.findByText(/^Replay differs from recording: output\.motorFrontLeft differs at tick 2500: /);
   await importAndRun(early);
   await screen.findByText('Replay matches recording');
 });
 
 it('shows where a tampered recording differs from its replay', async () => {
   await renderApp();
-  const edited = JSON.parse(await recordingFile([kickAt(500, 100)]));
-  edited.samples[2500].output.motorLeft += 1e-6;
+  const edited = JSON.parse(await quadFile([kickAt(500, 100)]));
+  edited.samples[2500].attitude.x += 1e-9;
 
   await importAndRun(JSON.stringify(edited));
-  expect((await replayStatus()).textContent).toMatch(/^✗Replay differs from recording: output\.motorLeft differs at tick 2500: /);
+  expect((await replayStatus()).textContent).toMatch(/^✗Replay differs from recording: attitude\.x differs at tick 2500: /);
   expect(screen.getByText('✗', { selector: '.recording .icon.critical' })).toBeTruthy();
 });
 
 it('shows an import error and keeps the current run and replay', async () => {
   await renderApp();
-  const tilted = { ...rollRecovery, name: 'tilted recovery' };
-  await importAndRun(await recordingFile([], tilted));
+  await importAndRun(await quadFile([], { ...quadRollRecovery, name: 'tilted recovery' }));
   await replayStatus();
 
-  importFile('{"format":"dronelab.axis-run","version":3,"scenario":{"name":"x"}}');
-  expect((await screen.findByRole('alert')).textContent).toBe(
-    '✗Import failed: scenario.durationS must be a finite number, got nothing',
-  );
+  importFile('{"format":"dronelab.quad-run","version":1,"scenario":{"name":"x"}}');
+  expect((await screen.findByRole('alert')).textContent).toBe('✗Import failed: scenario.initial must be an object, got nothing');
   expect(screen.getByRole('heading', { name: 'Tilted recovery' })).toBeTruthy();
   expect(screen.getByText('Pass')).toBeTruthy();
   expect(screen.getByText('Replay matches recording')).toBeTruthy();
 });
 
 it('replays its own export', async () => {
-  const blobs: Blob[] = [];
-  vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
-    blobs.push(blob as Blob);
-    return 'blob:export';
-  });
-  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  const blobs = captureExports();
   await renderApp();
 
-  fireEvent.click(screen.getByRole('button', { name: 'Export run' }));
+  fireEvent.click(button('Export run'));
   await importAndRun(await blobs[0]!.text());
   expect((await replayStatus()).textContent).toBe('✓Replay matches recording');
 });
 
-it('replays its own export of a run whose IMU changed mid-run', async () => {
-  const blobs: Blob[] = [];
-  vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
-    blobs.push(blob as Blob);
-    return 'blob:export';
-  });
-  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+it('replays its own export of a run whose setpoint changed and that was kicked mid-run', async () => {
+  const blobs = captureExports();
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
+  while (button('Kick').disabled) fireEvent.click(button('Step 2 ms'));
+  const released = Math.round(Number(time()?.slice(4, 9)) / quadRollRecovery.controlDtS);
+  for (let i = 0; i < 100; i++) fireEvent.click(button('Step 2 ms'));
+  enter(inGroup('Setpoint', 'Roll'), '-15');
+  enter(inGroup('Setpoint', 'Yaw rate'), '45');
+  for (let i = 0; i < 50; i++) fireEvent.click(button('Step 2 ms'));
+  const kick = screen.getByRole('form', { name: 'Kick (°/s)' });
+  fireEvent.change(within(kick).getByLabelText('Pitch'), { target: { value: '-200' } });
+  fireEvent.click(button('Kick'));
+  fireEvent.click(button('Run to end'));
+  const recorded = tableRows('Roll table (every 0.1 s)');
+
+  fireEvent.click(button('Export run'));
+  const exported = await blobs[0]!.text();
+  expect(JSON.parse(exported).events).toEqual([
+    { tick: released + 100, event: { kind: 'setpoint', target: { ...quadRollRecovery.target, rollRad: -15 * DEG } } },
+    { tick: released + 100, event: { kind: 'setpoint', target: { ...quadRollRecovery.target, rollRad: -15 * DEG, yawRateRadS: 45 * DEG } } },
+    { tick: released + 150, event: { kind: 'kick', deltaBodyRateRadS: { x: 100 * DEG, y: -200 * DEG, z: 0 } } },
+  ]);
+  await importAndRun(exported);
+  expect((await replayStatus()).textContent).toBe('✓Replay matches recording');
+  expect(tableRows('Roll table (every 0.1 s)')).toEqual(recorded);
+});
+
+it('replays its own export of a run whose IMU and gains changed mid-run', async () => {
+  const blobs = captureExports();
   render(<App />);
   fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
   for (let i = 0; i < 3; i++) fireEvent.click(button('Step 2 ms'));
   fireEvent.click(button('MPU6050 noise'));
-  const bias = screen.getByLabelText<HTMLInputElement>(/^Gyro bias x /);
-  fireEvent.change(bias, { target: { value: '2' } });
-  fireEvent.keyDown(bias, { key: 'Enter' });
+  enter(inGroup('Gyro bias', 'y'), '2');
+  enter(inGroup('Yaw rate PID gains', 'kp'), '0.2');
   fireEvent.click(button('Run to end'));
 
-  fireEvent.click(screen.getByRole('button', { name: 'Export run' }));
+  fireEvent.click(button('Export run'));
   const exported = await blobs[0]!.text();
-  expect(JSON.parse(exported).events.map((e: AxisEventAt) => [e.tick, e.event.kind])).toEqual([
+  expect(JSON.parse(exported).events.map((e: QuadEventAt) => [e.tick, e.event.kind])).toEqual([
     [3, 'imu'],
     [3, 'imu'],
+    [3, 'params'],
   ]);
   await importAndRun(exported);
   expect((await replayStatus()).textContent).toBe('✓Replay matches recording');
-  expect(bias.value).toBe('2');
+  expect(inGroup('Gyro bias', 'y').value).toBe('2');
+  expect(inGroup('Yaw rate PID gains', 'kp').value).toBe('0.2');
 });
 
-it('replays its own export of a run whose accelerometer bias changed mid-run, estimate and all', async () => {
-  const blobs: Blob[] = [];
-  vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
-    blobs.push(blob as Blob);
-    return 'blob:export';
-  });
-  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-  render(<App />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
-  for (let i = 0; i < 3; i++) fireEvent.click(button('Step 2 ms'));
-  const accelBias = screen.getByLabelText<HTMLInputElement>(/^Accel bias y /);
-  fireEvent.change(accelBias, { target: { value: '20' } });
-  fireEvent.keyDown(accelBias, { key: 'Enter' });
-  fireEvent.click(button('Run to end'));
-  const attitudeRows = () =>
-    [...(screen.getByText('Attitude table (every 0.1 s)').closest('details')?.querySelectorAll('tbody tr') ?? [])].map((tr) =>
-      [...tr.querySelectorAll('td')].map((td) => td.textContent),
-    );
-  const recorded = attitudeRows();
-  // The accelerometer reads level asin(20 mg / 1 g) off true level, and the loop holds the estimate there.
-  expect(Number(recorded.at(-1)?.[4])).toBeCloseTo(-Math.asin(0.02) / DEG, 2);
-
-  fireEvent.click(screen.getByRole('button', { name: 'Export run' }));
-  const exported = await blobs[0]!.text();
-  const params = { ...idealImuParams, accelBiasMS2: { x: 0, y: 20 * (1e-3 * STANDARD_GRAVITY_MS2), z: 0 } };
-  expect(JSON.parse(exported).events).toEqual([{ tick: 3, event: { kind: 'imu', params } }]);
-  await importAndRun(exported);
-  expect((await replayStatus()).textContent).toBe('✓Replay matches recording');
-  expect(accelBias.value).toBe('20');
-  expect(attitudeRows()).toEqual(recorded);
-});
-
-it("charts the true gyro bias from a replayed recording's own IMU", async () => {
-  // Wide enough to draw the charts, so that their readouts show what they plot.
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      constructor(private readonly resized: (entries: { contentRect: { width: number } }[]) => void) {}
-      observe() {
-        this.resized([{ contentRect: { width: 600 } }]);
-      }
-      disconnect() {}
-    },
-  );
+it("offers the recording's IMU and setpoint as the scenario ones during a replay, and says Reset replays them", async () => {
   await renderApp();
-  const biased = { ...rollRecovery, name: 'biased recovery', imu: { seed: 0, params: { ...idealImuParams, gyroBiasRadS: { x: 1.5 * DEG, y: 0, z: 0 } } } };
-  await importAndRun(await recordingFile([], biased));
-  await replayStatus();
-  const rows = screen.getByText('Attitude table (every 0.1 s)').closest('details')?.querySelectorAll('tbody tr') ?? [];
-  expect([rows[0], rows[rows.length - 1]].map((tr) => tr?.children[5]?.textContent)).toEqual(['+1.500', '+1.500']);
-  fireEvent.keyDown(screen.getByRole('img', { name: /^Gyro x bias estimate and the true bias over 10 s, / }), { key: 'End' });
-  expect(screen.getByText('True gyro bias x', { selector: '.tooltip-row' }).querySelector('strong')?.textContent).toBe('+1.500°/s');
-});
-
-it("offers the recording's IMU as the scenario one during a replay, and says Reset replays it", async () => {
-  await renderApp();
-  const noisy = { ...rollRecovery, name: 'noisy recovery', imu: { seed: 3, params: mpu6050ImuParams } };
-  importFile(await recordingFile([], noisy));
+  const noisy: QuadScenario = {
+    ...quadRollRecovery,
+    name: 'noisy recovery',
+    target: { ...quadRollRecovery.target, pitchRad: 3 * DEG },
+    imu: { seed: 3, params: mpu6050ImuParams },
+  };
+  importFile(await quadFile([], noisy));
   fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
-  const sigma = screen.getByLabelText<HTMLInputElement>(/^Gyro noise σ /);
-  const bias = screen.getByLabelText<HTMLInputElement>(/^Gyro bias x /);
-  fireEvent.change(bias, { target: { value: '2' } });
-  fireEvent.keyDown(bias, { key: 'Enter' });
+  const sigma = inGroup('IMU noise', 'Gyro σ');
+  enter(inGroup('Gyro bias', 'x'), '2');
   fireEvent.click(button('Scenario IMU'));
-  expect([sigma.value, bias.value]).toEqual(['0.0790569', '0']);
+  expect([sigma.value, inGroup('Gyro bias', 'x').value]).toEqual(['0.0790569', '0']);
+  enter(inGroup('Setpoint', 'Pitch'), '0');
+  fireEvent.click(button('Scenario setpoint'));
+  expect(inGroup('Setpoint', 'Pitch').value).toBe('3');
 
   fireEvent.click(button('Run to end'));
   expect(screen.getByText('The run has ended; Reset replays the recorded IMU too.')).toBeTruthy();
+  expect(screen.getByText('The run has ended; Reset replays the recorded setpoints.')).toBeTruthy();
+  expect(screen.getByText('The run has ended; Reset replays the recording.')).toBeTruthy();
 });
 
 it('replays the recording again from Reset', async () => {
   await renderApp();
-  await importAndRun(await recordingFile([kickAt(1000, 150)]));
+  await importAndRun(await quadFile([kickAt(1000, 150)]));
   await screen.findByText('Replay matches recording');
 
   fireEvent.click(button('Reset'));
@@ -273,22 +297,23 @@ it('replays the recording again from Reset', async () => {
 
 it('kicks the running loop at the next tick, and a plain Reset starts over without the kick', async () => {
   render(<App />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
-  fireEvent.click(button('Kick'));
-  fireEvent.click(button('Step 2 ms'));
-  fireEvent.click(button('Step 2 ms'));
-  // 100 deg/s for 2 ms, with the motors still off until the estimator aligns.
-  expect(actualRoll()).toBe('+20.20°');
+  fireEvent.click(await screen.findByRole('button', { name: 'Run to end' }));
+  const unkicked = tableRows('Roll table (every 0.1 s)');
 
   fireEvent.click(button('Reset'));
-  fireEvent.click(button('Step 2 ms'));
-  fireEvent.click(button('Step 2 ms'));
-  expect(actualRoll()).toBe('+20.00°');
+  while (button('Kick').disabled) fireEvent.click(button('Step 2 ms'));
+  fireEvent.click(button('Kick'));
+  fireEvent.click(button('Run to end'));
+  expect(tableRows('Roll table (every 0.1 s)')).not.toEqual(unkicked);
+
+  fireEvent.click(button('Reset'));
+  fireEvent.click(button('Run to end'));
+  expect(tableRows('Roll table (every 0.1 s)')).toEqual(unkicked);
 });
 
 it('plays an import at once and keeps one live region from the placeholder to the verdict', async () => {
   await renderApp();
-  importFile(await recordingFile([kickAt(1000, 150)]));
+  importFile(await quadFile([kickAt(1000, 150)]));
   await waitFor(() => expect(button('Pause')).toBeTruthy());
   const region = screen.getByRole('status');
   expect(region.textContent).toBe('Replaying the recording…');
@@ -300,8 +325,7 @@ it('plays an import at once and keeps one live region from the placeholder to th
 
 it('says Reset replays the recording, and goes back to the built-in scenario on Close replay', async () => {
   await renderApp();
-  const tilted = { ...rollRecovery, name: 'tilted recovery' };
-  await importAndRun(await recordingFile([], tilted));
+  await importAndRun(await quadFile([], { ...quadRollRecovery, name: 'tilted recovery' }));
   await screen.findByText('Replay matches recording');
   expect(screen.getByText('The run has ended; Reset replays the recording.')).toBeTruthy();
 
@@ -311,44 +335,62 @@ it('says Reset replays the recording, and goes back to the built-in scenario on 
   expect(screen.queryByRole('button', { name: 'Close replay' })).toBeNull();
 });
 
-it('shows a version 2 file as recorded, with the timeline off and why it cannot be replayed', async () => {
-  // Wide enough to draw the charts, so that their readouts show what they plot.
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      constructor(private readonly resized: (entries: { contentRect: { width: number } }[]) => void) {}
-      observe() {
-        this.resized([{ contentRect: { width: 600 } }]);
-      }
-      disconnect() {}
-    },
-  );
+// Unlike the live scenario in every number the page shows, at 250 Hz.
+const recordedAxis: AxisScenario = {
+  ...rollRecovery,
+  name: 'old recovery',
+  durationS: 8,
+  controlDtS: 0.004,
+  initial: { rollRad: 15 * DEG, rollRateRadS: 0 },
+  criteria: { settledFromS: 4, maxSettledErrorRad: 2 * DEG },
+};
+const axisRetune: AxisEventAt = {
+  tick: 1500,
+  event: { kind: 'params', flight: { ...rollRecovery.flight, roll: { ...rollRecovery.flight.roll, kd: 0.04 } } },
+};
+
+// What the live page offers, by role and the start of its name, so that a viewed file can be shown
+// to hide it all.
+const QUAD_TOOLS: [string, RegExp][] = [
+  ['form', /^Kick \(°\/s\)$/],
+  ['group', /^Setpoint$/],
+  ['group', /^Angle loop$/],
+  ['group', /^Roll rate PID gains$/],
+  ['group', /^Estimator gains$/],
+  ['group', /^IMU noise$/],
+  ['img', /^True roll, its target and its estimate over 10 s, /],
+  ['img', /^Commands of the four motors over 10 s, /],
+];
+const quadTools = () => QUAD_TOOLS.map(([role, name]) => screen.queryByRole(role, { name }));
+
+const atEnd = (chart: RegExp, value: string) => {
+  fireEvent.keyDown(screen.getByRole('img', { name: chart }), { key: 'End' });
+  expect(screen.getByText(value, { selector: '.tooltip strong' })).toBeTruthy();
+};
+
+// Every 0.1 s, so 81 rows over the 8 s at 250 Hz.
+const lastRow = (summary: string, rows = 81) => {
+  const all = tableRows(summary);
+  expect(all).toHaveLength(rows);
+  return all.at(-1) ?? [];
+};
+
+it.each([2, 3])('shows a version %s single-axis file as recorded, in its own charts, with the timeline off and the quad hidden', async (version) => {
+  drawCharts();
   await renderApp();
   // Drafts, not yet applied: a remounted panel would lose them.
-  const gains = (group: string) => within(screen.getByRole('group', { name: group }));
   const drafts = () => [
-    screen.getByLabelText<HTMLInputElement>('Roll rate kick (°/s)'),
-    gains('Roll PID gains').getByLabelText<HTMLInputElement>(/^kp /),
-    gains('Estimator gains').getByLabelText<HTMLInputElement>(/^ki /),
-    screen.getByLabelText<HTMLInputElement>(/^Gyro noise σ /),
+    within(screen.getByRole('form', { name: 'Kick (°/s)' })).getByLabelText<HTMLInputElement>('Yaw'),
+    inGroup('Setpoint', 'Pitch'),
+    inGroup('Roll rate PID gains', 'kp'),
+    inGroup('Estimator gains', 'ki'),
+    inGroup('IMU noise', 'Gyro σ'),
   ];
-  for (const [field, value] of drafts().map((field, i) => [field, ['500', '-1', '-3', '-2'][i]] as const)) {
+  for (const [field, value] of drafts().map((field, i) => [field, ['500', 'x', '-1', '-3', '-2'][i]] as const)) {
     fireEvent.change(field, { target: { value } });
   }
-  // Unlike the live scenario in every number the page shows, at 250 Hz.
-  const recorded: AxisScenario = {
-    ...rollRecovery,
-    name: 'old recovery',
-    durationS: 8,
-    controlDtS: 0.004,
-    initial: { rollRad: 15 * DEG, rollRateRadS: 0 },
-    criteria: { settledFromS: 4, maxSettledErrorRad: 2 * DEG },
-  };
-  const retune: AxisEventAt = {
-    tick: 1500,
-    event: { kind: 'params', flight: { ...rollRecovery.flight, roll: { ...rollRecovery.flight.roll, kd: 0.04 } } },
-  };
-  const old = asVersion2(await recordingFile([kickAt(250, 150), retune], recorded));
+  const v3 = await axisFile([axisKickAt(250, 150), axisRetune], recordedAxis);
+  const old = version === 2 ? asVersion2(v3) : v3;
   // Off target at 4.2 s, which only the recorded criteria judge, and with values at the end that no
   // sim run gives.
   old.samples[1050].rollRad = 3 * DEG;
@@ -360,60 +402,73 @@ it('shows a version 2 file as recorded, with the timeline off and why it cannot 
   importFile(JSON.stringify(old));
   expect(
     await screen.findByText(
-      'Showing the recorded run: version 2 was recorded by a controller that read the true roll, so it cannot be replayed on this core.',
+      `Showing the recorded run: a single-axis run (version ${version}) from the pivot this page no longer simulates, so it cannot be replayed.`,
     ),
   ).toBeTruthy();
   expect(screen.queryByText(/^Replay/)).toBeNull();
   expect(screen.getByRole('heading', { name: 'Old recovery' })).toBeTruthy();
   expect(screen.getByText(/^15° → 0°/).textContent).toBe('15° → 0°, pass when |roll − target| < 2° for t ∈ [4, 8] s');
   expect(screen.getByText('Fail: settled |roll - target| violated at t=4.200 s')).toBeTruthy();
-  expect(screen.getByText(/^t = /, { selector: '.timeline-time' }).textContent).toBe('t = 8.000 s / 8 s');
+  expect(time()).toBe('t = 8.000 s / 8 s');
   for (const name of ['Play', 'Step 4 ms', 'Reset', 'Run to end']) expect(button(name).disabled, name).toBe(true);
-  const tools = () =>
-    ['Kick', 'Roll PID gains', 'Estimator gains', 'IMU'].map((name) => screen.queryByRole(name === 'Kick' ? 'button' : 'group', { name }));
-  expect(tools()).toEqual([null, null, null, null]);
+  expect(quadTools()).toEqual(QUAD_TOOLS.map(() => null));
+  expect(button('Export run').disabled).toBe(true);
 
-  const atEnd = (chart: RegExp, value: string) => {
-    fireEvent.keyDown(screen.getByRole('img', { name: chart }), { key: 'End' });
-    expect(screen.getByText(value, { selector: '.tooltip strong' })).toBeTruthy();
-  };
   atEnd(/^Roll and target angle over 8 s\./, '12.34°');
   expect(screen.getByText('pass band ±2° from 4 s')).toBeTruthy();
   atEnd(/^P, I and D terms .* over 8 s, .*, with 1 gain change marked\./, '+0.777');
   atEnd(/^Gyro x and the true roll rate over 8 s, /, '+56.78°/s');
-
-  // Every 0.1 s, so 81 rows over the 8 s at 250 Hz.
-  const lastRow = (summary: string, rows = 81) => {
-    const all = screen.getByText(summary, { selector: 'summary' }).closest('details')?.querySelectorAll('tbody tr') ?? [];
-    expect(all).toHaveLength(rows);
-    return [...(all[all.length - 1]?.querySelectorAll('td') ?? [])].map((td) => td.textContent);
-  };
   expect(lastRow('Table (every 0.1 s)').slice(0, 2)).toEqual(['8.0', '12.34°']);
   expect(lastRow('P, I, D table (every 0.1 s)').slice(0, 2)).toEqual(['8.0', '+0.777']);
   expect(lastRow('IMU table (every 0.1 s)').slice(0, 2)).toEqual(['8.0', '+56.78']);
-  // Recorded before the estimator, so it has none to draw or list.
-  expect(screen.getByText('This run was recorded before the core estimated its attitude, so it has no estimate to show.')).toBeTruthy();
-  expect(screen.queryByRole('img', { name: /^True roll, its estimate/ })).toBeNull();
-  expect(screen.queryByText('Attitude table (every 0.1 s)')).toBeNull();
+  if (version === 2) {
+    // Recorded before the estimator, so it has none to draw or list.
+    expect(screen.getByText('This run was recorded before the core estimated its attitude, so it has no estimate to show.')).toBeTruthy();
+    expect(screen.queryByRole('img', { name: /^True roll, its estimate and the accelerometer tilt/ })).toBeNull();
+    expect(screen.queryByText('Attitude table (every 0.1 s)')).toBeNull();
+  } else {
+    expect(screen.getByRole('img', { name: /^True roll, its estimate and the accelerometer tilt over 8 s, / })).toBeTruthy();
+    // After the accelerometer tilt, the true roll.
+    expect(lastRow('Attitude table (every 0.1 s)')[2]).toBe('+12.34');
+  }
 
   fireEvent.click(button('Close recording'));
   expect(screen.getByRole('heading', { name: 'Roll recovery' })).toBeTruthy();
   expect(screen.getByText('Pass')).toBeTruthy();
   expect(button('Reset').disabled).toBe(false);
-  expect(tools().every(Boolean)).toBe(true);
-  expect(drafts().map((field) => field.value)).toEqual(['500', '-1', '-3', '-2']);
-  expect(screen.getByRole('img', { name: /^True roll, its estimate .* over 10 s, / })).toBeTruthy();
-  expect(lastRow('Attitude table (every 0.1 s)', 101)[0]).toBe('10.0');
+  expect(quadTools().every(Boolean)).toBe(true);
+  expect(drafts().map((field) => field.value)).toEqual(['500', 'x', '-1', '-3', '-2']);
+  expect(screen.queryByText('Table (every 0.1 s)', { selector: 'summary' })).toBeNull();
+  expect(lastRow('Roll table (every 0.1 s)', 101)[0]).toBe('10.0');
 });
 
-it('holds the live run while a version 2 file is viewed, and goes on as it was once it is closed', async () => {
+it('refuses a version 3 single-axis file missing a sample, which nothing would replay to catch', async () => {
+  await renderApp();
+  const cut = await axisFile([]);
+  cut.samples.splice(1234, 1);
+
+  importFile(JSON.stringify(cut));
+  expect((await screen.findByRole('alert')).textContent).toBe('✗Import failed: samples must hold one sample per controller tick, 5001, got 5000');
+  expect(screen.getByRole('heading', { name: 'Roll recovery' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Close recording' })).toBeNull();
+});
+
+it('refuses a version 3 single-axis file with a sample away from its tick', async () => {
+  await renderApp();
+  const moved = await axisFile([]);
+  moved.samples[1234].tS += 1e-6;
+
+  importFile(JSON.stringify(moved));
+  expect((await screen.findByRole('alert')).textContent).toMatch(/^✗Import failed: samples\[1234\]\.tS must be 2\.468, got 2\.46800/);
+});
+
+it('holds the live run while a single-axis file is viewed, and goes on as it was once it is closed', async () => {
   render(<App />);
   await screen.findByRole('button', { name: 'Pause' });
   frames.frame(0);
   frames.frame(50);
-  const time = () => screen.getByText(/^t = /, { selector: '.timeline-time' }).textContent;
   expect(time()).toBe('t = 0.050 s / 10 s');
-  const file = JSON.stringify(asVersion2(await recordingFile([])));
+  const file = JSON.stringify(await axisFile([]));
   const view = async () => {
     importFile(file);
     await screen.findByText(/^Showing the recorded run/);
@@ -435,15 +490,14 @@ it('holds the live run while a version 2 file is viewed, and goes on as it was o
   expect(frames.pending).toBe(0);
 });
 
-it('views a version 2 file over a replay, and goes back to the replay as it was once it is closed', async () => {
+it('views a single-axis file over a replay, and goes back to the replay as it was once it is closed', async () => {
   await renderApp();
-  importFile(await recordingFile([], { ...rollRecovery, name: 'tilted recovery' }));
+  importFile(await quadFile([], { ...quadRollRecovery, name: 'tilted recovery' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
   for (let i = 0; i < 25; i++) fireEvent.click(button('Step 2 ms'));
-  const time = () => screen.getByText(/^t = /, { selector: '.timeline-time' }).textContent;
   expect(time()).toBe('t = 0.050 s / 10 s');
 
-  importFile(JSON.stringify(asVersion2(await recordingFile([]))));
+  importFile(JSON.stringify(asVersion2(await axisFile([]))));
   await screen.findByText(/^Showing the recorded run/);
   expect(screen.getByRole('heading', { name: 'Roll recovery' })).toBeTruthy();
   fireEvent.click(button('Close recording'));
@@ -455,10 +509,10 @@ it('views a version 2 file over a replay, and goes back to the replay as it was 
   expect(screen.getByRole('status').textContent).toBe('✓Replay matches recording');
   expect(button('Close replay')).toBeTruthy();
 
-  // A replayable import ends the viewing as well as the replay before it.
-  importFile(JSON.stringify(asVersion2(await recordingFile([]))));
+  // A quad import ends the viewing as well as the replay before it.
+  importFile(JSON.stringify(await axisFile([])));
   await screen.findByText(/^Showing the recorded run/);
-  await importAndRun(await recordingFile([kickAt(1000, 150)]));
+  await importAndRun(await quadFile([kickAt(1000, 150)]));
   expect(screen.getByRole('status').textContent).toBe('✓Replay matches recording');
   expect(screen.getByRole('heading', { name: 'Roll recovery' })).toBeTruthy();
   expect(button('Close replay')).toBeTruthy();

@@ -3,6 +3,10 @@ import { useCallback, useMemo, useState, type KeyboardEvent, type PointerEvent }
 
 import { crosshairKey, linePath, linearScale, nearestIndex, niceTicks } from './chart';
 
+interface Timed {
+  tS: number;
+}
+
 // The roll chart's margins, so every plot puts the same t at the same x.
 const MARGIN = { top: 12, right: 16, bottom: 32, left: 48 };
 const KEY_STEP_S = 0.1;
@@ -19,7 +23,7 @@ export function useWidth() {
   return { width, measure };
 }
 
-export interface TimeSeries<S extends AxisSampleBase = AxisSampleBase> {
+export interface TimeSeries<S extends Timed = AxisSampleBase> {
   // Styled by the class series-<key>.
   key: string;
   label: string;
@@ -27,13 +31,26 @@ export interface TimeSeries<S extends AxisSampleBase = AxisSampleBase> {
   value(sample: S): number;
 }
 
-export interface TimeChartViewProps<S extends AxisSampleBase> {
+// A vertical line at a controller tick.
+export interface Marker {
+  tick: number;
+  className: string;
+}
+
+// Shaded from fromS to the end of the run, between min and max, in the chart's unit.
+export interface Band {
+  fromS: number;
+  min: number;
+  max: number;
+  label: string;
+}
+
+export interface TimeChartViewProps<S extends Timed> {
   samples: readonly S[];
   // Stable across renders (a module constant), or the paths are rebuilt every render.
   series: readonly TimeSeries<S>[];
-  // Ticks marked with a vertical line of class markerClass.
-  markerTicks: readonly number[];
-  markerClass: string;
+  markers: readonly Marker[];
+  band?: Band;
   durationS: number;
   controlDtS: number;
   width: number;
@@ -47,14 +64,14 @@ export interface TimeChartViewProps<S extends AxisSampleBase> {
 }
 
 // Line chart over the run's time axis, with 0 always on the y axis, a crosshair and a readout.
-export function TimeChartView<S extends AxisSampleBase>(props: TimeChartViewProps<S>) {
-  const { samples, series, markerTicks, markerClass, durationS, controlDtS, width, height, label, format, hoverS, onHover } = props;
+export function TimeChartView<S extends Timed>(props: TimeChartViewProps<S>) {
+  const { samples, series, markers, band, durationS, controlDtS, width, height, label, format, hoverS, onHover } = props;
   const geometry = useMemo(() => {
     const times = samples.map((s) => s.tS);
     // A float32 overflow in the core can turn a value infinite; leaving it out keeps the rest of the
     // chart. A loop, not Math.min(...values): a long run has more values than a call takes arguments.
-    let lo = 0;
-    let hi = 0;
+    let lo = Math.min(0, band?.min ?? 0);
+    let hi = Math.max(0, band?.max ?? 0);
     for (const s of samples) {
       for (const line of series) {
         const v = line.value(s);
@@ -75,7 +92,7 @@ export function TimeChartView<S extends AxisSampleBase>(props: TimeChartViewProp
       yTicks: niceTicks(lo - pad, hi + pad, 5),
       lines: series.map((line) => ({ key: line.key, d: linePath(samples.map((s) => [x(s.tS), y(line.value(s))])) })),
     };
-  }, [samples, series, durationS, width, height]);
+  }, [samples, series, band?.min, band?.max, durationS, width, height]);
 
   const { times, x, y } = geometry;
   const keyStep = Math.max(1, Math.round(KEY_STEP_S / controlDtS));
@@ -106,6 +123,21 @@ export function TimeChartView<S extends AxisSampleBase>(props: TimeChartViewProp
         onKeyDown={onKeyDown}
         onBlur={() => onHover(null)}
       >
+        {band && (
+          <>
+            <rect
+              className="band"
+              x={x(band.fromS)}
+              width={x(durationS) - x(band.fromS)}
+              y={y(band.max)}
+              height={y(band.min) - y(band.max)}
+            />
+            <text className="band-label" x={x(band.fromS) + 6} y={y(band.max) - 6}>
+              {band.label}
+            </text>
+          </>
+        )}
+
         {geometry.yTicks.map((v) => (
           <g key={`y${v}`}>
             <line className="grid" x1={MARGIN.left} x2={width - MARGIN.right} y1={y(v)} y2={y(v)} />
@@ -121,10 +153,10 @@ export function TimeChartView<S extends AxisSampleBase>(props: TimeChartViewProp
           </text>
         ))}
 
-        {markerTicks.map((tick) => (
+        {markers.map(({ tick, className }) => (
           <line
-            key={`marker${tick}`}
-            className={markerClass}
+            key={`${className}${tick}`}
+            className={className}
             x1={x(tick * controlDtS)}
             x2={x(tick * controlDtS)}
             y1={MARGIN.top}
@@ -153,10 +185,12 @@ export function TimeChartView<S extends AxisSampleBase>(props: TimeChartViewProp
         <div
           className="tooltip"
           role="status"
+          // Capped at the room on its side, so on a narrow plot a row wraps rather than spilling past
+          // the edge of the page.
           style={
             x(hovered.tS) > width / 2
-              ? { right: width - x(hovered.tS) + 12, top: MARGIN.top }
-              : { left: x(hovered.tS) + 12, top: MARGIN.top }
+              ? { right: width - x(hovered.tS) + 12, top: MARGIN.top, maxWidth: x(hovered.tS) - 12 }
+              : { left: x(hovered.tS) + 12, top: MARGIN.top, maxWidth: width - x(hovered.tS) - 12 }
           }
         >
           <div className="tooltip-time">t = {hovered.tS.toFixed(3)} s</div>

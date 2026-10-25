@@ -68,8 +68,7 @@ export function PidChartView({ events, durationS, ...rest }: PidChartViewProps) 
       {...rest}
       durationS={durationS}
       series={SERIES}
-      markerTicks={gainTicks}
-      markerClass="gain-change-marker"
+      markers={gainTicks.map((tick) => ({ tick, className: 'gain-change-marker' }))}
       height={HEIGHT}
       label={`P, I and D terms of the roll controller over ${durationS} s, in controller output units, with ${gainTicks.length} gain ${gainTicks.length === 1 ? 'change' : 'changes'} marked. Arrow keys move the readout.`}
       format={(v) => formatSigned(v, 3)}

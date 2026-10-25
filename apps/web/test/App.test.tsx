@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
-import { rollRecovery, type AxisScenario } from '@dronelab/scenarios';
+import { quadRollRecovery, type QuadScenario } from '@dronelab/scenarios';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -11,15 +11,10 @@ import { fakeFrames } from './frames';
 
 let frames: ReturnType<typeof fakeFrames>;
 
-const uncontrolled: AxisScenario = {
-  ...rollRecovery,
-  flight: { ...rollRecovery.flight, roll: { ...rollRecovery.flight.roll, kp: 0, kd: 0 } },
-};
-
-// Aligned on its first tick, so the PID runs from t = 0.
-const quickAlign: AxisScenario = {
-  ...rollRecovery,
-  flight: { ...rollRecovery.flight, attitude: { ...rollRecovery.flight.attitude, alignSamples: 1 } },
+const pid = { kp: 0, ki: 0, kd: 0, iLimit: 0, outLimit: 0 };
+const uncontrolled: QuadScenario = {
+  ...quadRollRecovery,
+  flight: { ...quadRollRecovery.flight, rollRate: pid, pitchRate: pid },
 };
 
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
@@ -49,9 +44,17 @@ afterEach(() => {
 
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
 const simTime = () => screen.getByText(/^t = /).textContent;
-const tableRows = (summary: string) => screen.getByText(summary).closest('details')?.querySelectorAll('tbody tr') ?? [];
-const readout = (term: string) => screen.getByText(term, { selector: 'dt' }).nextElementSibling?.textContent;
-const readoutP = () => readout('P');
+const tableRows = (summary: string) =>
+  [...(screen.getByText(summary, { selector: 'summary' }).closest('details')?.querySelectorAll('tbody tr') ?? [])].map((tr) =>
+    [...tr.querySelectorAll('td')].map((td) => td.textContent),
+  );
+const inGroup = (group: string, label: string) =>
+  within(screen.getByRole('group', { name: group })).getByLabelText<HTMLInputElement>(new RegExp(`^${label}( |$)`));
+const enter = (input: HTMLInputElement, text: string) => {
+  fireEvent.change(input, { target: { value: text } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+};
+const kickButton = () => button('Kick');
 
 it('says it is loading until the flight core is in, then shows the live run', async () => {
   serveWasm(200);
@@ -62,109 +65,106 @@ it('says it is loading until the flight core is in, then shows the live run', as
   expect(screen.queryByText('Loading flight core…')).toBeNull();
 });
 
-it('runs the scenario to the end and shows Pass with a table row every 0.1 s', async () => {
+it('runs the quad to the end and shows Pass, the scenario and a table row every 0.1 s', async () => {
   serveWasm(200);
   render(<App />);
 
   fireEvent.click(await screen.findByRole('button', { name: 'Run to end' }));
   expect(screen.getByText('Pass')).toBeTruthy();
   expect(screen.getByRole('heading', { name: 'Roll recovery' })).toBeTruthy();
-  const rows = tableRows('Table (every 0.1 s)');
-  expect(rows).toHaveLength(rollRecovery.durationS / 0.1 + 1);
-  expect(rows[1]?.firstElementChild?.textContent).toBe('0.1');
+  expect(screen.getByText(/^roll 20°/).textContent).toBe(
+    'roll 20°, pitch 0° → roll 0°, pitch 0°, pass when the tilt error < 0.5° and the yaw rate error < 0.5°/s for t ∈ [2, 10] s. Held still until 0.2 s after the core aligns.',
+  );
+  for (const table of ['Roll', 'Pitch', 'Yaw rate', 'Tilt error', 'Motor']) {
+    const rows = tableRows(`${table} table (every 0.1 s)`);
+    expect(rows).toHaveLength(quadRollRecovery.durationS / 0.1 + 1);
+    expect(rows[1]?.[0]).toBe('0.1');
+  }
+  // Held at 20 degrees until the release, level by the end.
+  expect(tableRows('Roll table (every 0.1 s)')[0]?.slice(0, 3)).toEqual(['0.0', '0.00', '+20.00']);
+  expect(Math.abs(Number(tableRows('Tilt error table (every 0.1 s)').at(-1)?.[1]))).toBeLessThan(0.5);
 });
 
 it('retunes the running loop from the gains panel and keeps the retune through Reset', async () => {
   serveWasm(200);
-  render(<App scenario={quickAlign} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
-  fireEvent.click(button('Step 2 ms'));
-  // At t = 0 the roll is 20° and still: P = -0.26 * 20° in rad.
-  expect(readoutP()).toBe('-0.091');
-
-  const kp = within(screen.getByRole('group', { name: 'Roll PID gains' })).getByLabelText<HTMLInputElement>(/^kp /);
-  fireEvent.change(kp, { target: { value: '0.52' } });
-  fireEvent.keyDown(kp, { key: 'Enter' });
-  fireEvent.click(button('Step 2 ms'));
-  expect(readoutP()).toBe('-0.181');
-
-  fireEvent.click(button('Run to end'));
-  expect(kp.disabled).toBe(true);
-  expect(kp.value).toBe('0.52');
-
-  fireEvent.click(button('Reset'));
-  fireEvent.click(button('Step 2 ms'));
-  expect([kp.value, readoutP()]).toEqual(['0.52', '-0.182']);
-});
-
-it('feeds a gyro bias set in the IMU panel to the controller and keeps it through Reset', async () => {
-  serveWasm(200);
-  render(<App scenario={quickAlign} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
-  const bias = screen.getByLabelText<HTMLInputElement>(/^Gyro bias x /);
-  fireEvent.change(bias, { target: { value: '10' } });
-  fireEvent.keyDown(bias, { key: 'Enter' });
-  fireEvent.click(button('Step 2 ms'));
-  // At t = 0 the roll is still, so D = -kd * rate is all bias: -0.0365 * 10°/s in rad/s.
-  expect(readout('D')).toBe('-0.006');
-
-  fireEvent.click(button('Run to end'));
-  fireEvent.click(button('Reset'));
-  fireEvent.click(button('Step 2 ms'));
-  expect([bias.value, readout('D')]).toEqual(['10', '-0.006']);
-  fireEvent.click(button('Scenario IMU'));
-  fireEvent.click(button('Step 2 ms'));
-  expect(readout('D')).not.toBe('-0.006');
-});
-
-it('keeps retuned estimator gains through Reset, so with ki = 0 the reset run learns no gyro bias either', async () => {
-  serveWasm(200);
   render(<App />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
-  const bias = screen.getByLabelText<HTMLInputElement>(/^Gyro bias x /);
-  fireEvent.change(bias, { target: { value: '2' } });
-  fireEvent.keyDown(bias, { key: 'Enter' });
-  const ki = within(screen.getByRole('group', { name: 'Estimator gains' })).getByLabelText<HTMLInputElement>(/^ki /);
-  fireEvent.change(ki, { target: { value: '0' } });
-  fireEvent.keyDown(ki, { key: 'Enter' });
-  // The true bias and the bias estimate, the table's last two columns, at t = 10 s.
-  const biasAtEnd = () => {
-    fireEvent.click(button('Run to end'));
-    const rows = tableRows('Attitude table (every 0.1 s)');
-    expect(rows).toHaveLength(rollRecovery.durationS / 0.1 + 1);
-    return [...(rows[rows.length - 1]?.children ?? [])].slice(-2).map((td) => td.textContent);
-  };
-  expect(biasAtEnd()).toEqual(['+2.000', '0.000']);
+  fireEvent.click(await screen.findByRole('button', { name: 'Run to end' }));
+  const scenarioRun = tableRows('Roll table (every 0.1 s)');
 
   fireEvent.click(button('Reset'));
-  expect(biasAtEnd()).toEqual(['+2.000', '0.000']);
-  expect(ki.value).toBe('0');
+  const kp = inGroup('Roll rate PID gains', 'kp');
+  enter(kp, '0.03');
+  fireEvent.click(button('Run to end'));
+  const retuned = tableRows('Roll table (every 0.1 s)');
+  expect(retuned).not.toEqual(scenarioRun);
+  expect(kp.disabled).toBe(true);
+
+  fireEvent.click(button('Reset'));
+  expect(kp.value).toBe('0.03');
+  fireEvent.click(button('Run to end'));
+  expect(tableRows('Roll table (every 0.1 s)')).toEqual(retuned);
 
   fireEvent.click(button('Reset'));
   fireEvent.click(button('Scenario gains'));
-  // ki = 1 learns the bias in a few seconds, well inside the run.
-  expect(Number(biasAtEnd()[1])).toBeCloseTo(2, 2);
+  fireEvent.click(button('Run to end'));
+  expect(tableRows('Roll table (every 0.1 s)')).toEqual(scenarioRun);
 });
 
-it('shows the IMU table under the IMU panel', async () => {
+it('feeds a gyro z bias set mid-run to the controller, which turns at it, and keeps it through Reset, which seeds it', async () => {
   serveWasm(200);
   render(<App />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Run to end' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
+  while (kickButton().disabled) fireEvent.click(button('Step 2 ms'));
+  const bias = inGroup('Gyro bias', 'z');
+  enter(bias, '2');
+  fireEvent.click(button('Run to end'));
+  // Level, the estimator learns nothing on z, so the quad turns at minus the bias.
+  const yawAtEnd = () => Number(tableRows('Yaw rate table (every 0.1 s)').at(-1)?.[2]);
+  expect(yawAtEnd()).toBeCloseTo(-2, 1);
 
-  const rows = tableRows('IMU table (every 0.1 s)');
-  expect(rows).toHaveLength(rollRecovery.durationS / 0.1 + 1);
-  // The ideal IMU at a still 20° roll: -sin 20° g on y and -cos 20° g on z.
-  expect([...(rows[0]?.children ?? [])].map((td) => td.textContent)).toEqual(['0.0', '0.00', '0.00', '-0.342', '-0.940']);
+  fireEvent.click(button('Reset'));
+  expect(bias.value).toBe('2');
+  fireEvent.click(button('Run to end'));
+  // From tick 0 the bias is in the still window the core aligns to, which seeds it.
+  expect(Math.abs(yawAtEnd())).toBeLessThan(0.01);
+  expect(button('Scenario IMU').disabled).toBe(true);
+  fireEvent.click(button('Reset'));
+  fireEvent.click(button('Scenario IMU'));
+  expect(bias.value).toBe('0');
 });
 
-it('shows the P, I, D table under the roll chart', async () => {
+it('changes the setpoint mid-run from the setpoint panel, and Reset starts over from the scenario one', async () => {
   serveWasm(200);
-  render(<App scenario={quickAlign} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Run to end' }));
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
+  for (let i = 0; i < 1000; i++) fireEvent.click(button('Step 2 ms'));
+  enter(inGroup('Setpoint', 'Pitch'), '10');
+  fireEvent.click(button('Run to end'));
 
-  const rows = tableRows('P, I, D table (every 0.1 s)');
-  expect(rows).toHaveLength(rollRecovery.durationS / 0.1 + 1);
-  expect([...(rows[0]?.children ?? [])].map((td) => td.textContent)).toEqual(['0.0', '-0.091', '0.000', '0.000']);
+  const pitch = tableRows('Pitch table (every 0.1 s)');
+  expect([pitch[19]?.[1], pitch[20]?.[1]]).toEqual(['0.00', '+10.00']);
+  // On its way there: the drag lag lets the tilt settle over tens of seconds.
+  expect(Number(pitch.at(-1)?.[2])).toBeGreaterThan(5);
+
+  fireEvent.click(button('Reset'));
+  expect(inGroup('Setpoint', 'Pitch').value).toBe('0');
+  fireEvent.click(button('Run to end'));
+  expect(tableRows('Pitch table (every 0.1 s)').at(-1)?.[1]).toBe('0.00');
+});
+
+it('offers the kick only once the quad is released', async () => {
+  serveWasm(200);
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
+  expect(kickButton().disabled).toBe(true);
+  expect(screen.getByText(/^The quad is still held/)).toBeTruthy();
+
+  fireEvent.click(button('Run to end'));
+  fireEvent.click(button('Reset'));
+  let ticks = 0;
+  for (; kickButton().disabled; ticks++) fireEvent.click(button('Step 2 ms'));
+  // The core aligns on the last tick of its 250-sample window, and the hand lets go 0.2 s later.
+  expect(ticks).toBe(249 + 100);
 });
 
 it('shows Fail with the reasons for a scenario that does not settle', async () => {
@@ -172,7 +172,7 @@ it('shows Fail with the reasons for a scenario that does not settle', async () =
   render(<App scenario={uncontrolled} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Run to end' }));
 
-  expect(await screen.findByText(/^Fail: settled \|roll - target\| violated at t=5\.000 s$/)).toBeTruthy();
+  expect(await screen.findByText(/^Fail: settled tilt error violated at t=2\.000 s/)).toBeTruthy();
   expect(screen.queryByText('Pass')).toBeNull();
 });
 
@@ -186,9 +186,9 @@ it('shows the error and no verdict when the WASM cannot be fetched', async () =>
 
 it('shows why a scenario cannot run instead of crashing', async () => {
   serveWasm(200);
-  render(<App scenario={{ ...rollRecovery, durationS: 10.0005 }} />);
+  render(<App scenario={{ ...quadRollRecovery, durationS: 10.0005 }} />);
 
-  expect(await screen.findByText('Error: durationS / controlDtS must be a whole number, got 5000.25')).toBeTruthy();
+  expect(await screen.findByText('Error: scenario.durationS / scenario.controlDtS must be a whole number, got 5000.25')).toBeTruthy();
   expect(screen.queryByText('Pass')).toBeNull();
 });
 
@@ -203,7 +203,7 @@ it('starts playing on load and shows progress, not a verdict, until the run ends
   expect(simTime()).toBe('t = 0.100 s / 10 s');
   expect(screen.getByText('Running… 0 %')).toBeTruthy();
   expect(screen.queryByText(/^Fail/)).toBeNull();
-  expect(tableRows('Table (every 0.1 s)')).toHaveLength(1);
+  expect(tableRows('Roll table (every 0.1 s)')).toHaveLength(1);
 });
 
 it('plays to the end by itself, then shows the verdict with Play and Step disabled', async () => {
