@@ -103,8 +103,7 @@ void estimator_reset(EstimatorState *state) {
 }
 
 static EstimatorStatus align(EstimatorState *state, const EstimatorParams *params,
-                             const Vec3 *gyro_rad_s, const Vec3 *accel_m_s2, float dt,
-                             EstimatorBiasSeeding seeding) {
+                             const Vec3 *gyro_rad_s, const Vec3 *accel_m_s2, float dt) {
     state->unaligned_s += dt;
     if (!usable_accel(accel_m_s2)) return ESTIMATOR_UNALIGNED;
 
@@ -139,7 +138,7 @@ static EstimatorStatus align(EstimatorState *state, const EstimatorParams *param
         tilt = mean;
         Vec3 gyro = {state->gyro_sum_rad_s.x / n, state->gyro_sum_rad_s.y / n, state->gyro_sum_rad_s.z / n};
         /* A sum that overflowed seeds nothing rather than a bias of NaN. */
-        if (seeding == ESTIMATOR_SEED_BIAS && finite3(&gyro)) {
+        if (finite3(&gyro)) {
             float limit = bias_limit(params);
             state->gyro_bias_rad_s = (Vec3){clampf(gyro.x, limit), clampf(gyro.y, limit),
                                             clampf(gyro.z, limit)};
@@ -156,12 +155,11 @@ static EstimatorStatus align(EstimatorState *state, const EstimatorParams *param
 }
 
 EstimatorStatus estimator_update(EstimatorState *state, const EstimatorParams *params,
-                                 const Vec3 *gyro_rad_s, const Vec3 *accel_m_s2, float dt,
-                                 EstimatorBiasSeeding seeding) {
+                                 const Vec3 *gyro_rad_s, const Vec3 *accel_m_s2, float dt) {
     if (!finite3(gyro_rad_s) || !finite3(accel_m_s2) || !(dt > 0.0f) || !isfinite(dt)) {
         return ESTIMATOR_REJECTED;
     }
-    if (!state->aligned) return align(state, params, gyro_rad_s, accel_m_s2, dt, seeding);
+    if (!state->aligned) return align(state, params, gyro_rad_s, accel_m_s2, dt);
 
     const Quat *q = &state->attitude;
     Vec3 bias = state->gyro_bias_rad_s;
