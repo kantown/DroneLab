@@ -230,7 +230,7 @@ it('cancels the pending frame on unmount', async () => {
 
 it('hands Reset the schedule the caller builds from the run being reset', async () => {
   const core = await createFlightCore(wasm);
-  const kick = { kind: 'disturb' as const, deltaRollRad: 0.1, deltaRollRateRadS: 0 };
+  const kick = { kind: 'disturb' as const, deltaRollRateRadS: 0.1 };
   const seen: number[] = [];
   const view = renderHook(() => {
     const { live } = useAxisSim(rollRecovery, core);

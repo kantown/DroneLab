@@ -17,8 +17,9 @@ const GAINS = [
 ] as const;
 type Gain = (typeof GAINS)[number]['key'];
 
+const sameFields = <T extends object>(a: T, b: T) => (Object.keys(a) as (keyof T)[]).every((k) => a[k] === b[k]);
 const sameParams = (a: FlightParams, b: FlightParams) =>
-  a.baseThrottle === b.baseThrottle && (Object.keys(a.roll) as (keyof FlightParams['roll'])[]).every((k) => a.roll[k] === b.roll[k]);
+  a.baseThrottle === b.baseThrottle && sameFields(a.roll, b.roll) && sameFields(a.attitude, b.attitude);
 
 // Reset keeps the gains tuned in the run, so tune, reset and watch the recovery again is one loop.
 export function keepTunedGains(live: LiveAxisSim, defaults: FlightParams): AxisEventAt[] {

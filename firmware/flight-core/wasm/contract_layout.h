@@ -20,8 +20,12 @@
     offsetof(Quat, y), \
     offsetof(Quat, z), \
     sizeof(SensorFrame), \
-    offsetof(SensorFrame, roll_rad), \
-    offsetof(SensorFrame, roll_rate_rad_s), \
+    offsetof(SensorFrame, gyro_rad_s.x), \
+    offsetof(SensorFrame, gyro_rad_s.y), \
+    offsetof(SensorFrame, gyro_rad_s.z), \
+    offsetof(SensorFrame, accel_m_s2.x), \
+    offsetof(SensorFrame, accel_m_s2.y), \
+    offsetof(SensorFrame, accel_m_s2.z), \
     sizeof(ControlTarget), \
     offsetof(ControlTarget, roll_rad), \
     sizeof(PidParams), \
@@ -45,6 +49,13 @@
     offsetof(FlightParams, roll.i_limit), \
     offsetof(FlightParams, roll.out_limit), \
     offsetof(FlightParams, base_throttle), \
+    offsetof(FlightParams, attitude.kp), \
+    offsetof(FlightParams, attitude.ki), \
+    offsetof(FlightParams, attitude.bias_limit_rad_s), \
+    offsetof(FlightParams, attitude.align_samples), \
+    offsetof(FlightParams, attitude.align_accel_spread_m_s2), \
+    offsetof(FlightParams, attitude.align_gyro_spread_rad_s), \
+    offsetof(FlightParams, attitude.align_timeout_s), \
     sizeof(PidOutput), \
     offsetof(PidOutput, p), \
     offsetof(PidOutput, i), \
@@ -57,6 +68,13 @@
     offsetof(FlightOutput, roll_pid.i), \
     offsetof(FlightOutput, roll_pid.d), \
     offsetof(FlightOutput, roll_pid.out), \
-    offsetof(FlightOutput, flags)
+    offsetof(FlightOutput, flags), \
+    offsetof(FlightOutput, attitude.w), \
+    offsetof(FlightOutput, attitude.x), \
+    offsetof(FlightOutput, attitude.y), \
+    offsetof(FlightOutput, attitude.z), \
+    offsetof(FlightOutput, gyro_bias_rad_s.x), \
+    offsetof(FlightOutput, gyro_bias_rad_s.y), \
+    offsetof(FlightOutput, gyro_bias_rad_s.z)
 
 #endif

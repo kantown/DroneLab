@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 
 import { PidChartView } from '../src/PidChart';
-import { levelImu } from './samples';
+import { levelEstimate, levelImu } from './samples';
 
 const DURATION_S = 4;
 const CONTROL_DT_S = 0.5;
@@ -15,7 +15,7 @@ const samples: AxisSample[] = [0, 1, 2, 3, 4].map((k) => ({
   rollRateRadS: 0,
   targetRollRad: 0,
   imu: levelImu,
-  output: { motorLeft: 0.5, motorRight: 0.5, rollPid: { p: -0.1 * k, i: 0.01 * k, d: 0.02, out: 0 }, flags: 0 },
+  output: { motorLeft: 0.5, motorRight: 0.5, rollPid: { p: -0.1 * k, i: 0.01 * k, d: 0.02, out: 0 }, flags: 0, ...levelEstimate },
 }));
 const retune = (tick: number, kp: number): AxisEventAt => ({
   tick,
@@ -67,7 +67,7 @@ it('marks each tick with a params event once, at tick * controlDtS, and ignores 
   const events: AxisEventAt[] = [
     retune(1, 0.3),
     retune(1, 0.31),
-    { tick: 3, event: { kind: 'disturb', deltaRollRad: 0.1, deltaRollRateRadS: 0 } },
+    { tick: 3, event: { kind: 'disturb', deltaRollRateRadS: 0.1 } },
     retune(4, 0.2),
   ];
   const html = render({ events });
@@ -121,7 +121,7 @@ it('draws a run as long as a recording may hold, with more values than a call ta
     rollRateRadS: 0,
     targetRollRad: 0,
     imu: levelImu,
-    output: { motorLeft: 0.5, motorRight: 0.5, rollPid: { p: -k / (n - 1), i: 0, d: 0, out: 0 }, flags: 0 },
+    output: { motorLeft: 0.5, motorRight: 0.5, rollPid: { p: -k / (n - 1), i: 0, d: 0, out: 0 }, flags: 0, ...levelEstimate },
   }));
   expect(render({ data })).toContain('>-1<');
 });

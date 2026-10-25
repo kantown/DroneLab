@@ -1,4 +1,12 @@
-import type { FlightCore, FlightOutput, FlightParams } from '@dronelab/flight-wasm';
+import {
+  FLIGHT_FLAG_FAILSAFE,
+  FLIGHT_FLAG_UNALIGNED,
+  type EstimatorParams,
+  type FlightCore,
+  type FlightOutput,
+  type FlightParams,
+  type Quat,
+} from '@dronelab/flight-wasm';
 import { stepAxis, type AxisParams, type AxisState } from '@dronelab/physics';
 import { checkImuParams, createImu, type Imu, type ImuParams, type ImuReading } from '@dronelab/sim-sensors';
 
@@ -25,8 +33,8 @@ export interface AxisScenario {
   criteria: AxisCriteria;
 }
 
-// The true state at tS, what the IMU read there and what the controller commanded. Until the M2
-// estimator the controller gets the true angle but the gyro's rate.
+// The true state at tS, what the IMU read there (all the controller is given) and what the
+// controller commanded.
 export interface AxisSample extends AxisState {
   tS: number;
   targetRollRad: number;
@@ -39,11 +47,12 @@ export interface AxisVerdict {
   failures: string[];
 }
 
-// Applied at the start of controller tick `tick`, before the controller reads the state.
+// Applied at the start of controller tick `tick`, before the IMU reads the state. A disturbance is a
+// kick: it changes the roll rate, as a push would, and the gyro sees it.
 export type AxisEvent =
   | { kind: 'params'; flight: FlightParams }
   | { kind: 'imu'; params: ImuParams }
-  | { kind: 'disturb'; deltaRollRad: number; deltaRollRateRadS: number };
+  | { kind: 'disturb'; deltaRollRateRadS: number };
 
 export interface AxisEventAt {
   tick: number;
@@ -102,7 +111,7 @@ export function createAxisSim(scenario: AxisScenario, core: FlightCore, schedule
     } else if (event.kind === 'imu') {
       imuParams = event.params;
     } else {
-      state = { rollRad: state.rollRad + event.deltaRollRad, rollRateRadS: state.rollRateRadS + event.deltaRollRateRadS };
+      state = { rollRad: state.rollRad, rollRateRadS: state.rollRateRadS + event.deltaRollRateRadS };
     }
     events.push(Object.freeze({ tick, event }));
   };
@@ -130,8 +139,7 @@ export function createAxisSim(scenario: AxisScenario, core: FlightCore, schedule
     step() {
       if (tick > lastTick) throw new Error(`the run ended at tick ${lastTick}`);
       const reading = imu.read(state, imuParams);
-      const sensors = { rollRad: state.rollRad, rollRateRadS: reading.gyroRadS.x };
-      const output = core.update(sensors, target, scenario.controlDtS);
+      const output = core.update(reading, target, scenario.controlDtS);
       const sample = { ...state, tS: tick * scenario.controlDtS, targetRollRad: target.rollRad, imu: reading, output };
       samples.push(sample);
 
@@ -165,10 +173,12 @@ export function evaluateAxisRun(samples: readonly AxisSample[], criteria: AxisCr
   const checks: [string, (s: AxisSample) => boolean][] = [
     ['finite values', (s) => [s.rollRad, s.rollRateRadS, s.output.motorLeft, s.output.motorRight].every(Number.isFinite)],
     ['motors in [0, 1]', (s) => inUnit(s.output.motorLeft) && inUnit(s.output.motorRight)],
-    ['no failsafe', (s) => s.output.flags === 0],
+    ['no failsafe', (s) => (s.output.flags & FLIGHT_FLAG_FAILSAFE) === 0],
+    ['aligned when settled', (s) => s.tS < criteria.settledFromS || (s.output.flags & FLIGHT_FLAG_UNALIGNED) === 0],
+    // Wrapped, as the core wraps its error: a flip settles level at 360 degrees.
     [
       'settled |roll - target|',
-      (s) => s.tS < criteria.settledFromS || Math.abs(s.rollRad - s.targetRollRad) < criteria.maxSettledErrorRad,
+      (s) => s.tS < criteria.settledFromS || Math.abs(wrapRad(s.rollRad - s.targetRollRad)) < criteria.maxSettledErrorRad,
     ],
   ];
 
@@ -181,6 +191,16 @@ export function evaluateAxisRun(samples: readonly AxisSample[], criteria: AxisCr
   }
 
   return { passed: failures.length === 0, failures };
+}
+
+// The roll the core derives from its attitude estimate, within pi of zero.
+export function attitudeRollRad(q: Quat): number {
+  return Math.atan2(2 * (q.w * q.x + q.y * q.z), 1 - 2 * (q.x * q.x + q.y * q.y));
+}
+
+// The same angle, within pi of zero.
+export function wrapRad(rad: number): number {
+  return rad - 2 * Math.PI * Math.round(rad / (2 * Math.PI));
 }
 
 function wholeRatio(a: number, b: number, what: string): number {
@@ -200,7 +220,7 @@ function frozenCopy(event: AxisEvent): AxisEvent {
     case 'imu':
       return Object.freeze({ kind: 'imu', params: frozenImuParams(event.params) });
     case 'disturb':
-      return Object.freeze({ kind: 'disturb', deltaRollRad: event.deltaRollRad, deltaRollRateRadS: event.deltaRollRateRadS });
+      return Object.freeze({ kind: 'disturb', deltaRollRateRadS: event.deltaRollRateRadS });
   }
 }
 
@@ -222,14 +242,18 @@ function seededImu(seed: number): Imu {
 }
 
 function frozenParams(flight: FlightParams): FlightParams {
-  return Object.freeze({ roll: Object.freeze({ ...flight.roll }), baseThrottle: flight.baseThrottle });
+  return Object.freeze({
+    roll: Object.freeze({ ...flight.roll }),
+    baseThrottle: flight.baseThrottle,
+    attitude: Object.freeze({ ...flight.attitude }),
+  });
 }
 
 function checkEvent(event: AxisEvent, what: string) {
   if (event.kind === 'params') return checkParams(event.flight, `${what}.flight`);
   if (event.kind === 'imu') return checkImuParams(event.params, `${what}.params`);
   if (event.kind !== 'disturb') throw new Error(`${what}: unknown kind ${String((event as { kind: unknown }).kind)}`);
-  if (!Number.isFinite(event.deltaRollRad) || !Number.isFinite(event.deltaRollRateRadS)) {
+  if (!Number.isFinite(event.deltaRollRateRadS)) {
     throw new Error(`${what}: disturbance must be finite`);
   }
 }
@@ -239,5 +263,22 @@ function checkParams(flight: FlightParams, what: string) {
   const { kp, ki, kd, iLimit, outLimit } = flight.roll;
   if (![kp, ki, kd, iLimit, outLimit, flight.baseThrottle].every((v) => Number.isFinite(Math.fround(v)))) {
     throw new Error(`${what} must be finite as float32`);
+  }
+  checkEstimatorParams(flight.attitude, `${what}.attitude`);
+}
+
+const ESTIMATOR_BOUNDS = ['kp', 'ki', 'biasLimitRadS', 'alignAccelSpreadMS2', 'alignGyroSpreadRadS', 'alignTimeoutS'] as const;
+
+// Stricter than the core, which reads a window of 0 as 1 and a negative tolerance as never still:
+// a scenario asking for either is a mistake.
+function checkEstimatorParams(params: EstimatorParams, what: string) {
+  const samples = params.alignSamples;
+  if (!(Number.isInteger(samples) && samples >= 1 && samples <= 0xffffffff)) {
+    throw new Error(`${what}.alignSamples must be a whole number in [1, ${0xffffffff}], got ${samples}`);
+  }
+  for (const key of ESTIMATOR_BOUNDS) {
+    if (!(params[key] >= 0 && Number.isFinite(Math.fround(params[key])))) {
+      throw new Error(`${what}.${key} must be >= 0 and finite as float32, got ${params[key]}`);
+    }
   }
 }

@@ -5,8 +5,11 @@
 
 #include <stdint.h>
 
-/* Non-finite sensors or target: no correction (both motors at base throttle), PID state untouched. */
+/* A non-finite IMU value, target or dt, or an estimator step that would not be finite: no correction, both motors at base throttle (0 while unaligned), PID untouched. A frame the estimator rejects leaves it untouched too. */
 #define FLIGHT_FLAG_FAILSAFE (1u << 0)
+
+/* The estimator has not aligned since the reset: both motors 0, no correction. */
+#define FLIGHT_FLAG_UNALIGNED (1u << 1)
 
 typedef struct {
     float x;
@@ -22,9 +25,11 @@ typedef struct {
     float z;
 } Quat;
 
+/* One raw IMU read, body FRD. */
 typedef struct {
-    float roll_rad;
-    float roll_rate_rad_s;
+    Vec3 gyro_rad_s;
+    /* Specific force: (0, 0, -g) level and at rest. */
+    Vec3 accel_m_s2;
 } SensorFrame;
 
 typedef struct {
@@ -59,6 +64,7 @@ typedef struct {
 typedef struct {
     PidParams roll;
     float base_throttle;
+    EstimatorParams attitude;
 } FlightParams;
 
 typedef struct {
@@ -73,6 +79,9 @@ typedef struct {
     float motor_right;
     PidOutput roll_pid;
     uint32_t flags;
+    /* Identity until aligned. */
+    Quat attitude;
+    Vec3 gyro_bias_rad_s;
 } FlightOutput;
 
 #endif

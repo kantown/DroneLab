@@ -4,50 +4,52 @@ import type { LiveAxisSim } from './useAxisSim';
 import './run-tools.css';
 
 const RAD_PER_DEG = Math.PI / 180;
-const MAX_KICK_DEG = 180;
+// Well past the 2000 deg/s or so from which the loop cannot stop the drone before it flips over, so
+// a flip can be tried.
+const MAX_KICK_DEG_S = 3600;
 
-export function parseKickDeg(text: string): number | null {
-  const deg = Number(text);
-  return text.trim() !== '' && Number.isFinite(deg) && Math.abs(deg) <= MAX_KICK_DEG ? deg : null;
+export function parseKickDegS(text: string): number | null {
+  const degS = Number(text);
+  return text.trim() !== '' && Number.isFinite(degS) && Math.abs(degS) <= MAX_KICK_DEG_S ? degS : null;
 }
 
 export function DisturbControl({ live }: { live: Pick<LiveAxisSim, 'done' | 'apply'> }) {
   const id = useId();
-  const [text, setText] = useState('10');
-  const deg = parseKickDeg(text);
+  const [text, setText] = useState('100');
+  const degS = parseKickDegS(text);
 
   const kick = (e: FormEvent) => {
     e.preventDefault();
-    if (deg === null) return;
+    if (degS === null) return;
     try {
-      live.apply({ kind: 'disturb', deltaRollRad: deg * RAD_PER_DEG, deltaRollRateRadS: 0 });
+      live.apply({ kind: 'disturb', deltaRollRateRadS: degS * RAD_PER_DEG });
     } catch {
       // The run ended after the last render; the next one disables the button and says so.
     }
   };
 
   const hint =
-    deg === null
-      ? `Enter an angle from −${MAX_KICK_DEG}° to ${MAX_KICK_DEG}°.`
+    degS === null
+      ? `Enter a rate from −${MAX_KICK_DEG_S}°/s to ${MAX_KICK_DEG_S}°/s.`
       : live.done
         ? 'The run has ended; a kick applies only while it runs.'
         : null;
 
   return (
     <form className="disturb" onSubmit={kick}>
-      <label htmlFor={id}>Roll kick (°)</label>
+      <label htmlFor={id}>Roll rate kick (°/s)</label>
       <input
         id={id}
         type="number"
         step="any"
-        min={-MAX_KICK_DEG}
-        max={MAX_KICK_DEG}
+        min={-MAX_KICK_DEG_S}
+        max={MAX_KICK_DEG_S}
         value={text}
         onChange={(e) => setText(e.target.value)}
-        aria-invalid={deg === null}
+        aria-invalid={degS === null}
         aria-describedby={hint ? `${id}-hint` : undefined}
       />
-      <button type="submit" disabled={deg === null || live.done}>
+      <button type="submit" disabled={degS === null || live.done}>
         Kick
       </button>
       {hint && (
