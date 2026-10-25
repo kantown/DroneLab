@@ -241,6 +241,12 @@ importers:
         specifier: workspace:*
         version: link:../physics
 
+  packages/sim-sensors:
+    dependencies:
+      '@dronelab/physics':
+        specifier: workspace:*
+        version: link:../physics
+
 packages:
 
   '@babel/code-frame@7.29.7':
