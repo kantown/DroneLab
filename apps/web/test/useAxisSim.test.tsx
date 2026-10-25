@@ -36,7 +36,14 @@ it('is null without a core and starts at tick 0 once one arrives', async () => {
   expect(view.result.current).toEqual({ live: null, error: null });
 
   view.rerender({ c: core });
-  expect(view.result.current.live).toMatchObject({ tick: 0, done: false, samples: [], events: [], params: rollRecovery.flight });
+  expect(view.result.current.live).toMatchObject({
+    tick: 0,
+    done: false,
+    samples: [],
+    events: [],
+    params: rollRecovery.flight,
+    imuParams: rollRecovery.imu.params,
+  });
 });
 
 it('reports a scenario the sim rejects instead of throwing, and recovers on a valid one', async () => {
@@ -95,6 +102,15 @@ it('applies events to the live run and publishes them with the current params', 
   ]);
   expect(() => live().apply({ kind: 'disturb', deltaRollRad: Number.NaN, deltaRollRateRadS: 0 })).toThrow(/finite/);
   expect(live().events).toHaveLength(2);
+});
+
+it('publishes the IMU params an imu event sets, and the scenario ones again after a reset', async () => {
+  const { live } = await renderLive();
+  const imu = { ...rollRecovery.imu.params, gyroSigmaRadS: 0.01 };
+  act(() => live().apply({ kind: 'imu', params: imu }));
+  expect(live().imuParams).toEqual(imu);
+  act(() => live().reset());
+  expect(live().imuParams).toEqual(rollRecovery.imu.params);
 });
 
 it('resets to tick 0 with an optional schedule, keeping step and apply stable', async () => {

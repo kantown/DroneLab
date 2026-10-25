@@ -10,6 +10,7 @@
   "dependencies": {
     "@dronelab/flight-wasm": "workspace:*",
     "@dronelab/scenarios": "workspace:*",
+    "@dronelab/sim-sensors": "workspace:*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

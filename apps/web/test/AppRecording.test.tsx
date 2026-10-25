@@ -141,6 +141,34 @@ it('replays its own export', async () => {
   expect((await replayStatus()).textContent).toBe('✓Replay matches recording');
 });
 
+it('replays its own export of a run whose IMU changed mid-run', async () => {
+  const blobs: Blob[] = [];
+  vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+    blobs.push(blob as Blob);
+    return 'blob:export';
+  });
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
+  for (let i = 0; i < 3; i++) fireEvent.click(button('Step 2 ms'));
+  fireEvent.click(button('MPU6050 noise'));
+  const bias = screen.getByLabelText<HTMLInputElement>(/^Gyro bias x /);
+  fireEvent.change(bias, { target: { value: '2' } });
+  fireEvent.keyDown(bias, { key: 'Enter' });
+  fireEvent.click(button('Run to end'));
+
+  fireEvent.click(screen.getByRole('button', { name: 'Export run' }));
+  const exported = await blobs[0]!.text();
+  expect(JSON.parse(exported).events.map((e: AxisEventAt) => [e.tick, e.event.kind])).toEqual([
+    [3, 'imu'],
+    [3, 'imu'],
+  ]);
+  await importAndRun(exported);
+  expect((await replayStatus()).textContent).toBe('✓Replay matches recording');
+  expect(bias.value).toBe('2');
+});
+
 it('replays the recording again from Reset', async () => {
   await renderApp();
   await importAndRun(await recordingFile([kickAt(1000, 15)]));

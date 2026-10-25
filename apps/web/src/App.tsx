@@ -5,6 +5,8 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { everyNth, formatDeg } from './chart';
 import { DisturbControl } from './DisturbControl';
+import { ImuChart, ImuTable } from './ImuChart';
+import { ImuPanel, keepTunedImu } from './ImuPanel';
 import { PidChart, PidTable } from './PidChart';
 import { RecordingPanel } from './RecordingPanel';
 import { RollChart } from './RollChart';
@@ -37,8 +39,12 @@ export function App({ scenario: initialScenario = rollRecovery }: { scenario?: A
   const replayCheck = useReplay(live, replay);
   const error = loadError ?? simError;
   const s = scenario;
-  // During a replay Reset plays the recording again; otherwise it keeps any retune.
-  const timeline = useTimeline(live, s.controlDtS, (from) => replay?.events ?? keepTunedGains(from, s.flight));
+  // During a replay Reset plays the recording again; otherwise it keeps any retune and IMU change.
+  const timeline = useTimeline(
+    live,
+    s.controlDtS,
+    (from) => replay?.events ?? [...keepTunedGains(from, s.flight), ...keepTunedImu(from, s.imu.params)],
+  );
 
   const verdict = useMemo(() => (live?.done ? evaluateAxisRun(live.samples, s.criteria) : null), [live, s.criteria]);
   const tableEvery = Math.round(TABLE_EVERY_S / s.controlDtS);
@@ -86,6 +92,9 @@ export function App({ scenario: initialScenario = rollRecovery }: { scenario?: A
             <PidChart samples={live.samples} events={live.events} durationS={s.durationS} controlDtS={s.controlDtS} />
             <TuningPanel live={live} defaults={s.flight} replaying={replay !== null} />
             <PidTable samples={live.samples} controlDtS={s.controlDtS} />
+            <ImuChart samples={live.samples} events={live.events} durationS={s.durationS} controlDtS={s.controlDtS} />
+            <ImuPanel live={live} defaults={s.imu.params} replaying={replay !== null} />
+            <ImuTable samples={live.samples} controlDtS={s.controlDtS} />
             <details>
               <summary>Table (every {TABLE_EVERY_S} s)</summary>
               <table>
