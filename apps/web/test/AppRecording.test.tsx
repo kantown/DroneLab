@@ -269,8 +269,11 @@ it('shows a version 2 file as recorded, with the timeline off and why it cannot 
     },
   );
   await renderApp();
-  const kick = () => screen.getByLabelText<HTMLInputElement>('Roll rate kick (°/s)');
-  fireEvent.change(kick(), { target: { value: '500' } });
+  // Drafts, not yet applied: a remounted panel would lose them.
+  const drafts = () => ['Roll rate kick (°/s)', /^kp /, /^Gyro noise σ /].map((label) => screen.getByLabelText<HTMLInputElement>(label));
+  for (const [field, value] of drafts().map((field, i) => [field, ['500', '-1', '-2'][i]] as const)) {
+    fireEvent.change(field, { target: { value } });
+  }
   // Unlike the live scenario in every number the page shows, at 250 Hz.
   const recorded: AxisScenario = {
     ...rollRecovery,
@@ -332,7 +335,7 @@ it('shows a version 2 file as recorded, with the timeline off and why it cannot 
   expect(screen.getByText('Pass')).toBeTruthy();
   expect(button('Reset').disabled).toBe(false);
   expect(tools().every(Boolean)).toBe(true);
-  expect(kick().value).toBe('500');
+  expect(drafts().map((field) => field.value)).toEqual(['500', '-1', '-2']);
 });
 
 it('holds the live run while a version 2 file is viewed, and goes on as it was once it is closed', async () => {
@@ -362,4 +365,33 @@ it('holds the live run while a version 2 file is viewed, and goes on as it was o
   await view();
   expect(button('Play')).toBeTruthy();
   expect(frames.pending).toBe(0);
+});
+
+it('views a version 2 file over a replay, and goes back to the replay as it was once it is closed', async () => {
+  await renderApp();
+  importFile(await recordingFile([], { ...rollRecovery, name: 'tilted recovery' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
+  for (let i = 0; i < 25; i++) fireEvent.click(button('Step 2 ms'));
+  const time = () => screen.getByText(/^t = /, { selector: '.timeline-time' }).textContent;
+  expect(time()).toBe('t = 0.050 s / 10 s');
+
+  importFile(JSON.stringify(asVersion2(await recordingFile([]))));
+  await screen.findByText(/^Showing the recorded run/);
+  expect(screen.getByRole('heading', { name: 'Roll recovery' })).toBeTruthy();
+  fireEvent.click(button('Close recording'));
+
+  expect(screen.getByRole('heading', { name: 'Tilted recovery' })).toBeTruthy();
+  expect(time()).toBe('t = 0.050 s / 10 s');
+  expect(screen.getByRole('status').textContent).toBe('Replaying the recording…');
+  fireEvent.click(button('Run to end'));
+  expect(screen.getByRole('status').textContent).toBe('✓Replay matches recording');
+  expect(button('Close replay')).toBeTruthy();
+
+  // A replayable import ends the viewing as well as the replay before it.
+  importFile(JSON.stringify(asVersion2(await recordingFile([]))));
+  await screen.findByText(/^Showing the recorded run/);
+  await importAndRun(await recordingFile([kickAt(1000, 150)]));
+  expect(screen.getByRole('status').textContent).toBe('✓Replay matches recording');
+  expect(screen.getByRole('heading', { name: 'Roll recovery' })).toBeTruthy();
+  expect(button('Close replay')).toBeTruthy();
 });

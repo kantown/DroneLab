@@ -1,6 +1,13 @@
 import { createFlightCore, type FlightCore } from '@dronelab/flight-wasm';
 import wasmUrl from '@dronelab/flight-wasm/wasm/flight_core.wasm?url';
-import { evaluateAxisRun, isReplayable, rollRecovery, type AxisScenario, type ImportedAxisRecording } from '@dronelab/scenarios';
+import {
+  evaluateAxisRun,
+  isReplayable,
+  rollRecovery,
+  type AxisRecording,
+  type AxisScenario,
+  type LegacyAxisRecording,
+} from '@dronelab/scenarios';
 import { useEffect, useMemo, useState } from 'react';
 
 import { everyNth, formatDeg } from './chart';
@@ -28,11 +35,11 @@ async function loadFlightCore(): Promise<FlightCore> {
 export function App({ scenario: initialScenario = rollRecovery }: { scenario?: AxisScenario }) {
   const [core, setCore] = useState<FlightCore | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [imported, setImported] = useState<ImportedAxisRecording | null>(null);
-  const replay = imported && isReplayable(imported) ? imported : null;
-  // A file this core cannot replay is only viewed: the page shows its recorded run, and the live one
-  // waits paused until the file is closed, its tools hidden but keeping what was typed in them.
-  const viewed = imported && !isReplayable(imported) ? imported : null;
+  const [replay, setReplay] = useState<AxisRecording | null>(null);
+  // A file this core cannot replay is only viewed, over the live run or a replay: the page shows its
+  // recorded run, and the one underneath waits paused until the file is closed, its tools hidden but
+  // keeping what was typed in them.
+  const [viewed, setViewed] = useState<LegacyAxisRecording | null>(null);
   const scenario = replay?.scenario ?? initialScenario;
 
   useEffect(() => {
@@ -147,13 +154,18 @@ export function App({ scenario: initialScenario = rollRecovery }: { scenario?: A
         <RecordingPanel
           scenario={scenario}
           live={live}
-          imported={imported}
+          imported={viewed ?? replay}
           check={replayCheck}
           onImport={(recording) => {
-            setImported(recording);
-            if (isReplayable(recording)) timeline.play();
+            if (isReplayable(recording)) {
+              setViewed(null);
+              setReplay(recording);
+              timeline.play();
+            } else {
+              setViewed(recording);
+            }
           }}
-          onClose={() => setImported(null)}
+          onClose={() => (viewed ? setViewed(null) : setReplay(null))}
         />
       )}
     </main>
