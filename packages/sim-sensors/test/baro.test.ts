@@ -18,14 +18,15 @@ describe('isaPressurePa', () => {
 });
 
 describe('createBarometer', () => {
-  const reads = (seed: number, paramsAt: (i: number) => BaroParams, n: number) => {
+  const readings = (seed: number, paramsAt: (i: number) => BaroParams, n: number) => {
     const baro = createBarometer(seed);
-    return Array.from({ length: n }, (_, i) => baro.sense({ altitudeM: 250 }, paramsAt(i)).pressurePa);
+    return Array.from({ length: n }, (_, i) => baro.sense({ altitudeM: 250 }, paramsAt(i)));
   };
+  const reads = (seed: number, paramsAt: (i: number) => BaroParams, n: number) => readings(seed, paramsAt, n).map((r) => r!.pressurePa);
 
   it('reads the pressure at its altitude plus the offset, and one normal of its seed times sigma', () => {
     const rng = createRng(4);
-    const params = { sigmaPa: 1.5, offsetPa: -40 };
+    const params = { sigmaPa: 1.5, offsetPa: -40, outage: false };
     for (const p of reads(4, () => params, 5)) expect(p).toBe(isaPressurePa(250) - 40 + 1.5 * rng.normal());
   });
 
@@ -43,6 +44,12 @@ describe('createBarometer', () => {
     expect(reads(9, () => ms5611BaroParams, 20)).not.toEqual(reads(10, () => ms5611BaroParams, 20));
   });
 
+  it('reads nothing during an outage and the readings of an unbroken run after it', () => {
+    const broken = readings(6, (i) => ({ ...ms5611BaroParams, outage: i >= 5 && i < 25 }), 40);
+    expect(broken.map((r) => r === null)).toEqual(Array.from({ length: 40 }, (_, i) => i >= 5 && i < 25));
+    expect(broken.slice(25)).toEqual(readings(6, () => ms5611BaroParams, 40).slice(25));
+  });
+
   it('rejects bad params before drawing', () => {
     const baro = createBarometer(13);
     expect(() => baro.sense({ altitudeM: 0 }, { ...ms5611BaroParams, sigmaPa: -1 })).toThrow(
@@ -54,7 +61,8 @@ describe('createBarometer', () => {
 
 describe('ms5611BaroParams', () => {
   it('is the data sheet 0.012 mbar RMS without an offset, frozen', () => {
-    expect(ms5611BaroParams).toEqual({ sigmaPa: 1.2, offsetPa: 0 });
+    expect(ms5611BaroParams).toEqual({ sigmaPa: 1.2, offsetPa: 0, outage: false });
+    expect(idealBaroParams).toEqual({ sigmaPa: 0, offsetPa: 0, outage: false });
     expect([ms5611BaroParams, idealBaroParams].every(Object.isFrozen)).toBe(true);
   });
 });
@@ -67,6 +75,10 @@ describe('checkBaroParams', () => {
   });
 
   it('accepts a negative offset', () => {
-    expect(() => checkBaroParams({ sigmaPa: 0, offsetPa: -300 })).not.toThrow();
+    expect(() => checkBaroParams({ sigmaPa: 0, offsetPa: -300, outage: true })).not.toThrow();
+  });
+
+  it('rejects an outage that is not a boolean', () => {
+    expect(() => checkBaroParams({ ...ms5611BaroParams, outage: 0 as unknown as boolean })).toThrow(new Error('params.outage must be a boolean, got 0'));
   });
 });

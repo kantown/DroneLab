@@ -1,4 +1,11 @@
-import type { EstimatorParams } from '@dronelab/flight-wasm';
+import {
+  FLIGHT_MODE_ALTITUDE,
+  FLIGHT_MODE_ANGLE,
+  FLIGHT_MODE_MISSION,
+  FLIGHT_MODE_POSITION,
+  type EstimatorParams,
+  type FlightMode,
+} from '@dronelab/flight-wasm';
 import type { ImuParams, ImuReading } from '@dronelab/sim-sensors';
 
 // For untrusted input, e.g. JSON.parse of an imported file: each parser returns fresh objects
@@ -20,10 +27,12 @@ export const ESTIMATOR_KEYS = [
 // What the estimator took before M4 gave it the magnetometer and GPS: the IMU's params alone.
 export type ImuEstimatorParams = Pick<EstimatorParams, (typeof ESTIMATOR_KEYS)[number]>;
 
-export function parseImu(value: unknown, path: string): { seed: number; params: ImuParams } {
-  const imu = object(value, path);
-  return { seed: finite(imu.seed, `${path}.seed`), params: parseImuParams(imu.params, `${path}.params`) };
+export function parseSensor<P>(value: unknown, path: string, parseParams: Parse<P>): { seed: number; params: P } {
+  const sensor = object(value, path);
+  return { seed: finite(sensor.seed, `${path}.seed`), params: parseParams(sensor.params, `${path}.params`) };
 }
+
+export const parseImu = (value: unknown, path: string) => parseSensor(value, path, parseImuParams);
 
 export const XYZ = ['x', 'y', 'z'] as const;
 
@@ -53,7 +62,23 @@ export function parseReading(value: unknown, path: string): ImuReading {
   };
 }
 
-export function parseFlags(value: unknown, path: string): number {
+const MODES: readonly unknown[] = [FLIGHT_MODE_ANGLE, FLIGHT_MODE_ALTITUDE, FLIGHT_MODE_POSITION, FLIGHT_MODE_MISSION];
+
+export function parseMode(value: unknown, path: string): FlightMode {
+  if (!MODES.includes(value)) {
+    throw new Error(
+      `${path} must be ${FLIGHT_MODE_ANGLE} (ANGLE), ${FLIGHT_MODE_ALTITUDE} (ALTITUDE), ${FLIGHT_MODE_POSITION} (POSITION) or ${FLIGHT_MODE_MISSION} (MISSION), got ${describe(value)}`,
+    );
+  }
+  return value as FlightMode;
+}
+
+export function parseBoolean(value: unknown, path: string): boolean {
+  if (typeof value !== 'boolean') throw new Error(`${path} must be true or false, got ${describe(value)}`);
+  return value;
+}
+
+export function parseUint32(value: unknown, path: string): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 0xffffffff) {
     throw new Error(`${path} must be a whole number in [0, ${0xffffffff}], got ${describe(value)}`);
   }

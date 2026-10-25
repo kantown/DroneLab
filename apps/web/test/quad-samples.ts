@@ -1,6 +1,6 @@
 import { FLIGHT_FLAG_UNALIGNED } from '@dronelab/flight-wasm';
 import type { Quat } from '@dronelab/physics';
-import type { QuadSample } from '@dronelab/scenarios';
+import { angleTarget, type QuadSample } from '@dronelab/scenarios';
 
 const RAD = Math.PI / 180;
 
@@ -25,8 +25,9 @@ export function quadSample(tS: number, change: Partial<QuadSample> = {}): QuadSa
     attitude: { w: 1, x: 0, y: 0, z: 0 },
     bodyRateRadS: { x: 0, y: 0, z: 0 },
     thrustN: { motorFrontLeft: 4, motorFrontRight: 4, motorRearRight: 4, motorRearLeft: 4 },
-    target: { rollRad: 0, pitchRad: 0, yawRateRadS: 0, throttle: 0.5 },
+    target: angleTarget({ rollRad: 0, pitchRad: 0, yawRateRadS: 0, throttle: 0.5 }),
     imu: { gyroRadS: { x: 0, y: 0, z: 0 }, accelMS2: { x: 0, y: 0, z: -9.80665 } },
+    sensors: { magUt: { x: 0, y: 0, z: 0 }, pressurePa: 0, gps: { latitudeRad: 0, longitudeRad: 0, velocityMS: { x: 0, y: 0, z: 0 } }, fresh: 0 },
     output: {
       motorFrontLeft: 0.5,
       motorFrontRight: 0.5,
@@ -39,6 +40,17 @@ export function quadSample(tS: number, change: Partial<QuadSample> = {}): QuadSa
       flags: 0,
       attitude: { w: 1, x: 0, y: 0, z: 0 },
       gyroBiasRadS: { x: 0, y: 0, z: 0 },
+      positionM: { x: 0, y: 0, z: 0 },
+      velocityMS: { x: 0, y: 0, z: 0 },
+      velocitySetpointMS: { x: 0, y: 0, z: 0 },
+      accelerationSetpointMS2: { x: 0, y: 0, z: 0 },
+      tiltTargetRollRad: 0,
+      tiltTargetPitchRad: 0,
+      headingTargetRad: 0,
+      collective: 0.5,
+      missionIndex: 0,
+      homeLatitudeRad: 0,
+      homeLongitudeRad: 0,
     },
     ...change,
   };

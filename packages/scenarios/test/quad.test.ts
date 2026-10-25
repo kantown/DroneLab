@@ -1,8 +1,8 @@
-import { FLIGHT_FLAG_FAILSAFE, FLIGHT_FLAG_UNALIGNED } from '@dronelab/flight-wasm';
+import { FLIGHT_FLAG_FAILSAFE, FLIGHT_FLAG_UNALIGNED, FLIGHT_MODE_ANGLE } from '@dronelab/flight-wasm';
 import { multiply, type Quat } from '@dronelab/physics';
 import { describe, expect, it } from 'vitest';
 
-import { evaluateQuadRun, QUAD_SAMPLE_FIELDS, tiltErrorRad, tiltRad, type QuadCriteria, type QuadSample } from '../src/index';
+import { angleFlightParams, angleTarget, evaluateQuadRun, QUAD_SAMPLE_FIELDS, tiltErrorRad, tiltRad, type QuadCriteria, type QuadSample } from '../src/index';
 import { quadOutput } from './quad-fixtures';
 
 const DEG = Math.PI / 180;
@@ -64,6 +64,48 @@ describe('tiltErrorRad', () => {
   });
 });
 
+describe('angleTarget and angleFlightParams', () => {
+  it('leave at 0 all that M3 had not, angle mode and every navigation param', () => {
+    expect(angleTarget({ rollRad: 1, pitchRad: 2, yawRateRadS: 3, throttle: 4 })).toEqual({
+      rollRad: 1,
+      pitchRad: 2,
+      yawRateRadS: 3,
+      throttle: 4,
+      mode: FLIGHT_MODE_ANGLE,
+      climbRateMS: 0,
+      latitudeRad: 0,
+      longitudeRad: 0,
+      altitudeM: 0,
+      headingRad: 0,
+    });
+    const pid = { kp: 1, ki: 2, kd: 3, iLimit: 4, outLimit: 5 };
+    const estimator = { kp: 1, ki: 2, biasLimitRadS: 3, alignSamples: 4, alignAccelSpreadMS2: 5, alignGyroSpreadRadS: 6, alignTimeoutS: 7 };
+    const m3 = { angleKp: 1, tiltRateLimitRadS: 2, rollRate: pid, pitchRate: pid, yawRate: pid, dCutoffHz: 3, attitude: estimator };
+    const off = { kp: 0, ki: 0, kd: 0, iLimit: 0, outLimit: 0 };
+    expect(angleFlightParams(m3)).toEqual({
+      ...m3,
+      attitude: { ...estimator, magKp: 0, magMinHorizontalUt: 0, declinationRad: 0, magOffsetUt: { x: 0, y: 0, z: 0 }, magTimeoutS: 0, compensatedKp: 0 },
+      position: { horizontalTauS: 0, verticalTauS: 0, gpsTimeoutS: 0, baroTimeoutS: 0, accelerationCutoffHz: 0 },
+      navigation: {
+        positionKp: 0,
+        velocity: off,
+        altitudeKp: 0,
+        climb: off,
+        hoverThrottle: 0,
+        minCollective: 0,
+        maxSpeedMS: 0,
+        maxClimbMS: 0,
+        maxDescentMS: 0,
+        maxDescentAccelerationMS2: 0,
+        maxTiltRad: 0,
+        headingKp: 0,
+        maxYawRateRadS: 0,
+        acceptanceRadiusM: 0,
+      },
+    });
+  });
+});
+
 describe('evaluateQuadRun', () => {
   const criteria: QuadCriteria = { settledFromS: 0.01, maxTiltErrorRad: 0.1, maxYawRateErrorRadS: 0.1 };
   const sample = (tS: number): QuadSample => ({
@@ -74,8 +116,9 @@ describe('evaluateQuadRun', () => {
     attitude: { w: 1, x: 0, y: 0, z: 0 },
     bodyRateRadS: { x: 0, y: 0, z: 0 },
     thrustN: { motorFrontLeft: 2, motorFrontRight: 2, motorRearRight: 2, motorRearLeft: 2 },
-    target: { rollRad: 0, pitchRad: 0, yawRateRadS: 0, throttle: 0.5 },
+    target: angleTarget({ rollRad: 0, pitchRad: 0, yawRateRadS: 0, throttle: 0.5 }),
     imu: { gyroRadS: { x: 0, y: 0, z: 0 }, accelMS2: { x: 0, y: 0, z: -9.8 } },
+    sensors: { magUt: { x: 0, y: 0, z: 0 }, pressurePa: 0, gps: { latitudeRad: 0, longitudeRad: 0, velocityMS: { x: 0, y: 0, z: 0 } }, fresh: 0 },
     output: quadOutput,
   });
   // t = 0 to 0.02 s; settled from the sixth.

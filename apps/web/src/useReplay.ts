@@ -20,7 +20,7 @@ export function useReplay(live: LiveQuadSim | null, replay: QuadRecording | null
 
   const finished = live?.done ? live.samples : null;
   return useMemo(
-    () => (replay && started === replay && finished ? compareQuadSamples(replay.samples, finished) : null),
+    () => (replay && started === replay && finished ? compareQuadSamples(replay.samples, finished, replay.version) : null),
     [replay, started, finished],
   );
 }

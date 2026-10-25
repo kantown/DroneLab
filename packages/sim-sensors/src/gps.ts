@@ -1,6 +1,6 @@
 import { checkOrigin, geodeticFromNed, toBinaryAngle, type Geodetic, type Vec3 } from '@dronelab/physics';
 
-import { checkPositive, checkSigma } from './checks';
+import { checkBoolean, checkPositive, checkSigma } from './checks';
 import { createRng } from './rng';
 
 // Each horizontal axis of a fix errs by white noise plus a slow wander, a first-order Gauss–Markov
@@ -92,5 +92,5 @@ export function checkGpsParams(params: GpsParams, what = 'params') {
   checkSigma(params.driftSigmaM, `${what}.driftSigmaM`);
   checkPositive(params.driftTimeS, `${what}.driftTimeS`);
   checkSigma(params.velocitySigmaMS, `${what}.velocitySigmaMS`);
-  if (typeof params.outage !== 'boolean') throw new Error(`${what}.outage must be a boolean, got ${String(params.outage)}`);
+  checkBoolean(params.outage, `${what}.outage`);
 }

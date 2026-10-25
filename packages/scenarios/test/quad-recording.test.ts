@@ -1,23 +1,38 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
-import { createFlightCore, type FlightCore } from '@dronelab/flight-wasm';
-import { idealImuParams, mpu6050ImuParams } from '@dronelab/sim-sensors';
+import {
+  createFlightCore,
+  FLIGHT_FLAG_FAILSAFE,
+  FLIGHT_FLAG_NO_HEADING,
+  FLIGHT_FLAG_NO_POSITION,
+  FLIGHT_FLAG_UNALIGNED,
+  FLIGHT_MODE_ALTITUDE,
+  FLIGHT_MODE_ANGLE,
+  FLIGHT_MODE_MISSION,
+  FLIGHT_MODE_POSITION,
+  type FlightCore,
+} from '@dronelab/flight-wasm';
+import { hmc5883lMagParams, idealImuParams, mpu6050ImuParams, ms5611BaroParams, neoM8GpsParams } from '@dronelab/sim-sensors';
 import { describe, expect, it } from 'vitest';
 
 import {
+  angleFlightParams,
+  angleTarget,
   compareQuadSamples,
   createQuadRecording,
   createQuadSim,
   parseQuadRecording,
   QUAD_SAMPLE_FIELDS,
+  QUAD_V1_SAMPLE_FIELDS,
   quadHover,
   runQuadScenario,
   type QuadEvent,
   type QuadRecording,
   type QuadSample,
+  type QuadScenario,
 } from '../src/index';
-import { quadRecordingCore, quadScenario as scenario } from './quad-fixtures';
+import { navScenario, quadRecordingCore, quadScenario as scenario } from './quad-fixtures';
 
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
 const DEG = Math.PI / 180;
@@ -39,11 +54,30 @@ function fixtureRun() {
   return sim;
 }
 
+// The navigation fixture given new params for each sensor at 3, 4 and 5, a mission edit at 6 and a
+// position target at 7.
+const navEvents: QuadEvent[] = [
+  { kind: 'gps', params: { ...neoM8GpsParams, outage: true } },
+  { kind: 'baro', params: { ...ms5611BaroParams, offsetPa: 30 } },
+  { kind: 'mag', params: { ...hmc5883lMagParams, offsetUt: { x: 1, y: 2, z: 3 } } },
+  { kind: 'mission', waypoints: [navScenario.mission![1]!, navScenario.mission![0]!], current: 1 },
+  { kind: 'setpoint', target: { ...navScenario.target, mode: FLIGHT_MODE_POSITION, latitudeRad: 0.90001 } },
+];
+function navRun() {
+  const sim = createQuadSim(navScenario, quadRecordingCore().core);
+  for (const event of navEvents) {
+    while (sim.tick < 3 + sim.events.length) sim.step();
+    sim.apply(event);
+  }
+  while (!sim.done) sim.step();
+  return sim;
+}
+
 const json = (recording: QuadRecording): unknown => JSON.parse(JSON.stringify(recording));
 
 // What the app does with an import: run the recorded scenario and events, compare with the samples.
 const replay = (recording: QuadRecording, core: FlightCore) =>
-  compareQuadSamples(recording.samples, runQuadScenario(recording.scenario, core, recording.events));
+  compareQuadSamples(recording.samples, runQuadScenario(recording.scenario, core, recording.events), recording.version);
 
 // A copy with `a.b[0].c` set to `value`; undefined deletes the key.
 function edit(source: unknown, path: string, value: unknown): unknown {
@@ -62,7 +96,7 @@ describe('createQuadRecording', () => {
     const sim = fixtureRun();
     expect(createQuadRecording(scenario, sim)).toEqual({
       format: 'dronelab.quad-run',
-      version: 1,
+      version: 2,
       scenario,
       events: [
         { tick: 3, event: kick },
@@ -72,6 +106,15 @@ describe('createQuadRecording', () => {
       ],
       samples: sim.samples,
     });
+  });
+
+  it('holds the origin, the sensors, the mission, their events and every reading', () => {
+    const sim = navRun();
+    const recording = createQuadRecording(navScenario, sim);
+    expect(recording.scenario).toEqual(navScenario);
+    expect(recording.events).toEqual(navEvents.map((event, i) => ({ tick: 3 + i, event })));
+    expect(recording.samples).toEqual(sim.samples);
+    expect(recording.samples.some((s) => s.sensors.fresh !== 0 && s.sensors.pressurePa !== 0)).toBe(true);
   });
 
   it('is a copy that later steps and edits to the scenario do not reach', () => {
@@ -102,15 +145,44 @@ const finiteNumber = (path: string, value: unknown = '1'): [string, unknown, str
   `${path} must be a finite number, got ${value === null ? 'null' : value === undefined ? 'nothing' : JSON.stringify(value)}`,
 ];
 const XYZ = ['x', 'y', 'z'];
+const PID_KEYS = ['kp', 'ki', 'kd', 'iLimit', 'outLimit'];
+const TARGET_KEYS = ['rollRad', 'pitchRad', 'yawRateRadS', 'throttle', 'climbRateMS', 'latitudeRad', 'longitudeRad', 'altitudeM', 'headingRad'];
+const NAVIGATION_KEYS = [
+  'positionKp',
+  'altitudeKp',
+  'hoverThrottle',
+  'minCollective',
+  'maxSpeedMS',
+  'maxClimbMS',
+  'maxDescentMS',
+  'maxDescentAccelerationMS2',
+  'maxTiltRad',
+  'headingKp',
+  'maxYawRateRadS',
+  'acceptanceRadiusM',
+];
 const at = (prefix: string, keys: readonly string[]) => keys.map((key) => `${prefix}.${key}`);
+const MODE = 'must be 0 (ANGLE), 1 (ALTITUDE), 2 (POSITION) or 3 (MISSION), got';
+const KINDS = '"params", "imu", "setpoint", "kick", "gps", "baro", "mag" or "mission"';
+// Flight params as version 2 holds them, by path.
+const FLIGHT_KEYS = [
+  'angleKp',
+  'tiltRateLimitRadS',
+  'dCutoffHz',
+  ...['rollRate', 'pitchRate', 'yawRate'].flatMap((loop) => at(loop, PID_KEYS)),
+  ...at('attitude', ['kp', 'ki', 'biasLimitRadS', 'alignSamples', 'alignAccelSpreadMS2', 'alignGyroSpreadRadS', 'alignTimeoutS']),
+  ...at('attitude', ['magKp', 'magMinHorizontalUt', 'declinationRad', 'magTimeoutS', 'compensatedKp', ...at('magOffsetUt', XYZ)]),
+  ...at('position', ['horizontalTauS', 'verticalTauS', 'gpsTimeoutS', 'baroTimeoutS', 'accelerationCutoffHz']),
+  ...at('navigation', [...NAVIGATION_KEYS, ...at('velocity', PID_KEYS), ...at('climb', PID_KEYS)]),
+];
 
 // Each one tampers with one path of a valid recording.
 const PATH_ERRORS: [string, unknown, string][] = [
   ['format', undefined, 'format must be "dronelab.quad-run", got nothing'],
   ['format', 'dronelab.axis-run', 'format must be "dronelab.quad-run", got "dronelab.axis-run"'],
-  ['version', 2, 'version must be 1, got 2'],
-  ['version', '1', 'version must be 1, got "1"'],
-  ['version', undefined, 'version must be 1, got nothing'],
+  ['version', 3, 'version must be 1 or 2, got 3'],
+  ['version', '2', 'version must be 1 or 2, got "2"'],
+  ['version', undefined, 'version must be 1 or 2, got nothing'],
 
   ['scenario', [], 'scenario must be an object, got an array'],
   ['scenario.name', 5, 'scenario.name must be a string, got 5'],
@@ -121,12 +193,10 @@ const PATH_ERRORS: [string, unknown, string][] = [
     'releaseS',
     ...at('initial.positionM', XYZ),
     ...at('initial.attitude', ['w', ...XYZ]),
-    ...at('target', ['rollRad', 'pitchRad', 'yawRateRadS', 'throttle']),
+    ...at('target', TARGET_KEYS),
     ...at('vehicle', ['massKg', 'armM', 'maxThrustN', 'motorTimeConstantS', 'yawTorquePerThrustM', 'dragKgS']),
     ...at('vehicle.inertiaKgM2', XYZ),
-    ...at('flight', ['angleKp', 'tiltRateLimitRadS', 'dCutoffHz']),
-    ...['rollRate', 'pitchRate', 'yawRate'].flatMap((loop) => at(`flight.${loop}`, ['kp', 'ki', 'kd', 'iLimit', 'outLimit'])),
-    ...at('flight.attitude', ['kp', 'ki', 'biasLimitRadS', 'alignSamples', 'alignAccelSpreadMS2', 'alignGyroSpreadRadS', 'alignTimeoutS']),
+    ...at('flight', FLIGHT_KEYS),
     ...at('criteria', ['settledFromS', 'maxTiltErrorRad', 'maxYawRateErrorRadS']),
     'imu.seed',
     ...at('imu.params', ['gyroSigmaRadS', 'accelSigmaMS2', ...at('gyroBiasRadS', XYZ), ...at('accelBiasMS2', XYZ)]),
@@ -137,11 +207,24 @@ const PATH_ERRORS: [string, unknown, string][] = [
   ['scenario.initial.positionM', undefined, 'scenario.initial.positionM must be an object, got nothing'],
   ['scenario.initial.attitude', [], 'scenario.initial.attitude must be an object, got an array'],
   ['scenario.target', null, 'scenario.target must be an object, got null'],
+  ['scenario.target.mode', undefined, `scenario.target.mode ${MODE} nothing`],
+  ['scenario.target.mode', '0', `scenario.target.mode ${MODE} "0"`],
+  ['scenario.target.mode', 4, `scenario.target.mode ${MODE} 4`],
   ['scenario.vehicle', undefined, 'scenario.vehicle must be an object, got nothing'],
   ['scenario.vehicle.inertiaKgM2', 1, 'scenario.vehicle.inertiaKgM2 must be an object, got 1'],
   ['scenario.flight', undefined, 'scenario.flight must be an object, got nothing'],
   ['scenario.flight.yawRate', [], 'scenario.flight.yawRate must be an object, got an array'],
   ['scenario.flight.attitude', null, 'scenario.flight.attitude must be an object, got null'],
+  ['scenario.flight.attitude.magOffsetUt', 1, 'scenario.flight.attitude.magOffsetUt must be an object, got 1'],
+  ['scenario.flight.position', undefined, 'scenario.flight.position must be an object, got nothing'],
+  ['scenario.flight.navigation', [], 'scenario.flight.navigation must be an object, got an array'],
+  ['scenario.flight.navigation.velocity', null, 'scenario.flight.navigation.velocity must be an object, got null'],
+  ['scenario.flight.navigation.climb', undefined, 'scenario.flight.navigation.climb must be an object, got nothing'],
+  ['scenario.origin', null, 'scenario.origin must be an object, got null'],
+  ['scenario.gps', 1, 'scenario.gps must be an object, got 1'],
+  ['scenario.baro', [], 'scenario.baro must be an object, got an array'],
+  ['scenario.mag', 'yes', 'scenario.mag must be an object, got "yes"'],
+  ['scenario.mission', {}, 'scenario.mission must be an array, got an object'],
   ['scenario.imu', undefined, 'scenario.imu must be an object, got nothing'],
   ['scenario.imu.params', null, 'scenario.imu.params must be an object, got null'],
   ['scenario.criteria', null, 'scenario.criteria must be an object, got null'],
@@ -154,17 +237,19 @@ const PATH_ERRORS: [string, unknown, string][] = [
   ['events[1].tick', 2, 'events[1].tick must be a whole tick in [3, 10], got 2'],
   ['events[3].tick', 11, 'events[3].tick must be a whole tick in [5, 10], got 11'],
   ['events[0].event', undefined, 'events[0].event must be an object, got nothing'],
-  ['events[0].event.kind', 'gust', 'events[0].event.kind must be "params", "imu", "setpoint" or "kick", got "gust"'],
-  ['events[0].event.kind', undefined, 'events[0].event.kind must be "params", "imu", "setpoint" or "kick", got nothing'],
+  ['events[0].event.kind', 'gust', `events[0].event.kind must be ${KINDS}, got "gust"`],
+  ['events[0].event.kind', undefined, `events[0].event.kind must be ${KINDS}, got nothing`],
   ['events[0].event.deltaBodyRateRadS', undefined, 'events[0].event.deltaBodyRateRadS must be an object, got nothing'],
   ...at('events[0].event.deltaBodyRateRadS', XYZ).map((path) => finiteNumber(path, null)),
   ['events[1].event.target', null, 'events[1].event.target must be an object, got null'],
-  ...at('events[1].event.target', ['rollRad', 'pitchRad', 'yawRateRadS', 'throttle']).map((path) => finiteNumber(path, undefined)),
+  ...at('events[1].event.target', TARGET_KEYS).map((path) => finiteNumber(path, undefined)),
+  ['events[1].event.target.mode', null, `events[1].event.target.mode ${MODE} null`],
   ['events[2].event.flight', undefined, 'events[2].event.flight must be an object, got nothing'],
   finiteNumber('events[2].event.flight.angleKp', true),
   finiteNumber('events[2].event.flight.rollRate.kd', null),
   ['events[2].event.flight.attitude', [], 'events[2].event.flight.attitude must be an object, got an array'],
   finiteNumber('events[2].event.flight.attitude.alignSamples', null),
+  ...at('events[2].event.flight', FLIGHT_KEYS.filter((_, i) => i % 7 === 0)).map((path) => finiteNumber(path, '2')),
   ['events[3].event.params', null, 'events[3].event.params must be an object, got null'],
   finiteNumber('events[3].event.params.gyroBiasRadS.z', undefined),
 
@@ -173,8 +258,18 @@ const PATH_ERRORS: [string, unknown, string][] = [
   ['samples[2].held', 'yes', 'samples[2].held must be true or false, got "yes"'],
   ['samples[2].held', undefined, 'samples[2].held must be true or false, got nothing'],
   ...QUAD_SAMPLE_FIELDS.map(([path]) => path)
-    .filter((path) => path !== 'output.flags')
+    .filter((path) => !['target.mode', 'sensors.fresh', 'output.flags', 'output.missionIndex'].includes(path))
     .map((path) => finiteNumber(`samples[2].${path}`, null)),
+  ['samples[2].target.mode', 1.5, `samples[2].target.mode ${MODE} 1.5`],
+  ['samples[2].sensors', undefined, 'samples[2].sensors must be an object, got nothing'],
+  ['samples[2].sensors.magUt', null, 'samples[2].sensors.magUt must be an object, got null'],
+  ['samples[2].sensors.gps', 0, 'samples[2].sensors.gps must be an object, got 0'],
+  ['samples[2].sensors.gps.velocityMS', [], 'samples[2].sensors.gps.velocityMS must be an object, got an array'],
+  ['samples[2].sensors.fresh', -1, 'samples[2].sensors.fresh must be a whole number in [0, 4294967295], got -1'],
+  ['samples[2].sensors.fresh', null, 'samples[2].sensors.fresh must be a whole number in [0, 4294967295], got null'],
+  ['samples[2].output.missionIndex', 0.5, 'samples[2].output.missionIndex must be a whole number in [0, 4294967295], got 0.5'],
+  ['samples[2].output.positionM', null, 'samples[2].output.positionM must be an object, got null'],
+  ['samples[2].output.accelerationSetpointMS2', 1, 'samples[2].output.accelerationSetpointMS2 must be an object, got 1'],
   ['samples[2].positionM', undefined, 'samples[2].positionM must be an object, got nothing'],
   ['samples[2].thrustN', [], 'samples[2].thrustN must be an object, got an array'],
   ['samples[2].target', 0, 'samples[2].target must be an object, got 0'],
@@ -262,6 +357,93 @@ describe('parseQuadRecording', () => {
   });
 });
 
+const boolean = (path: string, value: unknown) => [path, value, `${path} must be true or false, got ${value === undefined ? 'nothing' : JSON.stringify(value)}`] as const;
+
+// Each one tampers with one path of a valid recording of navRun: events 0 to 4 are the gps, baro,
+// mag, mission and setpoint events.
+const NAVIGATION_PATH_ERRORS: (readonly [string, unknown, string | RegExp])[] = [
+  ...at('scenario.origin', ['latitudeRad', 'longitudeRad', 'altitudeM']).map((path) => finiteNumber(path, null)),
+  finiteNumber('scenario.gps.seed', undefined),
+  ['scenario.gps.params', null, 'scenario.gps.params must be an object, got null'],
+  ...at('scenario.gps.params', ['positionSigmaM', 'driftSigmaM', 'driftTimeS', 'velocitySigmaMS']).map((path) => finiteNumber(path)),
+  boolean('scenario.gps.params.outage', 'false'),
+  boolean('scenario.gps.params.outage', undefined),
+  finiteNumber('scenario.baro.seed'),
+  ...at('scenario.baro.params', ['sigmaPa', 'offsetPa']).map((path) => finiteNumber(path, null)),
+  boolean('scenario.baro.params.outage', 0),
+  finiteNumber('scenario.mag.seed', null),
+  finiteNumber('scenario.mag.params.sigmaUt'),
+  ['scenario.mag.params.offsetUt', undefined, 'scenario.mag.params.offsetUt must be an object, got nothing'],
+  ...at('scenario.mag.params.offsetUt', XYZ).map((path) => finiteNumber(path, undefined)),
+  boolean('scenario.mag.params.outage', null),
+  ['scenario.mission[1]', 5, 'scenario.mission[1] must be an object, got 5'],
+  ...at('scenario.mission[1]', ['latitudeRad', 'longitudeRad', 'altitudeM']).map((path) => finiteNumber(path)),
+  ['events[0].event.params', undefined, 'events[0].event.params must be an object, got nothing'],
+  finiteNumber('events[0].event.params.driftSigmaM', null),
+  boolean('events[0].event.params.outage', 1),
+  finiteNumber('events[1].event.params.offsetPa'),
+  boolean('events[1].event.params.outage', undefined),
+  finiteNumber('events[2].event.params.offsetUt.y', null),
+  boolean('events[2].event.params.outage', 'true'),
+  ['events[3].event.waypoints', null, 'events[3].event.waypoints must be an array, got null'],
+  ['events[3].event.waypoints[0]', [], 'events[3].event.waypoints[0] must be an object, got an array'],
+  finiteNumber('events[3].event.waypoints[1].altitudeM', undefined),
+  finiteNumber('events[3].event.current', undefined),
+  finiteNumber('events[3].event.current', '1'),
+
+  // The sim's own checks, with their paths.
+  ['scenario.origin', undefined, 'scenario.origin must be given with a GPS, a barometer or a magnetometer, got nothing'],
+  ['scenario.origin.latitudeRad', 1.5, /^scenario\.origin\.latitudeRad must be within ±1\.48/],
+  ['scenario.gps.seed', -1, 'scenario.gps.seed must be a whole number in [0, 4294967295], got -1'],
+  ['scenario.gps.params.driftTimeS', 0, 'scenario.gps.params.driftTimeS must be > 0 and finite as float32, got 0'],
+  ['scenario.baro.params.sigmaPa', -1, 'scenario.baro.params.sigmaPa must be >= 0 and finite as float32, got -1'],
+  ['scenario.mag.params.offsetUt.x', 1e39, 'scenario.mag.params.offsetUt.x must be finite as float32, got 1e+39'],
+  ['scenario.mission[0].latitudeRad', -2, 'scenario.mission[0].latitudeRad must be within ±π/2, got -2'],
+  ['scenario.target.latitudeRad', 2, 'scenario.target.latitudeRad must be within ±π/2, got 2'],
+  ['scenario.flight.navigation.maxTiltRad', -1, 'scenario.flight.navigation.maxTiltRad must be >= 0 and finite as float32, got -1'],
+  ['scenario.gps', undefined, 'events[0].event.kind is "gps", but the scenario has no GPS'],
+  ['scenario.baro', undefined, 'events[1].event.kind is "baro", but the scenario has no barometer'],
+  ['scenario.mag', undefined, 'events[2].event.kind is "mag", but the scenario has no magnetometer'],
+  ['events[0].event.params.velocitySigmaMS', -1, 'events[0].event.params.velocitySigmaMS must be >= 0 and finite as float32, got -1'],
+  ['events[3].event.current', 2, 'events[3].event.current must be a whole number in [0, 1], got 2'],
+  ['events[3].event.waypoints[1].longitudeRad', Number.POSITIVE_INFINITY, 'events[3].event.waypoints[1].longitudeRad must be a finite number, got Infinity'],
+  ['events[4].event.target.mode', 7, `events[4].event.target.mode ${MODE} 7`],
+  ['events[4].event.target.longitudeRad', Number.NEGATIVE_INFINITY, 'events[4].event.target.longitudeRad must be a finite number, got -Infinity'],
+];
+
+describe('parseQuadRecording of a navigation run', () => {
+  const recording = createQuadRecording(navScenario, navRun());
+
+  it('reads back exactly what was written', () => {
+    expect(parseQuadRecording(json(recording))).toEqual(recording);
+  });
+
+  it('keeps only the known fields', () => {
+    const input = [
+      ['scenario.origin.datum', 'WGS84'],
+      ['scenario.gps.params.fixType', 3],
+      ['scenario.mission[0].speed', 5],
+      ['events[3].event.loop', true],
+      ['samples[0].sensors.temperatureC', 20],
+      ['samples[0].sensors.gps.satellites', 9],
+    ].reduce((value, [path, extra]) => edit(value, String(path), extra), json(recording));
+    expect(parseQuadRecording(input)).toEqual(recording);
+  });
+
+  it('takes a scenario without the sensors or the mission', () => {
+    const bare = ['scenario.origin', 'scenario.gps', 'scenario.baro', 'scenario.mag', 'scenario.mission'].reduce(
+      (value, path) => edit(value, path, undefined),
+      edit(json(recording), 'events', []),
+    );
+    const parsed = parseQuadRecording(bare).scenario;
+    expect(Object.keys(parsed).filter((key) => ['origin', 'gps', 'baro', 'mag', 'mission'].includes(key))).toEqual([]);
+  });
+
+  it.each(NAVIGATION_PATH_ERRORS)('rejects %s = %s', (path, value, message) => {
+    expect(() => parseQuadRecording(edit(json(recording), path, value))).toThrow(typeof message === 'string' ? new Error(message) : message);
+  });
+});
+
 describe('compareQuadSamples', () => {
   const samples = fixtureRun().samples;
   const changed = (tick: number, change: (s: QuadSample) => QuadSample) => samples.map((s, k) => (k === tick ? change(s) : s));
@@ -287,6 +469,38 @@ describe('compareQuadSamples', () => {
       tick: 1,
       reason: 'held differs at tick 1: true recorded, false replayed',
     });
+  });
+
+  it('compares a version 2 run on every field, the navigation and the new flags included', () => {
+    const withFlags = changed(5, (s) => ({ ...s, output: { ...s.output, flags: s.output.flags | FLIGHT_FLAG_NO_HEADING } }));
+    expect(compareQuadSamples(samples, withFlags, 2)).toEqual({ matches: false, tick: 5, reason: 'output.flags differs at tick 5: 0 recorded, 4 replayed' });
+    expect(compareQuadSamples(samples, withFlags)).toEqual(compareQuadSamples(samples, withFlags, 2));
+    const navigation: [string, (s: QuadSample) => QuadSample][] = [
+      ['target.mode', (s) => ({ ...s, target: { ...s.target, mode: FLIGHT_MODE_MISSION } })],
+      ['sensors.pressurePa', (s) => ({ ...s, sensors: { ...s.sensors, pressurePa: 1 } })],
+      ['sensors.fresh', (s) => ({ ...s, sensors: { ...s.sensors, fresh: 7 } })],
+      ['output.collective', (s) => ({ ...s, output: { ...s.output, collective: 0.5 } })],
+      ['output.homeLatitudeRad', (s) => ({ ...s, output: { ...s.output, homeLatitudeRad: 0.5 } })],
+    ];
+    for (const [path, change] of navigation) {
+      expect(compareQuadSamples(samples, changed(6, change), 2)).toMatchObject({ matches: false, tick: 6, reason: expect.stringMatching(`^${path} differs`) });
+      expect(compareQuadSamples(samples, changed(6, change), 1)).toEqual({ matches: true });
+    }
+  });
+
+  it('compares a version 1 run only on what version 1 recorded, its flags as M3 knew them', () => {
+    expect(QUAD_V1_SAMPLE_FIELDS.map(([path]) => path)).toEqual(
+      QUAD_SAMPLE_FIELDS.map(([path]) => path).filter(
+        (path) => !/^sensors\.|^target\.(mode|climbRateMS|latitudeRad|longitudeRad|altitudeM|headingRad)$|^output\.(positionM|velocityMS|velocitySetpointMS|accelerationSetpointMS2)\.|^output\.(tilt|heading|collective|mission|home)/.test(path),
+      ),
+    );
+    const newFlags = FLIGHT_FLAG_NO_HEADING | FLIGHT_FLAG_NO_POSITION | 2 ** 31;
+    expect(compareQuadSamples(samples, changed(5, (s) => ({ ...s, output: { ...s.output, flags: s.output.flags | newFlags } })), 1)).toEqual({ matches: true });
+    for (const flag of [FLIGHT_FLAG_FAILSAFE, FLIGHT_FLAG_UNALIGNED]) {
+      const replayed = changed(5, (s) => ({ ...s, output: { ...s.output, flags: s.output.flags | flag | FLIGHT_FLAG_NO_HEADING } }));
+      expect(compareQuadSamples(samples, replayed, 1)).toEqual({ matches: false, tick: 5, reason: `output.flags differs at tick 5: 0 recorded, ${flag} replayed` });
+    }
+    expect(compareQuadSamples(samples, changed(4, (s) => ({ ...s, target: { ...s.target, throttle: 0.9 } })), 1)).toMatchObject({ matches: false, tick: 4 });
   });
 
   it('reports runs of different lengths at the end of the shorter', () => {
@@ -326,22 +540,131 @@ describe('a recorded WASM session', () => {
     const forged = parseQuadRecording(edit(JSON.parse(file), 'samples[3000].output.motorFrontLeft', 0.123));
     expect(replay(forged, await createFlightCore(wasm))).toMatchObject({ matches: false, tick: 3000 });
   });
+
+  it('replays exactly from its file, mode changes, mission edits, sensor params and outages included', async () => {
+    const square = [
+      { latitudeRad: 0.7, longitudeRad: 0.2, altitudeM: 5 },
+      { latitudeRad: 0.70001, longitudeRad: 0.2, altitudeM: 5 },
+      { latitudeRad: 0.70001, longitudeRad: 0.20001, altitudeM: 8 },
+    ];
+    const scenario: QuadScenario = {
+      ...quadHover,
+      durationS: 3,
+      imu: { seed: 1, params: mpu6050ImuParams },
+      origin: { latitudeRad: 0.7, longitudeRad: 0.2, altitudeM: 120 },
+      gps: { seed: 2, params: neoM8GpsParams },
+      baro: { seed: 3, params: ms5611BaroParams },
+      mag: { seed: 4, params: hmc5883lMagParams },
+      mission: square,
+    };
+    const live = createQuadSim(scenario, await createFlightCore(wasm));
+    const target = (mode: QuadScenario['target']['mode'], change: Partial<QuadScenario['target']> = {}): QuadEvent => ({
+      kind: 'setpoint',
+      target: { ...quadHover.target, mode, ...change },
+    });
+    const schedule: [number, QuadEvent][] = [
+      [0.3, { kind: 'mission', waypoints: [square[0]!, { latitudeRad: 0.700005, longitudeRad: 0.2, altitudeM: 6 }, ...square.slice(1)], current: 1 }],
+      [0.6, target(FLIGHT_MODE_ALTITUDE, { climbRateMS: 0.5 })],
+      [0.8, { kind: 'gps', params: { ...neoM8GpsParams, outage: true } }],
+      [1, { kind: 'baro', params: { ...ms5611BaroParams, offsetPa: 30 } }],
+      [1.1, { kind: 'baro', params: { ...ms5611BaroParams, offsetPa: 30, outage: true } }],
+      [1.2, { kind: 'mag', params: { ...hmc5883lMagParams, outage: true } }],
+      [1.3, { kind: 'baro', params: { ...ms5611BaroParams, offsetPa: 30 } }],
+      [1.4, { kind: 'gps', params: neoM8GpsParams }],
+      [1.5, { kind: 'mag', params: { ...hmc5883lMagParams, offsetUt: { x: 3, y: -1, z: 0 } } }],
+      [1.8, target(FLIGHT_MODE_POSITION, { latitudeRad: 0.700008, longitudeRad: 0.200004, altitudeM: 4, headingRad: 1 })],
+      [2, { kind: 'mission', waypoints: square.slice(1), current: 0 }],
+      [2.2, target(FLIGHT_MODE_MISSION)],
+      [2.5, target(FLIGHT_MODE_ANGLE, { rollRad: 5 * DEG })],
+      [2.6, { kind: 'kick', deltaBodyRateRadS: { x: 1, y: 0, z: 0 } }],
+    ];
+    for (const [tS, event] of schedule) {
+      while (live.tick < tickAt(tS)) live.step();
+      live.apply(event);
+    }
+    while (!live.done) live.step();
+    expect(new Set(live.samples.map((s) => s.sensors.fresh)).size).toBeGreaterThan(4);
+
+    const file = JSON.stringify(createQuadRecording(scenario, live));
+    const recording = parseQuadRecording(JSON.parse(file));
+    expect(recording.events).toEqual(live.events);
+    expect(replay(recording, await createFlightCore(wasm))).toEqual({ matches: true });
+
+    const forged = parseQuadRecording(edit(JSON.parse(file), 'samples[700].sensors.pressurePa', 1));
+    expect(replay(forged, await createFlightCore(wasm))).toMatchObject({ matches: false, tick: 700, reason: expect.stringMatching(/^sensors\.pressurePa/) });
+  });
 });
 
 describe('a file the M3 core recorded', () => {
   // Noisy, aligned at tick 24 and released at 34, given a setpoint while held, then kicked, retuned
-  // and given a gyro bias, as the build of 904a38a saved it.
+  // at tick 70 and given a gyro bias, as the build of 904a38a saved it.
   const file = async () => JSON.parse(await readFile(new URL('./quad-run-v1.json', import.meta.url), 'utf8')) as unknown;
 
-  it('reads back as it was saved', async () => {
-    const exported = await file();
-    const recording = parseQuadRecording(exported);
-    expect(recording).toEqual(exported);
+  it('reads as a version 2 run without the navigation sensors or an origin, in angle mode', async () => {
+    const saved = await file();
+    const recording = parseQuadRecording(saved);
+    const { scenario: v1, events, samples } = saved as unknown as { scenario: QuadScenario; events: { tick: number; event: QuadEvent }[]; samples: QuadSample[] };
+    expect(recording.version).toBe(1);
+    expect(recording.scenario).toEqual({ ...v1, target: angleTarget(v1.target), flight: angleFlightParams(v1.flight) });
+    expect(Object.keys(recording.scenario)).not.toContain('origin');
     expect(recording.events.map((e) => e.event.kind)).toEqual(['setpoint', 'kick', 'params', 'imu']);
+    expect(recording.events[0]).toEqual({ ...events[0], event: { kind: 'setpoint', target: angleTarget((events[0]!.event as { target: QuadSample['target'] }).target) } });
+    expect(recording.events[2]?.event).toEqual({ kind: 'params', flight: angleFlightParams((events[2]!.event as { flight: QuadScenario['flight'] }).flight) });
+    expect(recording.samples).toHaveLength(samples.length);
+    const zero = { x: 0, y: 0, z: 0 };
+    const none = { magUt: zero, pressurePa: 0, gps: { latitudeRad: 0, longitudeRad: 0, velocityMS: zero }, fresh: 0 };
+    const unrecorded = {
+      positionM: zero,
+      velocityMS: zero,
+      velocitySetpointMS: zero,
+      accelerationSetpointMS2: zero,
+      tiltTargetRollRad: 0,
+      tiltTargetPitchRad: 0,
+      headingTargetRad: 0,
+      collective: 0,
+      missionIndex: 0,
+      homeLatitudeRad: 0,
+      homeLongitudeRad: 0,
+    };
+    for (const [tick, sample] of recording.samples.entries()) {
+      expect(QUAD_V1_SAMPLE_FIELDS.map(([, get]) => get(sample))).toEqual(QUAD_V1_SAMPLE_FIELDS.map(([, get]) => get(samples[tick]!)));
+      expect([sample.held, sample.target, sample.sensors]).toEqual([samples[tick]!.held, angleTarget(samples[tick]!.target), none]);
+      expect(sample.output).toMatchObject(unrecorded);
+    }
   });
 
-  it('replays to a match through this core', async () => {
+  it('ignores what version 2 added, which version 1 could not hold', async () => {
+    const additions = [
+      ['scenario.origin', { latitudeRad: 0.5, longitudeRad: 0, altitudeM: 0 }],
+      ['scenario.gps', { seed: 1, params: neoM8GpsParams }],
+      ['scenario.mission', []],
+      ['scenario.target.mode', FLIGHT_MODE_POSITION],
+      ['scenario.flight.position', { horizontalTauS: 1 }],
+      ['samples[0].sensors', { fresh: 7 }],
+      ['samples[0].output.collective', 0.5],
+    ] as const;
+    const saved = await file();
+    const added = additions.reduce((value, [path, extra]) => edit(value, path, extra), saved);
+    expect(parseQuadRecording(added)).toEqual(parseQuadRecording(saved));
+  });
+
+  it('replays to a match through this core, its flags compared as version 1 knew them', async () => {
     const recording = parseQuadRecording(await file());
     expect(replay(recording, await createFlightCore(wasm))).toEqual({ matches: true });
+    // Compared in full, what version 1 never recorded differs.
+    const replayed = runQuadScenario(recording.scenario, await createFlightCore(wasm), recording.events);
+    expect(compareQuadSamples(recording.samples, replayed, 2)).toMatchObject({ matches: false });
+  });
+
+  it('names the first sample a changed gain moves', async () => {
+    const saved = await file();
+    // The retune at tick 70 set the roll rate kp; tick 70 is the first its change can reach.
+    const changed = parseQuadRecording(edit(saved, 'events[2].event.flight.rollRate.kp', 0.09));
+    expect(replay(changed, await createFlightCore(wasm))).toEqual({ matches: false, tick: 70, reason: expect.stringMatching(/^output\.motor\w+ differs at tick 70: /) });
+  });
+
+  it('refuses the navigation events, which version 1 did not have', async () => {
+    const withMission = edit(await file(), 'events[1].event', { kind: 'mission', waypoints: [], current: 0 });
+    expect(() => parseQuadRecording(withMission)).toThrow(new Error('events[1].event.kind must be "params", "imu", "setpoint" or "kick", got "mission"'));
   });
 });

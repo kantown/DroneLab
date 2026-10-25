@@ -1,11 +1,13 @@
 import { STANDARD_GRAVITY_MS2 } from '@dronelab/physics';
 
-import { checkFinite, checkSigma } from './checks';
+import { checkBoolean, checkFinite, checkSigma } from './checks';
 import { createRng } from './rng';
 
 export interface BaroParams {
   sigmaPa: number;
   offsetPa: number;
+  // No readings while on.
+  outage: boolean;
 }
 
 export interface BaroInput {
@@ -18,14 +20,15 @@ export interface BaroReading {
 }
 
 export interface Barometer {
-  sense(input: BaroInput, params: BaroParams): BaroReading;
+  // Null during an outage.
+  sense(input: BaroInput, params: BaroParams): BaroReading | null;
 }
 
-export const idealBaroParams: BaroParams = Object.freeze({ sigmaPa: 0, offsetPa: 0 });
+export const idealBaroParams: BaroParams = Object.freeze({ sigmaPa: 0, offsetPa: 0, outage: false });
 
 // MS5611-01BA03 data sheet: 0.012 mbar RMS at OSR 4096, about 10 cm at sea level. No offset: that is
 // a fault to inject, not part of the part.
-export const ms5611BaroParams: BaroParams = Object.freeze({ sigmaPa: 1.2, offsetPa: 0 });
+export const ms5611BaroParams: BaroParams = Object.freeze({ sigmaPa: 1.2, offsetPa: 0, outage: false });
 
 // ICAO standard atmosphere (Doc 7488), troposphere: up to 11 km.
 const SEA_LEVEL_PA = 101325;
@@ -37,13 +40,14 @@ export function isaPressurePa(altitudeM: number): number {
   return SEA_LEVEL_PA * (1 - (LAPSE_K_M * altitudeM) / SEA_LEVEL_K) ** EXPONENT;
 }
 
-// One normal per reading.
+// One normal per reading, outage or not, so the stream does not depend on when one ran.
 export function createBarometer(seed: number): Barometer {
   const rng = createRng(seed);
   return {
     sense(input, params) {
       checkBaroParams(params);
-      return { pressurePa: isaPressurePa(input.altitudeM) + params.offsetPa + params.sigmaPa * rng.normal() };
+      const pressurePa = isaPressurePa(input.altitudeM) + params.offsetPa + params.sigmaPa * rng.normal();
+      return params.outage ? null : { pressurePa };
     },
   };
 }
@@ -51,4 +55,5 @@ export function createBarometer(seed: number): Barometer {
 export function checkBaroParams(params: BaroParams, what = 'params') {
   checkSigma(params.sigmaPa, `${what}.sigmaPa`);
   checkFinite(params.offsetPa, `${what}.offsetPa`);
+  checkBoolean(params.outage, `${what}.outage`);
 }

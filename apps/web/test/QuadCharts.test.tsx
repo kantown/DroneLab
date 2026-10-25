@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { multiply } from '@dronelab/physics';
-import type { QuadCriteria, QuadEventAt, QuadSample } from '@dronelab/scenarios';
+import { angleTarget, type QuadCriteria, type QuadEventAt, type QuadSample } from '@dronelab/scenarios';
 import { idealImuParams } from '@dronelab/sim-sensors';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
@@ -20,7 +20,7 @@ const samples: QuadSample[] = Array.from({ length: 21 }, (_, k) => {
     held: k < 4,
     attitude: multiply(about('z', 30), about('y', k)),
     bodyRateRadS: { x: 0, y: 0, z: -0.01 * k },
-    target: { rollRad: 0, pitchRad: 5 * RAD, yawRateRadS: 0, throttle: 0.5 },
+    target: angleTarget({ rollRad: 0, pitchRad: 5 * RAD, yawRateRadS: 0, throttle: 0.5 }),
   });
   const sample = { ...s, output: { ...s.output, motorRearLeft: 0.02 * k, attitude: about('y', k - 1) } };
   return k < 2 ? unaligned(sample) : sample;
