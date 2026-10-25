@@ -9,6 +9,20 @@
 #define FLIGHT_FLAG_FAILSAFE (1u << 0)
 
 typedef struct {
+    float x;
+    float y;
+    float z;
+} Vec3;
+
+/* Hamilton, w first, body to world. */
+typedef struct {
+    float w;
+    float x;
+    float y;
+    float z;
+} Quat;
+
+typedef struct {
     float roll_rad;
     float roll_rate_rad_s;
 } SensorFrame;
@@ -24,6 +38,23 @@ typedef struct {
     float i_limit;
     float out_limit;
 } PidParams;
+
+typedef struct {
+    /* Correction towards the gravity the accelerometer sees, 1/s. */
+    float kp;
+    /* Drives the gyro bias estimate, 1/s^2. */
+    float ki;
+    /* Per axis, so a wrong correction cannot run the bias estimate away. */
+    float bias_limit_rad_s;
+    /* Usable samples in an alignment window; 0 counts as 1. */
+    uint32_t align_samples;
+    /* Largest max - min of an accelerometer axis over a window that still counts as still. */
+    float align_accel_spread_m_s2;
+    /* Largest max - min of a gyro axis over a window that still counts as still. */
+    float align_gyro_spread_rad_s;
+    /* After this long unaligned, the next full window aligns whether still or not. */
+    float align_timeout_s;
+} EstimatorParams;
 
 typedef struct {
     PidParams roll;
