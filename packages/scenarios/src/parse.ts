@@ -17,6 +17,9 @@ export const ESTIMATOR_KEYS = [
   'alignTimeoutS',
 ] as const satisfies readonly (keyof EstimatorParams)[];
 
+// What the estimator took before M4 gave it the magnetometer and GPS: the IMU's params alone.
+export type ImuEstimatorParams = Pick<EstimatorParams, (typeof ESTIMATOR_KEYS)[number]>;
+
 export function parseImu(value: unknown, path: string): { seed: number; params: ImuParams } {
   const imu = object(value, path);
   return { seed: finite(imu.seed, `${path}.seed`), params: parseImuParams(imu.params, `${path}.params`) };

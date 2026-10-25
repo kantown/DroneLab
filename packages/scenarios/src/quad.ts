@@ -1,11 +1,13 @@
 import {
   FLIGHT_FLAG_FAILSAFE,
   FLIGHT_FLAG_UNALIGNED,
+  FLIGHT_MODE_ANGLE,
   type ControlTarget,
   type FlightCore,
   type FlightOutput,
   type FlightParams,
   type PidParams,
+  type SensorFrame,
 } from '@dronelab/flight-wasm';
 import {
   multiply,
@@ -21,6 +23,28 @@ import {
 import { checkImuParams, type ImuParams, type ImuReading } from '@dronelab/sim-sensors';
 
 import { checkEstimatorParams, frozenImuParams, seededImu, wholeRatio } from './common';
+import type { ImuEstimatorParams } from './parse';
+
+// The quad runs fly angle mode on the IMU alone, so they give the core only these and keep only
+// this of what it returns; the boundary fills in the rest, which angle mode does not read.
+export type QuadTarget = Pick<ControlTarget, 'rollRad' | 'pitchRad' | 'yawRateRadS' | 'throttle'>;
+export interface QuadFlightParams extends Omit<FlightParams, 'attitude' | 'position' | 'navigation'> {
+  attitude: ImuEstimatorParams;
+}
+export type QuadOutput = Pick<
+  FlightOutput,
+  | 'motorFrontLeft'
+  | 'motorFrontRight'
+  | 'motorRearRight'
+  | 'motorRearLeft'
+  | 'rateSetpointRadS'
+  | 'rollRatePid'
+  | 'pitchRatePid'
+  | 'yawRatePid'
+  | 'flags'
+  | 'attitude'
+  | 'gyroBiasRadS'
+>;
 
 export interface QuadCriteria {
   settledFromS: number;
@@ -51,9 +75,9 @@ export interface QuadScenario {
   // From the first tick the core reports aligned to the one the hand lets go at, a whole number of
   // controller ticks, at least one.
   releaseS: number;
-  target: ControlTarget;
+  target: QuadTarget;
   vehicle: QuadParams;
-  flight: FlightParams;
+  flight: QuadFlightParams;
   imu: QuadImu;
   criteria: QuadCriteria;
 }
@@ -64,9 +88,9 @@ export interface QuadSample extends QuadState {
   tS: number;
   // Before the release the body does not move, while the motors follow their commands.
   held: boolean;
-  target: ControlTarget;
+  target: QuadTarget;
   imu: ImuReading;
-  output: FlightOutput;
+  output: QuadOutput;
 }
 
 export interface QuadVerdict {
@@ -77,9 +101,9 @@ export interface QuadVerdict {
 // Applied at the start of controller tick `tick`, before the IMU reads the state. A kick changes the
 // body rates, as a push would, and the gyro sees it; held, there is nothing to push.
 export type QuadEvent =
-  | { kind: 'params'; flight: FlightParams }
+  | { kind: 'params'; flight: QuadFlightParams }
   | { kind: 'imu'; params: ImuParams }
-  | { kind: 'setpoint'; target: ControlTarget }
+  | { kind: 'setpoint'; target: QuadTarget }
   | { kind: 'kick'; deltaBodyRateRadS: Vec3 };
 
 export interface QuadEventAt {
@@ -93,9 +117,9 @@ export interface QuadSim {
   readonly done: boolean;
   // Whether the next tick reads the vehicle held.
   readonly held: boolean;
-  readonly params: FlightParams;
+  readonly params: QuadFlightParams;
   readonly imuParams: ImuParams;
-  readonly target: ControlTarget;
+  readonly target: QuadTarget;
   readonly samples: readonly QuadSample[];
   // Everything applied so far, scheduled or live, in the order it was applied; replaying it as a
   // schedule reproduces the samples.
@@ -133,7 +157,7 @@ export function createQuadSim(scenario: QuadScenario, core: FlightCore, schedule
   let params = frozenParams(scenario.flight);
   let imuParams = frozenImuParams(scenario.imu.params);
   let target = frozenTarget(scenario.target);
-  core.setParams(params);
+  core.setParams(coreParams(params));
   core.reset();
 
   let state: QuadState = {
@@ -154,7 +178,7 @@ export function createQuadSim(scenario: QuadScenario, core: FlightCore, schedule
   const apply = (event: QuadEvent) => {
     if (event.kind === 'params') {
       params = event.flight;
-      core.setParams(params);
+      core.setParams(coreParams(params));
     } else if (event.kind === 'imu') {
       imuParams = event.params;
     } else if (event.kind === 'setpoint') {
@@ -199,7 +223,7 @@ export function createQuadSim(scenario: QuadScenario, core: FlightCore, schedule
       // Held still, the vehicle's specific force is the hand's push against gravity.
       const specific = held ? rotateInverse(state.attitude, { x: 0, y: 0, z: -STANDARD_GRAVITY_MS2 }) : specificForceMS2(state, vehicle);
       const reading = imu.sense({ bodyRateRadS: state.bodyRateRadS, specificForceMS2: specific }, imuParams);
-      const output = core.update(reading, target, controlDtS);
+      const output = quadOutput(core.update(coreSensors(reading), coreTarget(target), controlDtS));
       if (releaseTick === undefined && (output.flags & FLIGHT_FLAG_UNALIGNED) === 0) releaseTick = tick + releaseTicks;
       const sample = { ...state, tS: tick * controlDtS, held, target, imu: reading, output };
       samples.push(sample);
@@ -235,7 +259,7 @@ const vec = (path: string, get: (s: QuadSample) => Vec3) =>
 const quat = (path: string, get: (s: QuadSample) => Quat) =>
   (['w', 'x', 'y', 'z'] as const).map((part) => [`${path}.${part}`, (s: QuadSample) => get(s)[part]] as const);
 const MOTORS = ['motorFrontLeft', 'motorFrontRight', 'motorRearRight', 'motorRearLeft'] as const;
-const pid = (path: string, get: (s: QuadSample) => FlightOutput['rollRatePid']) =>
+const pid = (path: string, get: (s: QuadSample) => QuadOutput['rollRatePid']) =>
   (['p', 'i', 'd', 'out'] as const).map((term) => [`${path}.${term}`, (s: QuadSample) => get(s)[term]] as const);
 
 // Every number a sample holds, by path.
@@ -340,12 +364,67 @@ function frozenCopy(event: QuadEvent): QuadEvent {
   }
 }
 
-function frozenTarget(target: ControlTarget): ControlTarget {
+const NO_FIX = Object.freeze({ latitudeBam: 0, longitudeBam: 0, velocityMS: ZERO });
+
+function coreSensors(reading: ImuReading): SensorFrame {
+  return { gyroRadS: reading.gyroRadS, accelMS2: reading.accelMS2, magUt: ZERO, pressurePa: 0, gps: NO_FIX, fresh: 0 };
+}
+
+function coreTarget(target: QuadTarget): ControlTarget {
+  return { ...target, mode: FLIGHT_MODE_ANGLE, climbRateMS: 0, latitudeBam: 0, longitudeBam: 0, altitudeM: 0, headingRad: 0 };
+}
+
+const NO_PID: PidParams = Object.freeze({ kp: 0, ki: 0, kd: 0, iLimit: 0, outLimit: 0 });
+
+// A compensated gain of 0 turns the acceleration compensation off.
+function coreParams(flight: QuadFlightParams): FlightParams {
+  return {
+    ...flight,
+    attitude: { ...flight.attitude, magKp: 0, magMinHorizontalUt: 0, declinationRad: 0, magOffsetUt: ZERO, magTimeoutS: 0, compensatedKp: 0 },
+    position: { horizontalTauS: 0, verticalTauS: 0, gpsTimeoutS: 0, baroTimeoutS: 0, accelerationCutoffHz: 0 },
+    navigation: {
+      positionKp: 0,
+      velocity: NO_PID,
+      altitudeKp: 0,
+      climb: NO_PID,
+      hoverThrottle: 0,
+      minCollective: 0,
+      maxSpeedMS: 0,
+      maxClimbMS: 0,
+      maxDescentMS: 0,
+      maxDescentAccelerationMS2: 0,
+      maxTiltRad: 0,
+      headingKp: 0,
+      maxYawRateRadS: 0,
+      acceptanceRadiusM: 0,
+    },
+  };
+}
+
+function quadOutput(output: FlightOutput): QuadOutput {
+  const { motorFrontLeft, motorFrontRight, motorRearRight, motorRearLeft, rateSetpointRadS, rollRatePid, pitchRatePid, yawRatePid } = output;
+  const { flags, attitude, gyroBiasRadS } = output;
+  return {
+    motorFrontLeft,
+    motorFrontRight,
+    motorRearRight,
+    motorRearLeft,
+    rateSetpointRadS,
+    rollRatePid,
+    pitchRatePid,
+    yawRatePid,
+    flags,
+    attitude,
+    gyroBiasRadS,
+  };
+}
+
+function frozenTarget(target: QuadTarget): QuadTarget {
   const { rollRad, pitchRad, yawRateRadS, throttle } = target;
   return Object.freeze({ rollRad, pitchRad, yawRateRadS, throttle });
 }
 
-function frozenParams(flight: FlightParams): FlightParams {
+function frozenParams(flight: QuadFlightParams): QuadFlightParams {
   return Object.freeze({
     angleKp: flight.angleKp,
     tiltRateLimitRadS: flight.tiltRateLimitRadS,
@@ -391,7 +470,7 @@ function checkInitial(initial: QuadInitial, what: string) {
 }
 
 // A target that is not finite makes the core fail safe: a scenario asking for one is a mistake.
-function checkTarget(target: ControlTarget, what: string) {
+function checkTarget(target: QuadTarget, what: string) {
   for (const key of ['rollRad', 'pitchRad', 'yawRateRadS', 'throttle'] as const) {
     if (!Number.isFinite(Math.fround(target[key]))) throw new Error(`${what}.${key} must be finite as float32, got ${target[key]}`);
   }
@@ -417,7 +496,7 @@ const PID_KEYS = ['kp', 'ki', 'kd', 'iLimit', 'outLimit'] as const satisfies rea
 
 // The core holds params as float32, where a double past ~3.4e38 is already Infinity. Stricter than
 // the core on the angle loop and the filter, which read a negative limit or cutoff as 0.
-function checkParams(flight: FlightParams, what: string) {
+function checkParams(flight: QuadFlightParams, what: string) {
   for (const key of ['angleKp', 'tiltRateLimitRadS', 'dCutoffHz'] as const) {
     if (!(flight[key] >= 0 && Number.isFinite(Math.fround(flight[key])))) {
       throw new Error(`${what}.${key} must be >= 0 and finite as float32, got ${flight[key]}`);

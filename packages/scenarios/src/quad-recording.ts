@@ -1,8 +1,18 @@
-import type { ControlTarget, FlightCore, FlightOutput, FlightParams, PidOutput, PidParams } from '@dronelab/flight-wasm';
+import type { FlightCore, PidOutput, PidParams } from '@dronelab/flight-wasm';
 import type { QuadMotors, QuadParams } from '@dronelab/physics';
 
 import { array, describe, ESTIMATOR_KEYS, finite, numbers, object, parseEvents, parseFlags, parseImu, parseImuParams, parseReading, XYZ } from './parse';
-import { createQuadSim, QUAD_SAMPLE_FIELDS, type QuadEvent, type QuadEventAt, type QuadSample, type QuadScenario } from './quad';
+import {
+  createQuadSim,
+  QUAD_SAMPLE_FIELDS,
+  type QuadEvent,
+  type QuadEventAt,
+  type QuadFlightParams,
+  type QuadOutput,
+  type QuadSample,
+  type QuadScenario,
+  type QuadTarget,
+} from './quad';
 
 export const QUAD_RECORDING_FORMAT = 'dronelab.quad-run';
 export const QUAD_RECORDING_VERSION = 1;
@@ -90,7 +100,10 @@ const INERT_CORE: FlightCore = {
   update() {
     throw new Error('the inert core is never stepped');
   },
+  loadMission: () => false,
+  nedFromHome: () => null,
   layout: () => [],
+  values: () => [],
 };
 
 // A file of a few hundred bytes can ask for any amount of work, and the app steps a run
@@ -126,7 +139,7 @@ const WXYZ = ['w', 'x', 'y', 'z'] as const;
 const MOTORS = ['motorFrontLeft', 'motorFrontRight', 'motorRearRight', 'motorRearLeft'] as const satisfies readonly (keyof QuadMotors)[];
 const PID_KEYS = ['kp', 'ki', 'kd', 'iLimit', 'outLimit'] as const satisfies readonly (keyof PidParams)[];
 const PID_TERMS = ['p', 'i', 'd', 'out'] as const satisfies readonly (keyof PidOutput)[];
-const TARGET_KEYS = ['rollRad', 'pitchRad', 'yawRateRadS', 'throttle'] as const satisfies readonly (keyof ControlTarget)[];
+const TARGET_KEYS = ['rollRad', 'pitchRad', 'yawRateRadS', 'throttle'] as const satisfies readonly (keyof QuadTarget)[];
 
 // Ranges are left to the sim's own checks.
 function parseScenario(value: unknown, path: string): QuadScenario {
@@ -156,7 +169,7 @@ function parseVehicle(value: unknown, path: string): QuadParams {
   };
 }
 
-function parseFlight(value: unknown, path: string): FlightParams {
+function parseFlight(value: unknown, path: string): QuadFlightParams {
   const flight = object(value, path);
   return {
     ...numbers(flight, path, ['angleKp', 'tiltRateLimitRadS', 'dCutoffHz']),
@@ -200,7 +213,7 @@ function parseSample(value: unknown, path: string): QuadSample {
   };
 }
 
-function parseOutput(value: unknown, path: string): FlightOutput {
+function parseOutput(value: unknown, path: string): QuadOutput {
   const output = object(value, path);
   return {
     ...numbers(output, path, MOTORS),

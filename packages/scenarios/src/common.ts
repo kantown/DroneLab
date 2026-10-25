@@ -1,5 +1,6 @@
-import type { EstimatorParams } from '@dronelab/flight-wasm';
 import { createImu, type Imu, type ImuParams } from '@dronelab/sim-sensors';
+
+import type { ImuEstimatorParams } from './parse';
 
 export function wholeRatio(a: number, b: number, what: string): number {
   const n = Math.round(a / b);
@@ -32,7 +33,7 @@ const ESTIMATOR_BOUNDS = ['kp', 'ki', 'biasLimitRadS', 'alignAccelSpreadMS2', 'a
 
 // Stricter than the core, which reads a window of 0 as 1 and a negative tolerance as never still:
 // a scenario asking for either is a mistake.
-export function checkEstimatorParams(params: EstimatorParams, what: string) {
+export function checkEstimatorParams(params: ImuEstimatorParams, what: string) {
   const samples = params.alignSamples;
   if (!(Number.isInteger(samples) && samples >= 1 && samples <= 0xffffffff)) {
     throw new Error(`${what}.alignSamples must be a whole number in [1, ${0xffffffff}], got ${samples}`);

@@ -2,9 +2,9 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
-import { createFlightCore, type ControlTarget, type FlightCore } from '@dronelab/flight-wasm';
+import { createFlightCore, type FlightCore } from '@dronelab/flight-wasm';
 import { hoverCommand } from '@dronelab/physics';
-import { quadRollRecovery, type QuadScenario } from '@dronelab/scenarios';
+import { quadRollRecovery, type QuadScenario, type QuadTarget } from '@dronelab/scenarios';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -57,7 +57,7 @@ it("shows the run's target in degrees, °/s and a fraction of full thrust, with 
   expect(group.getByLabelText('Throttle')).toBe(field('Throttle'));
 });
 
-it.each<[string, string, ControlTarget]>([
+it.each<[string, string, QuadTarget]>([
   ['Roll', '-20', { ...scenario.target, rollRad: -20 * RAD }],
   ['Pitch', '180', { ...scenario.target, pitchRad: Math.PI }],
   ['Yaw rate', '-720', { ...scenario.target, yawRateRadS: -720 * RAD }],

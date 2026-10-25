@@ -327,3 +327,21 @@ describe('a recorded WASM session', () => {
     expect(replay(forged, await createFlightCore(wasm))).toMatchObject({ matches: false, tick: 3000 });
   });
 });
+
+describe('a file the M3 core recorded', () => {
+  // Noisy, aligned at tick 24 and released at 34, given a setpoint while held, then kicked, retuned
+  // and given a gyro bias, as the build of 904a38a saved it.
+  const file = async () => JSON.parse(await readFile(new URL('./quad-run-v1.json', import.meta.url), 'utf8')) as unknown;
+
+  it('reads back as it was saved', async () => {
+    const exported = await file();
+    const recording = parseQuadRecording(exported);
+    expect(recording).toEqual(exported);
+    expect(recording.events.map((e) => e.event.kind)).toEqual(['setpoint', 'kick', 'params', 'imu']);
+  });
+
+  it('replays to a match through this core', async () => {
+    const recording = parseQuadRecording(await file());
+    expect(replay(recording, await createFlightCore(wasm))).toEqual({ matches: true });
+  });
+});

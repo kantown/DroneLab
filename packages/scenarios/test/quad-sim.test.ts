@@ -1,11 +1,19 @@
-import type { ControlTarget, FlightParams } from '@dronelab/flight-wasm';
 import { rotateInverse, specificForceMS2, STANDARD_GRAVITY_MS2, stepQuad, type QuadMotors, type QuadParams, type QuadState } from '@dronelab/physics';
 import { createImu, idealImuParams, type ImuParams } from '@dronelab/sim-sensors';
 import { describe, expect, it } from 'vitest';
 
-import { createQuadSim, evaluateQuadRun, type QuadEvent, type QuadEventAt, type QuadScenario, type QuadSim } from '../src/index';
+import {
+  createQuadSim,
+  evaluateQuadRun,
+  type QuadEvent,
+  type QuadEventAt,
+  type QuadFlightParams,
+  type QuadScenario,
+  type QuadSim,
+  type QuadTarget,
+} from '../src/index';
 import { badEstimatorParams } from './fixtures';
-import { quadRecordingCore, quadScenario as scenario } from './quad-fixtures';
+import { angleParams, angleTarget, imuFrame, quadOutput, quadRecordingCore, quadScenario as scenario } from './quad-fixtures';
 
 // The fixture runs ticks 0..10; a core aligned from tick a releases the vehicle at tick a + 2.
 const finish = (sim: QuadSim) => {
@@ -15,8 +23,8 @@ const finish = (sim: QuadSim) => {
 const run = (alignedFrom: number, schedule: QuadEventAt[] = [], s: QuadScenario = scenario) =>
   finish(createQuadSim(s, quadRecordingCore(alignedFrom).core, schedule));
 const kick = (x: number, y: number, z: number): QuadEvent => ({ kind: 'kick', deltaBodyRateRadS: { x, y, z } });
-const withFlight = (flight: Partial<FlightParams>): QuadEvent => ({ kind: 'params', flight: { ...scenario.flight, ...flight } });
-const setpoint = (target: Partial<ControlTarget>): QuadEvent => ({ kind: 'setpoint', target: { ...scenario.target, ...target } });
+const withFlight = (flight: Partial<QuadFlightParams>): QuadEvent => ({ kind: 'params', flight: { ...scenario.flight, ...flight } });
+const setpoint = (target: Partial<QuadTarget>): QuadEvent => ({ kind: 'setpoint', target: { ...scenario.target, ...target } });
 const noisy: ImuParams = { ...idealImuParams, gyroSigmaRadS: 0.1, accelSigmaMS2: 0.2 };
 const zero = { x: 0, y: 0, z: 0 };
 
@@ -68,7 +76,7 @@ describe('createQuadSim', () => {
     const rec = quadRecordingCore();
     finish(createQuadSim(scenario, rec.core));
     expect(rec.log.slice(0, 3)).toEqual(['setParams', 'reset', 'update']);
-    expect(rec.params()).toEqual(scenario.flight);
+    expect(rec.params()).toEqual(angleParams(scenario.flight));
     expect(rec.calls.map((c) => c.dt)).toEqual(Array(11).fill(scenario.controlDtS));
   });
 
@@ -157,8 +165,8 @@ describe('createQuadSim', () => {
     const rec = quadRecordingCore();
     const next = { rollRad: -0.2, pitchRad: 0.3, yawRateRadS: -1, throttle: 0.7 };
     const sim = finish(createQuadSim(scenario, rec.core, [{ tick: 3, event: { kind: 'setpoint', target: next } }]));
-    const expected = [...Array<ControlTarget>(3).fill(scenario.target), ...Array<ControlTarget>(8).fill(next)];
-    expect(rec.calls.map((c) => c.target)).toEqual(expected);
+    const expected = [...Array<QuadTarget>(3).fill(scenario.target), ...Array<QuadTarget>(8).fill(next)];
+    expect(rec.calls.map((c) => c.target)).toEqual(expected.map(angleTarget));
     expect(sim.samples.map((s) => s.target)).toEqual(expected);
     expect(sim.target).toEqual(next);
   });
@@ -172,14 +180,19 @@ describe('createQuadSim', () => {
     sim.step();
 
     expect(rec.log).toEqual(['setParams', 'reset', 'update', 'setParams', 'update']);
-    expect(rec.params()).toEqual(tuned.kind === 'params' && tuned.flight);
+    expect(rec.params()).toEqual(tuned.kind === 'params' && angleParams(tuned.flight));
     expect(sim.params.angleKp).toBe(9);
   });
 
   it('gives the controller the IMU reading and nothing else, and keeps it in its sample', () => {
     const rec = quadRecordingCore();
     const sim = finish(createQuadSim({ ...scenario, imu: { seed: 3, params: noisy } }, rec.core));
-    expect(rec.calls.map((c) => c.sensors)).toEqual(sim.samples.map((s) => s.imu));
+    expect(rec.calls.map((c) => c.sensors)).toEqual(sim.samples.map((s) => imuFrame(s.imu)));
+  });
+
+  it('keeps of the core output only what angle mode on the IMU gives', () => {
+    const sim = run(0);
+    expect(sim.samples.at(-1)?.output).toEqual(quadOutput);
   });
 
   it('switches IMU params from the tick of an imu event, drawing on from the same stream', () => {
@@ -431,7 +444,7 @@ describe('createQuadSim', () => {
 
   it('accepts params at their bounds', () => {
     const vehicle: QuadParams = { ...scenario.vehicle, armM: 0, maxThrustN: 0, yawTorquePerThrustM: 0, dragKgS: 0 };
-    const flight: FlightParams = { ...scenario.flight, angleKp: 0, tiltRateLimitRadS: 0, dCutoffHz: 0 };
+    const flight: QuadFlightParams = { ...scenario.flight, angleKp: 0, tiltRateLimitRadS: 0, dCutoffHz: 0 };
     expect(() => createQuadSim({ ...scenario, vehicle, flight, releaseS: scenario.controlDtS }, quadRecordingCore().core)).not.toThrow();
     const negativeGains = { ...scenario.flight.rollRate, kp: -1, ki: -1, kd: -1, iLimit: -1, outLimit: -1 };
     expect(() => createQuadSim(scenario, quadRecordingCore().core).apply(withFlight({ rollRate: negativeGains }))).not.toThrow();

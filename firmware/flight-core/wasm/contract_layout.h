@@ -19,6 +19,12 @@
     offsetof(Quat, x), \
     offsetof(Quat, y), \
     offsetof(Quat, z), \
+    sizeof(GpsFix), \
+    offsetof(GpsFix, latitude_bam), \
+    offsetof(GpsFix, longitude_bam), \
+    offsetof(GpsFix, velocity_m_s.x), \
+    offsetof(GpsFix, velocity_m_s.y), \
+    offsetof(GpsFix, velocity_m_s.z), \
     sizeof(SensorFrame), \
     offsetof(SensorFrame, gyro_rad_s.x), \
     offsetof(SensorFrame, gyro_rad_s.y), \
@@ -26,6 +32,16 @@
     offsetof(SensorFrame, accel_m_s2.x), \
     offsetof(SensorFrame, accel_m_s2.y), \
     offsetof(SensorFrame, accel_m_s2.z), \
+    offsetof(SensorFrame, mag_ut.x), \
+    offsetof(SensorFrame, mag_ut.y), \
+    offsetof(SensorFrame, mag_ut.z), \
+    offsetof(SensorFrame, pressure_pa), \
+    offsetof(SensorFrame, gps.latitude_bam), \
+    offsetof(SensorFrame, gps.longitude_bam), \
+    offsetof(SensorFrame, gps.velocity_m_s.x), \
+    offsetof(SensorFrame, gps.velocity_m_s.y), \
+    offsetof(SensorFrame, gps.velocity_m_s.z), \
+    offsetof(SensorFrame, fresh), \
     sizeof(PidParams), \
     offsetof(PidParams, kp), \
     offsetof(PidParams, ki), \
@@ -40,6 +56,43 @@
     offsetof(EstimatorParams, align_accel_spread_m_s2), \
     offsetof(EstimatorParams, align_gyro_spread_rad_s), \
     offsetof(EstimatorParams, align_timeout_s), \
+    offsetof(EstimatorParams, mag_kp), \
+    offsetof(EstimatorParams, mag_min_horizontal_ut), \
+    offsetof(EstimatorParams, declination_rad), \
+    offsetof(EstimatorParams, mag_offset_ut.x), \
+    offsetof(EstimatorParams, mag_offset_ut.y), \
+    offsetof(EstimatorParams, mag_offset_ut.z), \
+    offsetof(EstimatorParams, mag_timeout_s), \
+    offsetof(EstimatorParams, compensated_kp), \
+    sizeof(PositionParams), \
+    offsetof(PositionParams, horizontal_tau_s), \
+    offsetof(PositionParams, vertical_tau_s), \
+    offsetof(PositionParams, gps_timeout_s), \
+    offsetof(PositionParams, baro_timeout_s), \
+    offsetof(PositionParams, acceleration_cutoff_hz), \
+    sizeof(NavigationParams), \
+    offsetof(NavigationParams, position_kp), \
+    offsetof(NavigationParams, velocity.kp), \
+    offsetof(NavigationParams, velocity.ki), \
+    offsetof(NavigationParams, velocity.kd), \
+    offsetof(NavigationParams, velocity.i_limit), \
+    offsetof(NavigationParams, velocity.out_limit), \
+    offsetof(NavigationParams, altitude_kp), \
+    offsetof(NavigationParams, climb.kp), \
+    offsetof(NavigationParams, climb.ki), \
+    offsetof(NavigationParams, climb.kd), \
+    offsetof(NavigationParams, climb.i_limit), \
+    offsetof(NavigationParams, climb.out_limit), \
+    offsetof(NavigationParams, hover_throttle), \
+    offsetof(NavigationParams, min_collective), \
+    offsetof(NavigationParams, max_speed_m_s), \
+    offsetof(NavigationParams, max_climb_m_s), \
+    offsetof(NavigationParams, max_descent_m_s), \
+    offsetof(NavigationParams, max_descent_acceleration_m_s2), \
+    offsetof(NavigationParams, max_tilt_rad), \
+    offsetof(NavigationParams, heading_kp), \
+    offsetof(NavigationParams, max_yaw_rate_rad_s), \
+    offsetof(NavigationParams, acceptance_radius_m), \
     sizeof(PidOutput), \
     offsetof(PidOutput, p), \
     offsetof(PidOutput, i), \
@@ -50,6 +103,16 @@
     offsetof(ControlTarget, pitch_rad), \
     offsetof(ControlTarget, yaw_rate_rad_s), \
     offsetof(ControlTarget, throttle), \
+    offsetof(ControlTarget, mode), \
+    offsetof(ControlTarget, climb_rate_m_s), \
+    offsetof(ControlTarget, latitude_bam), \
+    offsetof(ControlTarget, longitude_bam), \
+    offsetof(ControlTarget, altitude_m), \
+    offsetof(ControlTarget, heading_rad), \
+    sizeof(Waypoint), \
+    offsetof(Waypoint, latitude_bam), \
+    offsetof(Waypoint, longitude_bam), \
+    offsetof(Waypoint, altitude_m), \
     sizeof(FlightParams), \
     offsetof(FlightParams, angle_kp), \
     offsetof(FlightParams, tilt_rate_limit_rad_s), \
@@ -76,6 +139,41 @@
     offsetof(FlightParams, attitude.align_accel_spread_m_s2), \
     offsetof(FlightParams, attitude.align_gyro_spread_rad_s), \
     offsetof(FlightParams, attitude.align_timeout_s), \
+    offsetof(FlightParams, attitude.mag_kp), \
+    offsetof(FlightParams, attitude.mag_min_horizontal_ut), \
+    offsetof(FlightParams, attitude.declination_rad), \
+    offsetof(FlightParams, attitude.mag_offset_ut.x), \
+    offsetof(FlightParams, attitude.mag_offset_ut.y), \
+    offsetof(FlightParams, attitude.mag_offset_ut.z), \
+    offsetof(FlightParams, attitude.mag_timeout_s), \
+    offsetof(FlightParams, attitude.compensated_kp), \
+    offsetof(FlightParams, position.horizontal_tau_s), \
+    offsetof(FlightParams, position.vertical_tau_s), \
+    offsetof(FlightParams, position.gps_timeout_s), \
+    offsetof(FlightParams, position.baro_timeout_s), \
+    offsetof(FlightParams, position.acceleration_cutoff_hz), \
+    offsetof(FlightParams, navigation.position_kp), \
+    offsetof(FlightParams, navigation.velocity.kp), \
+    offsetof(FlightParams, navigation.velocity.ki), \
+    offsetof(FlightParams, navigation.velocity.kd), \
+    offsetof(FlightParams, navigation.velocity.i_limit), \
+    offsetof(FlightParams, navigation.velocity.out_limit), \
+    offsetof(FlightParams, navigation.altitude_kp), \
+    offsetof(FlightParams, navigation.climb.kp), \
+    offsetof(FlightParams, navigation.climb.ki), \
+    offsetof(FlightParams, navigation.climb.kd), \
+    offsetof(FlightParams, navigation.climb.i_limit), \
+    offsetof(FlightParams, navigation.climb.out_limit), \
+    offsetof(FlightParams, navigation.hover_throttle), \
+    offsetof(FlightParams, navigation.min_collective), \
+    offsetof(FlightParams, navigation.max_speed_m_s), \
+    offsetof(FlightParams, navigation.max_climb_m_s), \
+    offsetof(FlightParams, navigation.max_descent_m_s), \
+    offsetof(FlightParams, navigation.max_descent_acceleration_m_s2), \
+    offsetof(FlightParams, navigation.max_tilt_rad), \
+    offsetof(FlightParams, navigation.heading_kp), \
+    offsetof(FlightParams, navigation.max_yaw_rate_rad_s), \
+    offsetof(FlightParams, navigation.acceptance_radius_m), \
     sizeof(FlightOutput), \
     offsetof(FlightOutput, motor_front_left), \
     offsetof(FlightOutput, motor_front_right), \
@@ -103,6 +201,42 @@
     offsetof(FlightOutput, attitude.z), \
     offsetof(FlightOutput, gyro_bias_rad_s.x), \
     offsetof(FlightOutput, gyro_bias_rad_s.y), \
-    offsetof(FlightOutput, gyro_bias_rad_s.z)
+    offsetof(FlightOutput, gyro_bias_rad_s.z), \
+    offsetof(FlightOutput, position_m.x), \
+    offsetof(FlightOutput, position_m.y), \
+    offsetof(FlightOutput, position_m.z), \
+    offsetof(FlightOutput, velocity_m_s.x), \
+    offsetof(FlightOutput, velocity_m_s.y), \
+    offsetof(FlightOutput, velocity_m_s.z), \
+    offsetof(FlightOutput, home_latitude_bam), \
+    offsetof(FlightOutput, home_longitude_bam), \
+    offsetof(FlightOutput, velocity_setpoint_m_s.x), \
+    offsetof(FlightOutput, velocity_setpoint_m_s.y), \
+    offsetof(FlightOutput, velocity_setpoint_m_s.z), \
+    offsetof(FlightOutput, acceleration_setpoint_m_s2.x), \
+    offsetof(FlightOutput, acceleration_setpoint_m_s2.y), \
+    offsetof(FlightOutput, acceleration_setpoint_m_s2.z), \
+    offsetof(FlightOutput, tilt_target_roll_rad), \
+    offsetof(FlightOutput, tilt_target_pitch_rad), \
+    offsetof(FlightOutput, heading_target_rad), \
+    offsetof(FlightOutput, collective), \
+    offsetof(FlightOutput, mission_index)
+
+/* every flag, then every enum value, then every constant, in schema order:
+   the order of valuesTable() in packages/protocol/src/contract.ts. */
+#define CONTRACT_VALUES \
+    FLIGHT_FLAG_FAILSAFE, \
+    FLIGHT_FLAG_UNALIGNED, \
+    FLIGHT_FLAG_NO_HEADING, \
+    FLIGHT_FLAG_NO_ALTITUDE, \
+    FLIGHT_FLAG_NO_POSITION, \
+    SENSOR_FRESH_MAG, \
+    SENSOR_FRESH_BARO, \
+    SENSOR_FRESH_GPS, \
+    FLIGHT_MODE_ANGLE, \
+    FLIGHT_MODE_ALTITUDE, \
+    FLIGHT_MODE_POSITION, \
+    FLIGHT_MODE_MISSION, \
+    FLIGHT_MISSION_CAPACITY
 
 #endif

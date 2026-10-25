@@ -1,10 +1,9 @@
 import { readFile } from 'node:fs/promises';
 
-import type { EstimatorParams } from '@dronelab/flight-wasm';
 import { idealImuParams, mpu6050ImuParams, type ImuParams } from '@dronelab/sim-sensors';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
-import { parseAxisRecording, type AxisFlightParams, type AxisRecording, type LegacyAxisFlightParams } from '../src/index';
+import { parseAxisRecording, type AxisFlightParams, type AxisRecording, type ImuEstimatorParams, type LegacyAxisFlightParams } from '../src/index';
 import { axisRecording, badEstimatorParams, scenario } from './fixtures';
 
 const json = (recording: AxisRecording): unknown => JSON.parse(JSON.stringify(recording));
@@ -289,7 +288,7 @@ describe('parseAxisRecording', () => {
   );
 
   it('accepts estimator params at their bounds', () => {
-    const edge: EstimatorParams = {
+    const edge: ImuEstimatorParams = {
       kp: 0,
       ki: 0,
       biasLimitRadS: 0,
