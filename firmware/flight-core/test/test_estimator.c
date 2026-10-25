@@ -115,6 +115,20 @@ static void test_alignment_takes_the_window_mean_not_its_last_sample(void) {
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, tilt, roll());
 }
 
+/* The same alternating window, after a first window that moved: still, so it keeps its mean although
+   the timeout has passed, and an outage longer than the timeout loses none of the averaging. */
+static void test_a_still_window_past_the_timeout_still_aligns_to_its_mean(void) {
+    const float tilt = 20.0f * PI_F / 180.0f;
+    const float off = 1.0f * PI_F / 180.0f;
+    params.align_samples = 10;
+    params.align_timeout_s = 15.0f * DT;
+    for (int i = 1; i <= 10; i++) step(vec(i == 5 ? 1.0f : 0.0f, 0.0f, 0.0f), accel_at(tilt));
+    TEST_ASSERT_FALSE(state.aligned);
+    for (int i = 1; i <= 10; i++) step(vec(0.0f, 0.0f, 0.0f), accel_at(i % 2 == 0 ? tilt + off : tilt - off));
+    TEST_ASSERT_TRUE(state.aligned);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, tilt, roll());
+}
+
 static void test_motion_inside_the_window_restarts_it(void) {
     params.align_samples = 10;
     for (int i = 1; i <= 10; i++) step(vec(i == 5 ? 1.0f : 0.0f, 0.0f, 0.0f), accel_at(0.0f));
@@ -131,7 +145,7 @@ static void test_motion_inside_the_window_restarts_it(void) {
     TEST_ASSERT_EQUAL_FLOAT(1.0f, state.attitude.w);
 }
 
-static void test_a_rotation_that_never_settles_aligns_at_the_timeout_then_converges(void) {
+static void test_a_rotation_that_never_settles_aligns_at_the_timeout_to_its_latest_sample(void) {
     /* At 1 rad/s the accelerometer sweeps about 1 m/s^2 over a 0.1 s window, twice its spread limit. */
     const float rate = 1.0f;
     float truth = 0.0f;
@@ -143,9 +157,9 @@ static void test_a_rotation_that_never_settles_aligns_at_the_timeout_then_conver
         TEST_ASSERT_TRUE(t < 1.2f);
     }
     TEST_ASSERT_TRUE(t > 0.99f);
-    /* The window's mean points at its middle sample, half a window behind the latest one. */
-    const float half_window = 0.5f * rate * (float)params.align_samples * DT;
-    TEST_ASSERT_FLOAT_WITHIN(half_window + 0.01f, 0.0f, wrap(roll() - truth));
+    /* The latest sample was read one step before the truth moved on; the window's mean would be half
+       a window, 0.05 rad, behind. */
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, -rate * DT, wrap(roll() - truth));
 
     /* Ten of the loop's 1 s time constants. */
     for (int i = 0; i < 5000; i++) {
@@ -356,15 +370,30 @@ static void test_a_step_that_would_not_be_finite_is_dropped(void) {
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.3f, roll());
 }
 
-static void test_a_window_whose_vectors_cancel_does_not_align_even_past_the_timeout(void) {
-    /* One full turn per window, so the window's accelerometer vectors sum to about zero. */
+/* One full turn per window, so the window's accelerometer vectors sum to about zero. */
+static void turn_a_circle_per_window_until_aligned(void) {
     const float rate = 2.0f * PI_F / ((float)params.align_samples * DT);
     float truth = 0.0f;
-    for (int i = 0; i < 1000; i++) {
+    float t = 0.0f;
+    while (!state.aligned) {
         step(vec(rate, 0.0f, 0.0f), accel_at(truth));
         truth += rate * DT;
+        t += DT;
+        TEST_ASSERT_TRUE(t < 1.2f);
     }
-    TEST_ASSERT_FALSE(state.aligned);
+    TEST_ASSERT_TRUE(t > 0.99f);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, -rate * DT, wrap(roll() - truth));
+}
+
+static void test_a_window_whose_vectors_cancel_aligns_to_its_latest_sample_past_the_timeout(void) {
+    turn_a_circle_per_window_until_aligned();
+}
+
+/* Tolerances this loose pass a full turn as still, but its mean is too short to align to. */
+static void test_a_still_window_with_an_unusable_mean_waits_for_the_timeout(void) {
+    params.align_accel_spread_m_s2 = 100.0f;
+    params.align_gyro_spread_rad_s = 100.0f;
+    turn_a_circle_per_window_until_aligned();
 }
 
 static void test_upside_down_aligns_to_a_half_turn(void) {
@@ -409,8 +438,9 @@ int main(void) {
     RUN_TEST(test_still_and_level_aligns_after_the_window_then_holds_identity);
     RUN_TEST(test_noisy_tilt_aligns_to_the_window_mean_well_inside_one_sample_noise);
     RUN_TEST(test_alignment_takes_the_window_mean_not_its_last_sample);
+    RUN_TEST(test_a_still_window_past_the_timeout_still_aligns_to_its_mean);
     RUN_TEST(test_motion_inside_the_window_restarts_it);
-    RUN_TEST(test_a_rotation_that_never_settles_aligns_at_the_timeout_then_converges);
+    RUN_TEST(test_a_rotation_that_never_settles_aligns_at_the_timeout_to_its_latest_sample);
     RUN_TEST(test_frames_with_an_unusable_vector_still_count_towards_the_timeout);
     RUN_TEST(test_an_unusable_accelerometer_vector_never_counts_towards_the_window);
     RUN_TEST(test_an_unusable_vector_after_alignment_integrates_the_gyro_only);
@@ -423,7 +453,8 @@ int main(void) {
     RUN_TEST(test_accelerometer_noise_in_the_estimate_is_far_below_the_accelerometer_tilt_alone);
     RUN_TEST(test_a_non_finite_input_or_dt_leaves_the_state_untouched);
     RUN_TEST(test_a_step_that_would_not_be_finite_is_dropped);
-    RUN_TEST(test_a_window_whose_vectors_cancel_does_not_align_even_past_the_timeout);
+    RUN_TEST(test_a_window_whose_vectors_cancel_aligns_to_its_latest_sample_past_the_timeout);
+    RUN_TEST(test_a_still_window_with_an_unusable_mean_waits_for_the_timeout);
     RUN_TEST(test_upside_down_aligns_to_a_half_turn);
     RUN_TEST(test_roll_of_an_attitude_is_in_minus_pi_to_pi);
     RUN_TEST(test_reset_clears_the_attitude_bias_and_alignment);

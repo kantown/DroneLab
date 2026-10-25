@@ -5,7 +5,7 @@
 
 #include <stdint.h>
 
-/* A non-finite IMU value, target or dt, or an estimator step that would not be finite: no correction, both motors at base throttle (0 while unaligned), PID untouched. A frame the estimator rejects leaves it untouched too. */
+/* A non-finite IMU value or target, a dt that is not positive and finite, or an estimator step that would not be finite: no correction, both motors at base throttle (0 while unaligned), PID untouched. A frame the estimator rejects leaves it untouched too. */
 #define FLIGHT_FLAG_FAILSAFE (1u << 0)
 
 /* The estimator has not aligned since the reset: both motors 0, no correction. */
@@ -57,7 +57,7 @@ typedef struct {
     float align_accel_spread_m_s2;
     /* Largest max - min of a gyro axis over a window that still counts as still. */
     float align_gyro_spread_rad_s;
-    /* After this long unaligned, the next full window aligns whether still or not. */
+    /* After this long unaligned, the next full window aligns whether still or not, to its latest sample unless still. */
     float align_timeout_s;
 } EstimatorParams;
 

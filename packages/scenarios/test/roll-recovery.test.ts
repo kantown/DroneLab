@@ -114,15 +114,21 @@ it.each([
 });
 
 // The v0 pivot is frictionless and the motors are off until aligned, so the drone keeps turning:
-// the first window is not still, and the estimator aligns on the first full window past its timeout.
-it.each<[string, AxisScenario, AxisEventAt[]]>([
-  ['a 10 deg/s kick at t = 0', rollRecovery, [kickAt(0, 10)]],
-  ['a -15 deg/s initial rate', { ...rollRecovery, initial: { rollRad: 20 * DEG, rollRateRadS: -15 * DEG } }, []],
-])('aligns at the timeout and recovers after %s', async (_, scenario, schedule) => {
+// the first window is not still, and the estimator aligns on the first full window past its timeout,
+// to its latest sample. Aligned to the window's mean instead, it would start half a window behind and
+// learn the gap as gyro bias (9 deg/s after a 100 deg/s kick, failing the run), and past 450 deg/s
+// the mean would be too short to align to at all. Bounds set at about twice the measured bias.
+it.each<[string, number, AxisScenario, AxisEventAt[]]>([
+  ['a 10 deg/s kick at t = 0', 0.05, rollRecovery, [kickAt(0, 10)]],
+  ['a -15 deg/s initial rate', 0.02, { ...rollRecovery, initial: { rollRad: 20 * DEG, rollRateRadS: -15 * DEG } }, []],
+  ['the app default 100 deg/s kick at t = 0', 0.2, rollRecovery, [kickAt(0, 100)]],
+  ['a 3600 deg/s kick at t = 0.2 s, the most the app takes', 3, rollRecovery, [kickAt(0.2, 3600)]],
+])('aligns at the timeout and recovers after %s, learning a false bias under %s deg/s', async (_, maxBiasDegS, scenario, schedule) => {
   const samples = await run(scenario, schedule);
   const { alignSamples, alignTimeoutS } = rollRecovery.flight.attitude;
   expect(alignedFromS(samples)).toBeCloseTo((2 * alignSamples - 1) * rollRecovery.controlDtS, 9);
   expect(alignedFromS(samples)).toBeGreaterThan(alignTimeoutS);
+  expect(Math.max(...samples.map((s) => Math.abs(s.output.gyroBiasRadS.x)))).toBeLessThan(maxBiasDegS * DEG);
   expect(evaluateAxisRun(samples, rollRecovery.criteria)).toEqual({ passed: true, failures: [] });
 });
 

@@ -3,7 +3,7 @@
     {
       "name": "FLIGHT_FLAG_FAILSAFE",
       "bit": 0,
-      "doc": "A non-finite IMU value, target or dt, or an estimator step that would not be finite: no correction, both motors at base throttle (0 while unaligned), PID untouched. A frame the estimator rejects leaves it untouched too."
+      "doc": "A non-finite IMU value or target, a dt that is not positive and finite, or an estimator step that would not be finite: no correction, both motors at base throttle (0 while unaligned), PID untouched. A frame the estimator rejects leaves it untouched too."
     },
     {
       "name": "FLIGHT_FLAG_UNALIGNED",
@@ -76,7 +76,7 @@
         {
           "name": "align_timeout_s",
           "type": "f32",
-          "doc": "After this long unaligned, the next full window aligns whether still or not."
+          "doc": "After this long unaligned, the next full window aligns whether still or not, to its latest sample unless still."
         }
       ]
     },
