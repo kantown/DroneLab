@@ -66,15 +66,26 @@ export function createImu(seed: number): Imu {
   };
 }
 
-// Throws naming the first offending field, prefixed with `what`.
+// MPU-6000/6050 Product Specification rev 3.4: gyro rate noise 0.005 deg/s/sqrt(Hz), accel noise
+// 400 ug/sqrt(Hz), over the 250 Hz bandwidth a 500 Hz controller samples. No bias: that is a fault
+// to inject, not part of the part.
+export const mpu6050ImuParams: ImuParams = Object.freeze({
+  gyroSigmaRadS: 0.005 * Math.sqrt(250) * (Math.PI / 180),
+  accelSigmaMS2: 400e-6 * Math.sqrt(250) * STANDARD_GRAVITY_MS2,
+  gyroBiasRadS: ZERO,
+  accelBiasMS2: ZERO,
+});
+
+// Throws naming the first offending field, prefixed with `what`. Bounded to float32 like the gains,
+// which also keeps every reading finite, so a run can always be exported.
 export function checkImuParams(params: ImuParams, what = 'params') {
   const sigmas = [
     ['gyroSigmaRadS', params.gyroSigmaRadS],
     ['accelSigmaMS2', params.accelSigmaMS2],
   ] as const;
   for (const [key, sigma] of sigmas) {
-    if (!(Number.isFinite(sigma) && sigma >= 0)) {
-      throw new Error(`${what}.${key} must be a finite number >= 0, got ${sigma}`);
+    if (!(Number.isFinite(Math.fround(sigma)) && sigma >= 0)) {
+      throw new Error(`${what}.${key} must be >= 0 and finite as float32, got ${sigma}`);
     }
   }
   const biases = [
@@ -83,8 +94,8 @@ export function checkImuParams(params: ImuParams, what = 'params') {
   ] as const;
   for (const [key, bias] of biases) {
     for (const axis of ['x', 'y', 'z'] as const) {
-      if (!Number.isFinite(bias[axis])) {
-        throw new Error(`${what}.${key}.${axis} must be a finite number, got ${bias[axis]}`);
+      if (!Number.isFinite(Math.fround(bias[axis]))) {
+        throw new Error(`${what}.${key}.${axis} must be finite as float32, got ${bias[axis]}`);
       }
     }
   }

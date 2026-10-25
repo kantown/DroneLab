@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
 import { createFlightCore, type FlightCore } from '@dronelab/flight-wasm';
+import { idealImuParams, mpu6050ImuParams, type ImuParams } from '@dronelab/sim-sensors';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -15,7 +16,7 @@ import {
   type AxisRecording,
   type AxisSample,
 } from '../src/index';
-import { fixedOutput, recordingCore, scenario } from './fixtures';
+import { fixedOutput, levelImu, recordingCore, scenario } from './fixtures';
 
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
 const DEG = Math.PI / 180;
@@ -68,7 +69,7 @@ describe('createAxisRecording', () => {
     const sim = fixtureRun();
     expect(createAxisRecording(scenario, sim)).toEqual({
       format: 'dronelab.axis-run',
-      version: 1,
+      version: 2,
       scenario,
       events: [
         { tick: 1, event: kick(0.1) },
@@ -97,6 +98,7 @@ describe('createAxisRecording', () => {
       rollRad: 0,
       rollRateRadS: 0,
       targetRollRad: 0,
+      imu: levelImu,
       output: { ...fixedOutput, rollPid: { ...fixedOutput.rollPid, d: Number.NEGATIVE_INFINITY } },
     };
     expect(() => createAxisRecording(scenario, { events: [], samples: [sample] })).toThrow(
@@ -119,6 +121,8 @@ describe('parseAxisRecording', () => {
       ['scenario.wind', 3],
       ['events[0].event.gust', 1],
       ['samples[0].output.extra', 2],
+      ['scenario.imu.params.driftRadS', 3],
+      ['samples[0].imu.gyroRadS.w', 4],
     ].reduce((value, [path, extra]) => edit(value, String(path), extra), json(recording));
     const parsed = parseAxisRecording(input);
     expect(parsed).toEqual(recording);
@@ -139,8 +143,8 @@ describe('parseAxisRecording', () => {
   it.each<[string, unknown, string]>([
     ['format', undefined, 'format must be "dronelab.axis-run", got nothing'],
     ['format', 'dronelab.run', 'format must be "dronelab.axis-run", got "dronelab.run"'],
-    ['version', 2, 'version must be 1, got 2'],
-    ['version', '1', 'version must be 1, got "1"'],
+    ['version', 3, 'version must be 1 or 2, got 3'],
+    ['version', '2', 'version must be 1 or 2, got "2"'],
 
     ['scenario', [], 'scenario must be an object, got an array'],
     ['scenario.name', 5, 'scenario.name must be a string, got 5'],
@@ -169,6 +173,13 @@ describe('parseAxisRecording', () => {
     ['scenario.initial', 0.1, 'scenario.initial must be an object, got 0.1'],
     ['scenario.flight.roll', undefined, 'scenario.flight.roll must be an object, got nothing'],
     ['scenario.criteria', null, 'scenario.criteria must be an object, got null'],
+    ['scenario.imu', undefined, 'scenario.imu must be an object, got nothing'],
+    ['scenario.imu.seed', '1', 'scenario.imu.seed must be a finite number, got "1"'],
+    ['scenario.imu.params', null, 'scenario.imu.params must be an object, got null'],
+    ...['gyroSigmaRadS', 'accelSigmaMS2', 'gyroBiasRadS.x', 'gyroBiasRadS.y', 'gyroBiasRadS.z', 'accelBiasMS2.x', 'accelBiasMS2.y', 'accelBiasMS2.z'].map(
+      (field): [string, unknown, string] => [`scenario.imu.params.${field}`, null, `scenario.imu.params.${field} must be a finite number, got null`],
+    ),
+    ['scenario.imu.params.accelBiasMS2', [], 'scenario.imu.params.accelBiasMS2 must be an object, got an array'],
 
     ['events', {}, 'events must be an array, got an object'],
     ['events[0]', 1, 'events[0] must be an object, got 1'],
@@ -179,8 +190,8 @@ describe('parseAxisRecording', () => {
     ['events[1].tick', 0, 'events[1].tick must be a whole tick in [1, 5], got 0'],
     ['events[1].tick', 6, 'events[1].tick must be a whole tick in [1, 5], got 6'],
     ['events[0].event', undefined, 'events[0].event must be an object, got nothing'],
-    ['events[0].event.kind', 'gust', 'events[0].event.kind must be "params" or "disturb", got "gust"'],
-    ['events[0].event.kind', undefined, 'events[0].event.kind must be "params" or "disturb", got nothing'],
+    ['events[0].event.kind', 'gust', 'events[0].event.kind must be "params", "imu" or "disturb", got "gust"'],
+    ['events[0].event.kind', undefined, 'events[0].event.kind must be "params", "imu" or "disturb", got nothing'],
     ['events[0].event.deltaRollRad', null, 'events[0].event.deltaRollRad must be a finite number, got null'],
     ['events[0].event.deltaRollRateRadS', '0', 'events[0].event.deltaRollRateRadS must be a finite number, got "0"'],
     ['events[1].event.flight', undefined, 'events[1].event.flight must be an object, got nothing'],
@@ -193,6 +204,13 @@ describe('parseAxisRecording', () => {
       `samples[2].${field}`,
       null,
       `samples[2].${field} must be a finite number, got null`,
+    ]),
+    ['samples[2].imu', undefined, 'samples[2].imu must be an object, got nothing'],
+    ['samples[2].imu.accelMS2', 1, 'samples[2].imu.accelMS2 must be an object, got 1'],
+    ...['gyroRadS.x', 'gyroRadS.y', 'gyroRadS.z', 'accelMS2.x', 'accelMS2.y', 'accelMS2.z'].map((field): [string, unknown, string] => [
+      `samples[2].imu.${field}`,
+      null,
+      `samples[2].imu.${field} must be a finite number, got null`,
     ]),
     ['samples[2].output', undefined, 'samples[2].output must be an object, got nothing'],
     ['samples[2].output.motorLeft', '0.5', 'samples[2].output.motorLeft must be a finite number, got "0.5"'],
@@ -237,6 +255,40 @@ describe('parseAxisRecording', () => {
     expect(() => parseAxisRecording(tampered(path, value))).toThrow(new Error(message));
   });
 
+  const imuEvent = (params: Record<string, unknown>) => edit(json(recording), 'events[1].event', { kind: 'imu', params });
+
+  it.each<[string, Record<string, unknown>, string]>([
+    ['no params', { gyroSigmaRadS: 0 }, 'events[1].event.params.accelSigmaMS2 must be a finite number, got nothing'],
+    ['a string sigma', { ...idealImuParams, gyroSigmaRadS: '0' }, 'events[1].event.params.gyroSigmaRadS must be a finite number, got "0"'],
+    ['a missing bias axis', { ...idealImuParams, gyroBiasRadS: { x: 0, y: 0 } }, 'events[1].event.params.gyroBiasRadS.z must be a finite number, got nothing'],
+  ])('rejects an imu event with %s', (_, params, message) => {
+    expect(() => parseAxisRecording(imuEvent(params))).toThrow(new Error(message));
+  });
+
+  it('reads an imu event back', () => {
+    const params: ImuParams = { ...mpu6050ImuParams, gyroBiasRadS: { x: 0.1, y: -0.2, z: 0.3 } };
+    expect(parseAxisRecording(imuEvent({ ...params })).events[1]).toEqual({ tick: 2, event: { kind: 'imu', params } });
+  });
+
+  it.each([
+    ['a fractional IMU seed', 'scenario.imu.seed', 1.5, 'scenario: scenario.imu.seed must be a whole number in [0, 4294967295], got 1.5'],
+    [
+      'a negative noise',
+      'scenario.imu.params.gyroSigmaRadS',
+      -1,
+      'scenario: scenario.imu.params.gyroSigmaRadS must be >= 0 and finite as float32, got -1',
+    ],
+    ['a bias past float32', 'scenario.imu.params.accelBiasMS2.y', 1e39, 'scenario: scenario.imu.params.accelBiasMS2.y must be finite as float32, got 1e+39'],
+  ])('rejects a scenario with %s, which the sim would refuse', (_, path, value, message) => {
+    expect(() => parseAxisRecording(tampered(path, value))).toThrow(new Error(message));
+  });
+
+  it('rejects an imu event the sim would refuse on replay', () => {
+    expect(() => parseAxisRecording(imuEvent({ ...idealImuParams, accelSigmaMS2: -1 }))).toThrow(
+      new Error('events[1].params.accelSigmaMS2 must be >= 0 and finite as float32, got -1'),
+    );
+  });
+
   it('rejects an event the sim would refuse on replay, such as a gain that overflows float32', () => {
     expect(() => parseAxisRecording(tampered('events[1].event.flight.roll.kp', 1e39))).toThrow(
       new Error('events[1].flight must be finite as float32'),
@@ -260,6 +312,38 @@ describe('parseAxisRecording', () => {
   });
 });
 
+describe('a version 1 recording', () => {
+  // As M0.1 wrote it: no IMU in the scenario or in the samples.
+  const v1 = () => {
+    const recording = JSON.parse(file);
+    recording.version = 1;
+    delete recording.scenario.imu;
+    for (const sample of recording.samples) delete sample.imu;
+    return recording;
+  };
+
+  it('imports as version 2 of the same run, with the ideal IMU it had', () => {
+    expect(rollRecovery.imu.params).toBe(idealImuParams);
+    expect(parseAxisRecording(v1())).toEqual(parseAxisRecording(JSON.parse(file)));
+  });
+
+  it('replays as before', async () => {
+    expect(replay(parseAxisRecording(v1()), await createFlightCore(wasm))).toEqual({ matches: true });
+  });
+
+  it('rejects an imu event, which a version 1 file cannot have had', () => {
+    const recording = v1();
+    recording.events[1].event = { kind: 'imu', params: mpu6050ImuParams };
+    expect(() => parseAxisRecording(recording)).toThrow(new Error('events[1].event.kind cannot be "imu" in version 1, which had no IMU'));
+  });
+
+  it('ignores an imu a version 1 file cannot have had', () => {
+    const recording = v1();
+    recording.scenario.imu = { seed: 3, params: mpu6050ImuParams };
+    expect(parseAxisRecording(recording).scenario.imu).toEqual({ seed: 0, params: idealImuParams });
+  });
+});
+
 describe('compareAxisSamples', () => {
   const samples = fixtureRun().samples;
   const edited = (tick: number, edit: (s: AxisSample) => void) => {
@@ -278,6 +362,12 @@ describe('compareAxisSamples', () => {
     ['rollRad', (s) => (s.rollRad += 1e-12)],
     ['rollRateRadS', (s) => (s.rollRateRadS += 1)],
     ['targetRollRad', (s) => (s.targetRollRad += 1)],
+    ['imu.gyroRadS.x', (s) => (s.imu.gyroRadS.x += 1)],
+    ['imu.gyroRadS.y', (s) => (s.imu.gyroRadS.y += 1)],
+    ['imu.gyroRadS.z', (s) => (s.imu.gyroRadS.z += 1)],
+    ['imu.accelMS2.x', (s) => (s.imu.accelMS2.x += 1)],
+    ['imu.accelMS2.y', (s) => (s.imu.accelMS2.y += 1)],
+    ['imu.accelMS2.z', (s) => (s.imu.accelMS2.z += 1)],
     ['output.motorLeft', (s) => (s.output.motorLeft += 1)],
     ['output.motorRight', (s) => (s.output.motorRight += 1)],
     ['output.rollPid.p', (s) => (s.output.rollPid.p += 1)],
@@ -338,6 +428,19 @@ describe('replaying a recording', () => {
       const recording = parseAxisRecording(JSON.parse(file));
       expect(replay(recording, await createFlightCore(wasm))).toEqual({ matches: true });
       expect(replay({ ...recording, events: [] }, core)).toMatchObject({ matches: false, tick: tickAt(3) });
+    });
+
+    it('replays a noisy session with a gyro bias switched on mid-run from its JSON file', async () => {
+      const noisy = { ...rollRecovery, imu: { seed: 7, params: mpu6050ImuParams } };
+      const session = createAxisSim(noisy, await createFlightCore(wasm));
+      while (session.tick < tickAt(3)) session.step();
+      session.apply({ kind: 'imu', params: { ...mpu6050ImuParams, gyroBiasRadS: { x: 2 * DEG, y: 0, z: 0 } } });
+      while (!session.done) session.step();
+
+      const recording = parseAxisRecording(JSON.parse(JSON.stringify(createAxisRecording(noisy, session))));
+      expect(replay(recording, await createFlightCore(wasm))).toEqual({ matches: true });
+      expect(replay({ ...recording, events: [] }, core)).toMatchObject({ matches: false, tick: tickAt(3) });
+      expect(replay({ ...recording, scenario: { ...noisy, imu: { ...noisy.imu, seed: 8 } } }, core)).toMatchObject({ matches: false, tick: 0 });
     });
 
     it('catches a tampered sample at its tick', () => {

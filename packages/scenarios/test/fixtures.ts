@@ -1,5 +1,7 @@
 import type { ControlTarget, FlightCore, FlightOutput, FlightParams, SensorFrame } from '@dronelab/flight-wasm';
 
+import { idealImuParams, STANDARD_GRAVITY_MS2, type ImuReading } from '@dronelab/sim-sensors';
+
 import type { AxisScenario } from '../src/index';
 
 export const scenario: AxisScenario = {
@@ -11,8 +13,12 @@ export const scenario: AxisScenario = {
   targetRollRad: 0.05,
   axis: { maxThrustN: 8, armM: 0.12, inertiaKgM2: 0.005 },
   flight: { roll: { kp: 1, ki: 2, kd: 3, iLimit: 4, outLimit: 5 }, baseThrottle: 0.5 },
+  imu: { seed: 0, params: idealImuParams },
   criteria: { settledFromS: 0.005, maxSettledErrorRad: 1 },
 };
+
+// What an ideal IMU reads level and at rest.
+export const levelImu: ImuReading = { gyroRadS: { x: 0, y: 0, z: 0 }, accelMS2: { x: 0, y: 0, z: -STANDARD_GRAVITY_MS2 } };
 
 export const fixedOutput: FlightOutput = {
   motorLeft: 1,

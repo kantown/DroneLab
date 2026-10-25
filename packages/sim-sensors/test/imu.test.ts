@@ -1,7 +1,16 @@
 import type { AxisState } from '@dronelab/physics';
 import { describe, expect, it } from 'vitest';
 
-import { checkImuParams, createImu, createRng, idealImuParams, type ImuParams, type ImuReading } from '../src/index';
+import {
+  checkImuParams,
+  createImu,
+  createRng,
+  idealImuParams,
+  mpu6050ImuParams,
+  STANDARD_GRAVITY_MS2,
+  type ImuParams,
+  type ImuReading,
+} from '../src/index';
 
 const G = 9.80665;
 const DEG = Math.PI / 180;
@@ -116,7 +125,7 @@ describe('createImu', () => {
   it('rejects bad params before drawing, so the stream does not move', () => {
     const imu = createImu(13);
     expect(() => imu.read(state, { ...noisy, accelSigmaMS2: -1 })).toThrow(
-      new Error('params.accelSigmaMS2 must be a finite number >= 0, got -1'),
+      new Error('params.accelSigmaMS2 must be >= 0 and finite as float32, got -1'),
     );
     expect(imu.read(state, noisy)).toEqual(createImu(13).read(state, noisy));
   });
@@ -138,6 +147,16 @@ describe('idealImuParams', () => {
   });
 });
 
+describe('mpu6050ImuParams', () => {
+  it('is the datasheet noise per sample at 500 Hz, without bias, frozen', () => {
+    expect(mpu6050ImuParams.gyroSigmaRadS * (180 / Math.PI)).toBeCloseTo(0.0791, 4);
+    expect(mpu6050ImuParams.accelSigmaMS2 / STANDARD_GRAVITY_MS2).toBeCloseTo(0.00632, 5);
+    expect(mpu6050ImuParams).toMatchObject({ gyroBiasRadS: idealImuParams.gyroBiasRadS, accelBiasMS2: idealImuParams.accelBiasMS2 });
+    expect(Object.isFrozen(mpu6050ImuParams)).toBe(true);
+    expect(() => checkImuParams(mpu6050ImuParams)).not.toThrow();
+  });
+});
+
 describe('checkImuParams', () => {
   it('accepts zero sigma and negative bias', () => {
     expect(() =>
@@ -145,13 +164,14 @@ describe('checkImuParams', () => {
     ).not.toThrow();
   });
 
-  const nonFinite = [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY];
+  // 1e39 is finite as a double but Infinity as float32.
+  const nonFinite = [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 1e39, -1e39];
 
   it.each(
     (['gyroSigmaRadS', 'accelSigmaMS2'] as const).flatMap((key) => [...nonFinite, -0.001].map((value) => [key, value] as const)),
   )('rejects %s = %s', (key, value) => {
     expect(() => checkImuParams({ ...noisy, [key]: value }, 'scenario.imu.params')).toThrow(
-      new Error(`scenario.imu.params.${key} must be a finite number >= 0, got ${value}`),
+      new Error(`scenario.imu.params.${key} must be >= 0 and finite as float32, got ${value}`),
     );
   });
 
@@ -161,7 +181,7 @@ describe('checkImuParams', () => {
     ),
   )('rejects %s.%s = %s', (key, axis, value) => {
     expect(() => checkImuParams({ ...noisy, [key]: { ...noisy[key], [axis]: value } }, 'scenario.imu.params')).toThrow(
-      new Error(`scenario.imu.params.${key}.${axis} must be a finite number, got ${value}`),
+      new Error(`scenario.imu.params.${key}.${axis} must be finite as float32, got ${value}`),
     );
   });
 });

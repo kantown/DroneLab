@@ -3,7 +3,7 @@ import { stepAxis } from '@dronelab/physics';
 import { describe, expect, it } from 'vitest';
 
 import { evaluateAxisRun, runAxisScenario, type AxisSample } from '../src/index';
-import { fixedOutput, recordingCore, scenario } from './fixtures';
+import { fixedOutput, levelImu, recordingCore, scenario } from './fixtures';
 
 describe('runAxisScenario', () => {
   it('sets params and resets before the first update', () => {
@@ -74,6 +74,7 @@ describe('evaluateAxisRun', () => {
     rollRad,
     rollRateRadS: 0,
     targetRollRad: 0,
+    imu: levelImu,
     ...more,
     output: { ...fixedOutput, motorLeft: 0.5, motorRight: 0.5, ...output },
   });

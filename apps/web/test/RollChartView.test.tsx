@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 
 import { RollChartView, type RollChartProps } from '../src/RollChart';
+import { levelImu } from './samples';
 
 const DEG = Math.PI / 180;
 const output = { motorLeft: 0.5, motorRight: 0.5, rollPid: { p: 0, i: 0, d: 0, out: 0 }, flags: 0 };
@@ -11,6 +12,7 @@ const samples: AxisSample[] = [0, 1, 2, 3, 4].map((k) => ({
   rollRad: (20 - 5 * k) * DEG,
   rollRateRadS: 0,
   targetRollRad: 0,
+  imu: levelImu,
   output,
 }));
 

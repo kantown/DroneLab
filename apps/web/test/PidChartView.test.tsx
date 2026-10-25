@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 
 import { PidChartView } from '../src/PidChart';
+import { levelImu } from './samples';
 
 const DURATION_S = 4;
 const CONTROL_DT_S = 0.5;
@@ -13,6 +14,7 @@ const samples: AxisSample[] = [0, 1, 2, 3, 4].map((k) => ({
   rollRad: 0,
   rollRateRadS: 0,
   targetRollRad: 0,
+  imu: levelImu,
   output: { motorLeft: 0.5, motorRight: 0.5, rollPid: { p: -0.1 * k, i: 0.01 * k, d: 0.02, out: 0 }, flags: 0 },
 }));
 const retune = (tick: number, kp: number): AxisEventAt => ({
@@ -118,6 +120,7 @@ it('draws a run as long as a recording may hold, with more values than a call ta
     rollRad: 0,
     rollRateRadS: 0,
     targetRollRad: 0,
+    imu: levelImu,
     output: { motorLeft: 0.5, motorRight: 0.5, rollPid: { p: -k / (n - 1), i: 0, d: 0, out: 0 }, flags: 0 },
   }));
   expect(render({ data })).toContain('>-1<');
