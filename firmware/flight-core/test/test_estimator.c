@@ -21,12 +21,10 @@ static const EstimatorParams defaults = {
 
 static EstimatorParams params;
 static EstimatorState state;
-static EstimatorBiasSeeding seeding;
 static uint32_t rng;
 
 void setUp(void) {
     params = defaults;
-    seeding = ESTIMATOR_NO_BIAS_SEED;
     estimator_reset(&state);
     rng = 2463534242u;
 }
@@ -47,11 +45,13 @@ static Vec3 vec(float x, float y, float z) {
 /* Sensors are read at the start of the step, as the sim reads the IMU before the controller runs, so
    afterwards the estimate stands for the truth one step on. */
 static EstimatorStatus step(Vec3 gyro, Vec3 accel) {
-    return estimator_update(&state, &params, &gyro, &accel, DT, seeding);
+    return estimator_update(&state, &params, &gyro, &accel, DT);
 }
 
+/* Roll of the estimate, ZYX convention, in (-pi, pi]. */
 static float roll(void) {
-    return estimator_roll_rad(&state.attitude);
+    const Quat *q = &state.attitude;
+    return atan2f(2.0f * (q->w * q->x + q->y * q->z), 1.0f - 2.0f * (q->x * q->x + q->y * q->y));
 }
 
 static float wrap(float angle) {
@@ -300,7 +300,6 @@ static void test_the_bias_estimate_never_passes_its_limit(void) {
 static const Vec3 still_bias = {0.01f, -0.02f, 0.03f};
 
 static void test_seeding_a_still_window_sets_the_bias_to_its_mean_gyro_on_all_three_axes(void) {
-    seeding = ESTIMATOR_SEED_BIAS;
     params.align_samples = 10;
     /* Alternating 0.004 rad/s either side of the bias: the mean is the bias, the last sample is not. */
     for (int i = 1; i <= 10; i++) {
@@ -318,7 +317,6 @@ static void test_seeding_a_still_window_sets_the_bias_to_its_mean_gyro_on_all_th
 }
 
 static void test_seeding_a_still_window_past_the_timeout_seeds_it_too(void) {
-    seeding = ESTIMATOR_SEED_BIAS;
     params.align_samples = 10;
     params.align_timeout_s = 15.0f * DT;
     for (int i = 1; i <= 10; i++) step(vec(i == 5 ? 1.0f : 0.0f, 0.0f, 0.0f), accel_at(0.0f));
@@ -331,7 +329,6 @@ static void test_seeding_a_still_window_past_the_timeout_seeds_it_too(void) {
 }
 
 static void test_seeding_a_window_that_aligns_to_its_latest_sample_seeds_nothing(void) {
-    seeding = ESTIMATOR_SEED_BIAS;
     params.align_samples = 10;
     params.align_timeout_s = 5.0f * DT;
     /* A gyro x jumping between 0 and 0.2 rad/s, wider than the spread allows: never still, so the
@@ -344,7 +341,6 @@ static void test_seeding_a_window_that_aligns_to_its_latest_sample_seeds_nothing
 }
 
 static void test_seeding_stays_within_the_bias_limit_and_a_nan_or_negative_limit_seeds_nothing(void) {
-    seeding = ESTIMATOR_SEED_BIAS;
     params.align_samples = 10;
     params.align_gyro_spread_rad_s = 1.0f;
     params.bias_limit_rad_s = 0.1f;
@@ -367,7 +363,6 @@ static void test_seeding_stays_within_the_bias_limit_and_a_nan_or_negative_limit
 }
 
 static void test_seeding_a_window_whose_gyro_sum_overflows_seeds_nothing(void) {
-    seeding = ESTIMATOR_SEED_BIAS;
     params.align_samples = 2;
     params.align_gyro_spread_rad_s = INFINITY;
     params.bias_limit_rad_s = INFINITY;
@@ -377,17 +372,7 @@ static void test_seeding_a_window_whose_gyro_sum_overflows_seeds_nothing(void) {
     TEST_ASSERT_EQUAL_FLOAT(0.0f, state.gyro_bias_rad_s.x);
 }
 
-static void test_without_seeding_a_still_window_leaves_the_bias_at_zero(void) {
-    params.align_samples = 10;
-    for (int i = 0; i < 10; i++) step(still_bias, accel_at(0.0f));
-    TEST_ASSERT_TRUE(state.aligned);
-    TEST_ASSERT_EQUAL_FLOAT(0.0f, state.gyro_bias_rad_s.x);
-    TEST_ASSERT_EQUAL_FLOAT(0.0f, state.gyro_bias_rad_s.y);
-    TEST_ASSERT_EQUAL_FLOAT(0.0f, state.gyro_bias_rad_s.z);
-}
-
 static void test_a_new_window_sums_the_gyro_afresh(void) {
-    seeding = ESTIMATOR_SEED_BIAS;
     params.align_samples = 10;
     for (int i = 1; i <= 10; i++) step(vec(i == 5 ? 1.0f : 0.0f, 0.0f, 0.0f), accel_at(0.0f));
     TEST_ASSERT_FALSE(state.aligned);
@@ -426,11 +411,11 @@ static void test_a_non_finite_input_or_dt_leaves_the_state_untouched(void) {
     const Vec3 good_accel = accel_at(0.3f);
     const Vec3 bad_gyro = vec(NAN, 0.0f, 0.0f);
     const Vec3 bad_accel = vec(0.0f, 0.0f, -INFINITY);
-    TEST_ASSERT_EQUAL_INT(ESTIMATOR_REJECTED, estimator_update(&state, &params, &bad_gyro, &good_accel, DT, seeding));
-    TEST_ASSERT_EQUAL_INT(ESTIMATOR_REJECTED, estimator_update(&state, &params, &good_gyro, &bad_accel, DT, seeding));
+    TEST_ASSERT_EQUAL_INT(ESTIMATOR_REJECTED, estimator_update(&state, &params, &bad_gyro, &good_accel, DT));
+    TEST_ASSERT_EQUAL_INT(ESTIMATOR_REJECTED, estimator_update(&state, &params, &good_gyro, &bad_accel, DT));
     const float bad_dts[] = {NAN, INFINITY, 0.0f, -DT};
     for (size_t i = 0; i < 4; i++) {
-        TEST_ASSERT_EQUAL_INT(ESTIMATOR_REJECTED, estimator_update(&state, &params, &good_gyro, &good_accel, bad_dts[i], seeding));
+        TEST_ASSERT_EQUAL_INT(ESTIMATOR_REJECTED, estimator_update(&state, &params, &good_gyro, &good_accel, bad_dts[i]));
     }
     TEST_ASSERT_EQUAL_MEMORY(&before, &state, sizeof state);
 
@@ -440,9 +425,9 @@ static void test_a_non_finite_input_or_dt_leaves_the_state_untouched(void) {
     estimator_reset(&state);
     step(vec(0.0f, 0.0f, 0.0f), accel_at(0.0f));
     memcpy(&before, &state, sizeof state);
-    TEST_ASSERT_EQUAL_INT(ESTIMATOR_REJECTED, estimator_update(&state, &params, &bad_gyro, &good_accel, DT, seeding));
+    TEST_ASSERT_EQUAL_INT(ESTIMATOR_REJECTED, estimator_update(&state, &params, &bad_gyro, &good_accel, DT));
     for (size_t i = 0; i < 4; i++) {
-        TEST_ASSERT_EQUAL_INT(ESTIMATOR_REJECTED, estimator_update(&state, &params, &good_gyro, &good_accel, bad_dts[i], seeding));
+        TEST_ASSERT_EQUAL_INT(ESTIMATOR_REJECTED, estimator_update(&state, &params, &good_gyro, &good_accel, bad_dts[i]));
     }
     TEST_ASSERT_EQUAL_MEMORY(&before, &state, sizeof state);
 }
@@ -512,17 +497,6 @@ static void test_upside_down_aligns_to_a_half_turn(void) {
     TEST_ASSERT_FLOAT_WITHIN(1e-3f, -near, roll());
 }
 
-static void test_roll_of_an_attitude_is_in_minus_pi_to_pi(void) {
-    const float angles[] = {0.0f, 0.3f, -1.2f, 3.0f, -3.0f};
-    for (size_t i = 0; i < 5; i++) {
-        Quat q = {cosf(0.5f * angles[i]), sinf(0.5f * angles[i]), 0.0f, 0.0f};
-        TEST_ASSERT_FLOAT_WITHIN(1e-5f, angles[i], estimator_roll_rad(&q));
-    }
-    /* A full turn and a bit wraps back to the bit. */
-    Quat q = {cosf(0.5f * (2.0f * PI_F + 0.2f)), sinf(0.5f * (2.0f * PI_F + 0.2f)), 0.0f, 0.0f};
-    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.2f, estimator_roll_rad(&q));
-}
-
 static void test_reset_clears_the_attitude_bias_and_alignment(void) {
     align_still(0.3f);
     for (int i = 0; i < 1000; i++) step(vec(0.05f, 0.0f, 0.0f), accel_at(0.3f));
@@ -556,7 +530,6 @@ int main(void) {
     RUN_TEST(test_seeding_a_window_that_aligns_to_its_latest_sample_seeds_nothing);
     RUN_TEST(test_seeding_stays_within_the_bias_limit_and_a_nan_or_negative_limit_seeds_nothing);
     RUN_TEST(test_seeding_a_window_whose_gyro_sum_overflows_seeds_nothing);
-    RUN_TEST(test_without_seeding_a_still_window_leaves_the_bias_at_zero);
     RUN_TEST(test_a_new_window_sums_the_gyro_afresh);
     RUN_TEST(test_accelerometer_noise_in_the_estimate_is_far_below_the_accelerometer_tilt_alone);
     RUN_TEST(test_a_non_finite_input_or_dt_leaves_the_state_untouched);
@@ -564,7 +537,6 @@ int main(void) {
     RUN_TEST(test_a_window_whose_vectors_cancel_aligns_to_its_latest_sample_past_the_timeout);
     RUN_TEST(test_a_still_window_with_an_unusable_mean_waits_for_the_timeout);
     RUN_TEST(test_upside_down_aligns_to_a_half_turn);
-    RUN_TEST(test_roll_of_an_attitude_is_in_minus_pi_to_pi);
     RUN_TEST(test_reset_clears_the_attitude_bias_and_alignment);
     return UNITY_END();
 }

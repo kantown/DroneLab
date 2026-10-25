@@ -150,7 +150,7 @@ FlightOutput flight_update(FlightState *state, const FlightParams *params, const
     FlightOutput out = {0};
 
     EstimatorStatus status = estimator_update(&state->attitude, &params->attitude, &sensors->gyro_rad_s,
-                                              &sensors->accel_m_s2, dt, ESTIMATOR_SEED_BIAS);
+                                              &sensors->accel_m_s2, dt);
     out.attitude = state->attitude.attitude;
     out.gyro_bias_rad_s = state->attitude.gyro_bias_rad_s;
 

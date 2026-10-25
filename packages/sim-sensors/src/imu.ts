@@ -1,4 +1,4 @@
-import { STANDARD_GRAVITY_MS2, type AxisState, type Vec3 } from '@dronelab/physics';
+import { STANDARD_GRAVITY_MS2, type Vec3 } from '@dronelab/physics';
 
 import { createRng } from './rng';
 
@@ -28,8 +28,6 @@ export interface ImuReading {
 export interface Imu {
   // Params come with each reading so that they can change mid-run without reseeding.
   sense(input: ImuInput, params: ImuParams): ImuReading;
-  // The single-axis pivot through `sense`, on the same stream.
-  read(state: AxisState, params: ImuParams): ImuReading;
 }
 
 const ZERO: Vec3 = Object.freeze({ x: 0, y: 0, z: 0 });
@@ -50,27 +48,13 @@ export function createImu(seed: number): Imu {
     z: ideal.z + bias.z + sigma * rng.normal(),
   });
 
-  const sense = (input: ImuInput, params: ImuParams): ImuReading => {
-    // Before any draw, so a rejected reading leaves the stream where it was.
-    checkImuParams(params);
-    const gyroRadS = sensed(input.bodyRateRadS, params.gyroBiasRadS, params.gyroSigmaRadS);
-    const accelMS2 = sensed(input.specificForceMS2, params.accelBiasMS2, params.accelSigmaMS2);
-    return { gyroRadS, accelMS2 };
-  };
-
   return {
-    sense,
-    // The IMU sits at the centre of mass on the v0 fixed pivot (M1 Decisions), which never
-    // accelerates, so the specific force is (0, 0, -g) in NED rotated into the body by the roll.
-    read(state, params) {
-      const g = STANDARD_GRAVITY_MS2;
-      return sense(
-        {
-          bodyRateRadS: { x: state.rollRateRadS, y: 0, z: 0 },
-          specificForceMS2: { x: 0, y: -g * Math.sin(state.rollRad), z: -g * Math.cos(state.rollRad) },
-        },
-        params,
-      );
+    sense(input, params) {
+      // Before any draw, so a rejected reading leaves the stream where it was.
+      checkImuParams(params);
+      const gyroRadS = sensed(input.bodyRateRadS, params.gyroBiasRadS, params.gyroSigmaRadS);
+      const accelMS2 = sensed(input.specificForceMS2, params.accelBiasMS2, params.accelSigmaMS2);
+      return { gyroRadS, accelMS2 };
     },
   };
 }

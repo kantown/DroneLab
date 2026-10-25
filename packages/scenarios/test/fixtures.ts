@@ -1,8 +1,7 @@
-import type { AxisControlTarget, AxisFlightCore, AxisFlightOutput, AxisFlightParams, EstimatorParams, SensorFrame } from '@dronelab/flight-wasm';
-
+import type { EstimatorParams } from '@dronelab/flight-wasm';
 import { idealImuParams, STANDARD_GRAVITY_MS2, type ImuReading } from '@dronelab/sim-sensors';
 
-import type { AxisScenario } from '../src/index';
+import type { AxisEventAt, AxisFlightOutput, AxisRecording, AxisSample, AxisScenario } from '../src/index';
 
 export const scenario: AxisScenario = {
   name: 'test',
@@ -41,26 +40,28 @@ export const fixedOutput: AxisFlightOutput = {
   gyroBiasRadS: { x: 0, y: 0, z: 0 },
 };
 
-export function recordingCore() {
-  const log: string[] = [];
-  const calls: { sensors: SensorFrame; target: AxisControlTarget; dt: number }[] = [];
-  let params: AxisFlightParams | undefined;
-  const core: AxisFlightCore = {
-    setParams(p) {
-      log.push('setParams');
-      params = p;
-    },
-    reset() {
-      log.push('reset');
-    },
-    update(sensors, target, dt) {
-      log.push('update');
-      calls.push({ sensors: { ...sensors }, target: { ...target }, dt });
-      return fixedOutput;
-    },
-    layout: () => [],
-  };
-  return { core, log, calls, params: () => params };
+// Six ticks of the scenario, kicked at tick 1 and retuned at tick 2, as a version 3 file holds them:
+// each sample at its tick's time, with what an ideal IMU read of its state there. Through JSON, so
+// that no two paths share an object, as none do in a file.
+export function axisRecording(): AxisRecording {
+  const events: AxisEventAt[] = [
+    { tick: 1, event: { kind: 'disturb', deltaRollRateRadS: 0.1 } },
+    { tick: 2, event: { kind: 'params', flight: { ...scenario.flight, roll: { ...scenario.flight.roll, kp: 9 } } } },
+  ];
+  const samples = Array.from({ length: 6 }, (_, tick): AxisSample => {
+    const rollRad = 0.1 - 0.01 * tick;
+    const rollRateRadS = -0.5 + 0.2 * tick;
+    const g = STANDARD_GRAVITY_MS2;
+    return {
+      tS: tick * scenario.controlDtS,
+      rollRad,
+      rollRateRadS,
+      targetRollRad: scenario.targetRollRad,
+      imu: { gyroRadS: { x: rollRateRadS, y: 0, z: 0 }, accelMS2: { x: 0, y: -g * Math.sin(rollRad), z: -g * Math.cos(rollRad) } },
+      output: { ...fixedOutput, rollPid: { p: -0.1 * (tick + 1), i: 0.01 * tick, d: 0.5, out: 0.2 } },
+    };
+  });
+  return JSON.parse(JSON.stringify({ format: 'dronelab.axis-run', version: 3, scenario, events, samples }));
 }
 
 export const badEstimatorParams: [string, Partial<EstimatorParams>, RegExp][] = [

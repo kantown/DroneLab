@@ -2,14 +2,11 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
-import { createAxisFlightCore, createFlightCore } from '@dronelab/flight-wasm';
+import { createFlightCore } from '@dronelab/flight-wasm';
 import {
-  createAxisRecording,
-  createAxisSim,
   createQuadRecording,
   createQuadSim,
   quadRollRecovery,
-  rollRecovery,
   type AxisEventAt,
   type AxisScenario,
   type QuadEventAt,
@@ -20,6 +17,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { App } from '../src/App';
+import { axisRecording, rollRecovery } from './axis-runs';
 import { fakeFrames } from './frames';
 
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
@@ -79,12 +77,9 @@ async function quadFile(schedule: QuadEventAt[], scenario: QuadScenario = quadRo
   return JSON.stringify(createQuadRecording(scenario, sim));
 }
 
-// A single-axis run as the page recorded it before the quad: version 3.
-async function axisFile(schedule: AxisEventAt[], scenario: AxisScenario = rollRecovery) {
-  const sim = createAxisSim(scenario, await createAxisFlightCore(wasm), schedule);
-  while (!sim.done) sim.step();
-  return JSON.parse(JSON.stringify(createAxisRecording(scenario, sim)));
-}
+// A single-axis run as the page recorded it before the quad: version 3, loose as JSON.parse gives it
+// so that a test can break it.
+const axisFile = (schedule: AxisEventAt[], scenario?: AxisScenario): ReturnType<typeof JSON.parse> => axisRecording(schedule, scenario);
 
 // The run as M1 wrote it, before the estimator: none of its params or output, and a kick that could
 // also step the roll.

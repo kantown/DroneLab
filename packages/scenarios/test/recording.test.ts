@@ -1,64 +1,13 @@
 import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 
-import { createAxisFlightCore, type AxisFlightCore, type AxisFlightParams } from '@dronelab/flight-wasm';
+import type { EstimatorParams } from '@dronelab/flight-wasm';
 import { idealImuParams, mpu6050ImuParams, type ImuParams } from '@dronelab/sim-sensors';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
-import {
-  compareAxisSamples,
-  createAxisRecording,
-  createAxisSim,
-  isReplayable,
-  parseAxisRecording,
-  rollRecovery,
-  runAxisScenario,
-  type AxisEvent,
-  type AxisRecording,
-  type AxisSample,
-  type LegacyAxisFlightParams,
-} from '../src/index';
-import { fixedOutput, levelImu, recordingCore, scenario } from './fixtures';
-
-const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
-const DEG = Math.PI / 180;
-
-const kick = (deltaRollRateRadS: number): AxisEvent => ({ kind: 'disturb', deltaRollRateRadS });
-const withKp = (kp: number): AxisEvent => ({ kind: 'params', flight: { ...scenario.flight, roll: { ...scenario.flight.roll, kp } } });
-
-// The fixture runs ticks 0..5; kicked at tick 1 and retuned at tick 2.
-function fixtureRun() {
-  const sim = createAxisSim(scenario, recordingCore().core);
-  sim.step();
-  sim.apply(kick(0.1));
-  sim.step();
-  sim.apply(withKp(9));
-  while (!sim.done) sim.step();
-  return sim;
-}
+import { parseAxisRecording, type AxisFlightParams, type AxisRecording, type LegacyAxisFlightParams } from '../src/index';
+import { axisRecording, badEstimatorParams, scenario } from './fixtures';
 
 const json = (recording: AxisRecording): unknown => JSON.parse(JSON.stringify(recording));
-
-// What the app does with an import: run the recorded scenario and events, compare with the samples.
-const replay = (recording: AxisRecording, core: AxisFlightCore) =>
-  compareAxisSamples(recording.samples, runAxisScenario(recording.scenario, core, recording.events));
-
-function parseReplayable(input: unknown): AxisRecording {
-  const recording = parseAxisRecording(input);
-  if (!isReplayable(recording)) throw new Error(`version ${recording.version} is not replayable`);
-  return recording;
-}
-
-// A live WASM session kicked at 3 s and retuned at 3.5 s, saved as a file.
-const core = await createAxisFlightCore(wasm);
-const tickAt = (tS: number) => Math.round(tS / rollRecovery.controlDtS);
-const live = createAxisSim(rollRecovery, core);
-while (live.tick < tickAt(3)) live.step();
-live.apply({ kind: 'disturb', deltaRollRateRadS: 100 * DEG });
-while (live.tick < tickAt(3.5)) live.step();
-live.apply({ kind: 'params', flight: { ...rollRecovery.flight, roll: { ...rollRecovery.flight.roll, ki: 0.5 } } });
-while (!live.done) live.step();
-const file = JSON.stringify(createAxisRecording(rollRecovery, live));
 
 // A copy with `a.b[0].c` set to `value`; undefined deletes the key.
 function edit(source: unknown, path: string, value: unknown): unknown {
@@ -103,51 +52,6 @@ function legacyFile(source: AxisRecording, version: 1 | 2): unknown {
   for (const i of v2.samples.keys()) v1 = edit(v1, `samples[${i}].imu`, undefined);
   return v1;
 }
-
-describe('createAxisRecording', () => {
-  it('holds the scenario, every applied event and every sample, tagged with the format', () => {
-    const sim = fixtureRun();
-    expect(createAxisRecording(scenario, sim)).toEqual({
-      format: 'dronelab.axis-run',
-      version: 3,
-      scenario,
-      events: [
-        { tick: 1, event: kick(0.1) },
-        { tick: 2, event: withKp(9) },
-      ],
-      samples: sim.samples,
-    });
-  });
-
-  it('is a copy that later edits to the scenario and the run do not reach', () => {
-    const source = structuredClone(scenario);
-    const sim = createAxisSim(source, recordingCore().core);
-    while (!sim.done) sim.step();
-    const samples = structuredClone([...sim.samples]);
-    const recording = createAxisRecording(source, { events: sim.events, samples });
-
-    samples[0]!.rollRad = 7;
-    samples.pop();
-    source.flight.roll.kp = 7;
-    source.initial.rollRad = 7;
-    expect(recording.samples).toEqual(sim.samples);
-    expect(recording.scenario).toEqual(scenario);
-  });
-
-  it('refuses a run holding a value JSON would write as null', () => {
-    const sample: AxisSample = {
-      tS: 0,
-      rollRad: 0,
-      rollRateRadS: 0,
-      targetRollRad: 0,
-      imu: levelImu,
-      output: { ...fixedOutput, rollPid: { ...fixedOutput.rollPid, d: Number.NEGATIVE_INFINITY } },
-    };
-    expect(() => createAxisRecording(scenario, { events: [], samples: [sample] })).toThrow(
-      new Error('samples[0].output.rollPid.d must be a finite number, got -Infinity'),
-    );
-  });
-});
 
 // Each one tampers with one path of a valid recording.
 const PATH_ERRORS: [string, unknown, string][] = [
@@ -254,15 +158,11 @@ const PATH_ERRORS: [string, unknown, string][] = [
 ];
 
 describe('parseAxisRecording', () => {
-  const recording = createAxisRecording(scenario, fixtureRun());
+  const recording = axisRecording();
   const tampered = (path: string, value: unknown) => edit(json(recording), path, value);
 
   it('reads back exactly what was written', () => {
     expect(parseAxisRecording(json(recording))).toEqual(recording);
-  });
-
-  it('marks a version 3 file replayable', () => {
-    expect(isReplayable(parseAxisRecording(json(recording)))).toBe(true);
   });
 
   it('keeps only the known fields', () => {
@@ -295,11 +195,22 @@ describe('parseAxisRecording', () => {
   });
 
   it.each([
-    ['durationS', 0.011, /^scenario: durationS \/ controlDtS must be a whole number/],
-    ['controlDtS', 0.0021, /^scenario: controlDtS \/ physicsDtS must be a whole number/],
-  ])('rejects a scenario whose %s the sim would refuse', (field, value, message) => {
-    expect(() => parseAxisRecording(tampered(`scenario.${field}`, value))).toThrow(message);
+    ['durationS', 0.011, 'scenario: durationS / controlDtS must be a whole number, got 5.5'],
+    ['durationS', 0, 'scenario: durationS / controlDtS must be a whole number, got 0'],
+    ['durationS', -0.01, 'scenario: durationS / controlDtS must be a whole number, got -5'],
+    ['controlDtS', 0.0021, `scenario: controlDtS / physicsDtS must be a whole number, got ${0.0021 / 0.0005}`],
+    ['physicsDtS', 0, 'scenario: controlDtS / physicsDtS must be a whole number, got Infinity'],
+  ])('rejects a scenario whose %s = %s the sim refused', (field, value, message) => {
+    expect(() => parseAxisRecording(tampered(`scenario.${field}`, value))).toThrow(new Error(message));
   });
+
+  it.each(['roll.kp', 'roll.ki', 'roll.kd', 'roll.iLimit', 'roll.outLimit', 'baseThrottle'])(
+    'rejects a %s past float32, which the core held, in the scenario or an event',
+    (field) => {
+      expect(() => parseAxisRecording(tampered(`scenario.flight.${field}`, 1e39))).toThrow(new Error('scenario: scenario.flight must be finite as float32'));
+      expect(() => parseAxisRecording(tampered(`events[1].event.flight.${field}`, -1e39))).toThrow(new Error('events[1].flight must be finite as float32'));
+    },
+  );
 
   it.each([
     ['50 million ticks', 'scenario.durationS', 1e5, 'scenario.durationS / scenario.controlDtS must be at most 300000, got 50000000'],
@@ -344,7 +255,7 @@ describe('parseAxisRecording', () => {
       'scenario: scenario.imu.params.gyroSigmaRadS must be >= 0 and finite as float32, got -1',
     ],
     ['a bias past float32', 'scenario.imu.params.accelBiasMS2.y', 1e39, 'scenario: scenario.imu.params.accelBiasMS2.y must be finite as float32, got 1e+39'],
-  ])('rejects a scenario with %s, which the sim would refuse', (_, path, value, message) => {
+  ])('rejects a scenario with %s, which the sim refused', (_, path, value, message) => {
     expect(() => parseAxisRecording(tampered(path, value))).toThrow(new Error(message));
   });
 
@@ -364,13 +275,40 @@ describe('parseAxisRecording', () => {
     );
   });
 
-  it('rejects an imu event the sim would refuse on replay', () => {
+  it.each(badEstimatorParams.filter(([, attitude]) => Object.values(attitude).every(Number.isFinite)))(
+    'rejects estimator params with a %s, in the scenario or an event',
+    (_, attitude, message) => {
+      const bad = { ...scenario.flight.attitude, ...attitude };
+      expect(() => parseAxisRecording(tampered('scenario.flight.attitude', bad))).toThrow(
+        new RegExp(`^scenario: scenario\\.flight\\.attitude\\.${message.source}`),
+      );
+      expect(() => parseAxisRecording(tampered('events[1].event.flight.attitude', bad))).toThrow(
+        new RegExp(`^events\\[1\\]\\.flight\\.attitude\\.${message.source}`),
+      );
+    },
+  );
+
+  it('accepts estimator params at their bounds', () => {
+    const edge: EstimatorParams = {
+      kp: 0,
+      ki: 0,
+      biasLimitRadS: 0,
+      alignSamples: 1,
+      alignAccelSpreadMS2: 0,
+      alignGyroSpreadRadS: 0,
+      alignTimeoutS: 0,
+    };
+    expect(parseAxisRecording(tampered('scenario.flight.attitude', edge)).scenario.flight).toEqual({ ...scenario.flight, attitude: edge });
+    expect(() => parseAxisRecording(tampered('events[1].event.flight.attitude.alignSamples', 2 ** 32 - 1))).not.toThrow();
+  });
+
+  it('rejects an imu event a replay would have refused', () => {
     expect(() => parseAxisRecording(imuEvent({ ...idealImuParams, accelSigmaMS2: -1 }))).toThrow(
       new Error('events[1].params.accelSigmaMS2 must be >= 0 and finite as float32, got -1'),
     );
   });
 
-  it('rejects an event the sim would refuse on replay, such as a gain that overflows float32', () => {
+  it('rejects an event a replay would have refused, such as a gain that overflows float32', () => {
     expect(() => parseAxisRecording(tampered('events[1].event.flight.roll.kp', 1e39))).toThrow(
       new Error('events[1].flight must be finite as float32'),
     );
@@ -396,21 +334,17 @@ describe('parseAxisRecording', () => {
 });
 
 describe('a version 1 or 2 recording', () => {
-  const recording = createAxisRecording(scenario, fixtureRun());
+  const recording = axisRecording();
   const v2 = legacyFile(recording, 2);
   const v1 = legacyFile(recording, 1);
 
-  it('reads back exactly what version 2 wrote, not replayable', () => {
-    const parsed = parseAxisRecording(v2);
-    expect(parsed).toEqual(v2);
-    expect(isReplayable(parsed)).toBe(false);
+  it('reads back exactly what version 2 wrote', () => {
+    expect(parseAxisRecording(v2)).toEqual(v2);
   });
 
-  it('reads version 1 as the same run with the ideal IMU it had, not replayable', () => {
+  it('reads version 1 as the same run with the ideal IMU it had, on the pivot', () => {
     expect(scenario.imu).toEqual({ seed: 0, params: idealImuParams });
-    const parsed = parseAxisRecording(v1);
-    expect(parsed).toEqual({ ...(v2 as object), version: 1 });
-    expect(isReplayable(parsed)).toBe(false);
+    expect(parseAxisRecording(v1)).toEqual({ ...(v2 as object), version: 1 });
   });
 
   it('gives every version 1 parse a scenario IMU of its own', () => {
@@ -427,7 +361,7 @@ describe('a version 1 or 2 recording', () => {
       ].reduce((value, [path, extra]) => edit(value, String(path), extra), v2),
     );
     expect(parsed).toEqual(v2);
-    if (isReplayable(parsed)) throw new Error('a version 2 file is not replayable');
+    if (parsed.version === 3) throw new Error('a version 2 file reads as version 2');
     expectTypeOf(parsed.scenario.flight).not.toHaveProperty('attitude');
     expectTypeOf(parsed.events[0]!.event).extract<{ kind: 'params' }>().toEqualTypeOf<{ kind: 'params'; flight: LegacyAxisFlightParams }>();
     expectTypeOf(parsed.samples[0]!.output).not.toHaveProperty('attitude');
@@ -463,7 +397,7 @@ describe('a version 1 or 2 recording', () => {
     ['scenario.imu.params.gyroSigmaRadS', -1, 'scenario: scenario.imu.params.gyroSigmaRadS must be >= 0 and finite as float32, got -1'],
     ['events[1].tick', 6, 'events[1].tick must be a whole tick in [1, 5], got 6'],
     ['events[1].event.flight.roll.kp', 1e39, 'events[1].flight must be finite as float32'],
-  ])('rejects what the sim would refuse: %s = %s', (path, value, message) => {
+  ])('rejects what the sim refused: %s = %s', (path, value, message) => {
     expect(() => parseAxisRecording(edit(v2, path, value))).toThrow(typeof message === 'string' ? new Error(message) : message);
   });
 
@@ -502,141 +436,13 @@ describe('a version 1 or 2 recording', () => {
   });
 });
 
-describe('compareAxisSamples', () => {
-  const samples = fixtureRun().samples;
-  const edited = (tick: number, edit: (s: AxisSample) => void) => {
-    const copy: AxisSample[] = JSON.parse(JSON.stringify(samples));
-    const sample = copy[tick];
-    if (sample) edit(sample);
-    return copy;
-  };
-
-  it('matches identical runs', () => {
-    expect(compareAxisSamples(samples, structuredClone([...samples]))).toEqual({ matches: true });
-  });
-
-  it.each<[string, (s: AxisSample) => void]>([
-    ['tS', (s) => (s.tS += 1)],
-    ['rollRad', (s) => (s.rollRad += 1e-12)],
-    ['rollRateRadS', (s) => (s.rollRateRadS += 1)],
-    ['targetRollRad', (s) => (s.targetRollRad += 1)],
-    ['imu.gyroRadS.x', (s) => (s.imu.gyroRadS.x += 1)],
-    ['imu.gyroRadS.y', (s) => (s.imu.gyroRadS.y += 1)],
-    ['imu.gyroRadS.z', (s) => (s.imu.gyroRadS.z += 1)],
-    ['imu.accelMS2.x', (s) => (s.imu.accelMS2.x += 1)],
-    ['imu.accelMS2.y', (s) => (s.imu.accelMS2.y += 1)],
-    ['imu.accelMS2.z', (s) => (s.imu.accelMS2.z += 1)],
-    ['output.motorLeft', (s) => (s.output.motorLeft += 1)],
-    ['output.motorRight', (s) => (s.output.motorRight += 1)],
-    ['output.rollPid.p', (s) => (s.output.rollPid.p += 1)],
-    ['output.rollPid.i', (s) => (s.output.rollPid.i += 1)],
-    ['output.rollPid.d', (s) => (s.output.rollPid.d += 1)],
-    ['output.rollPid.out', (s) => (s.output.rollPid.out += 1)],
-    ['output.flags', (s) => (s.output.flags = 1)],
-    ['output.attitude.w', (s) => (s.output.attitude.w += 1)],
-    ['output.attitude.x', (s) => (s.output.attitude.x += 1)],
-    ['output.attitude.y', (s) => (s.output.attitude.y += 1)],
-    ['output.attitude.z', (s) => (s.output.attitude.z += 1)],
-    ['output.gyroBiasRadS.x', (s) => (s.output.gyroBiasRadS.x += 1)],
-    ['output.gyroBiasRadS.y', (s) => (s.output.gyroBiasRadS.y += 1)],
-    ['output.gyroBiasRadS.z', (s) => (s.output.gyroBiasRadS.z += 1)],
-  ])('reports a different %s at its tick', (field, edit) => {
-    expect(compareAxisSamples(edited(3, edit), samples)).toMatchObject({
-      matches: false,
-      tick: 3,
-      reason: expect.stringMatching(new RegExp(`^${field.replace(/\./g, '\\.')} differs at tick 3: `)),
-    });
-  });
-
-  it('reports the first differing tick with both values', () => {
-    const recorded = edited(4, (s) => (s.output.motorRight = 0.25));
-    recorded[2]!.rollRad = 0.5;
-    expect(compareAxisSamples(recorded, samples)).toEqual({
-      matches: false,
-      tick: 2,
-      reason: `rollRad differs at tick 2: 0.5 recorded, ${samples[2]?.rollRad} replayed`,
-    });
-  });
-
-  it('reports a length mismatch at the end of the shorter run', () => {
-    expect(compareAxisSamples(samples.slice(0, 4), samples)).toEqual({
-      matches: false,
-      tick: 4,
-      reason: 'the recording has 4 samples, the replay 6',
-    });
-    expect(compareAxisSamples(samples, samples.slice(0, 5))).toEqual({
-      matches: false,
-      tick: 5,
-      reason: 'the recording has 6 samples, the replay 5',
-    });
-  });
-
-  it('takes the 0 that JSON writes for -0 as equal', () => {
-    const negativeZero = edited(1, (s) => (s.output.rollPid.d = -0));
-    const zero = edited(1, (s) => (s.output.rollPid.d = 0));
-    expect(compareAxisSamples(zero, negativeZero)).toEqual({ matches: true });
-  });
-});
-
-describe('replaying a recording', () => {
-  it('runs the recorded scenario and events and compares the samples', () => {
-    const recording = createAxisRecording(scenario, fixtureRun());
-    expect(replay(recording, recordingCore().core)).toEqual({ matches: true });
-    expect(replay({ ...recording, events: [] }, recordingCore().core)).toMatchObject({ matches: false, tick: 1 });
-  });
-
-  describe('on the WASM flight core', () => {
-    it('replays a live session, kicked and retuned, from its JSON file', async () => {
-      // -0 from the core comes back from the file as 0.
-      expect(live.samples.some((s) => Object.is(s.output.rollPid.d, -0))).toBe(true);
-
-      const recording = parseReplayable(JSON.parse(file));
-      expect(replay(recording, await createAxisFlightCore(wasm))).toEqual({ matches: true });
-      expect(replay({ ...recording, events: [] }, core)).toMatchObject({ matches: false, tick: tickAt(3) });
-    });
-
-    it('replays a noisy session, kicked and with a gyro bias switched on mid-run, from its JSON file', async () => {
-      const noisy = { ...rollRecovery, imu: { seed: 7, params: mpu6050ImuParams } };
-      const session = createAxisSim(noisy, await createAxisFlightCore(wasm));
-      session.apply(kick(30 * DEG));
-      while (session.tick < tickAt(3)) session.step();
-      session.apply({ kind: 'imu', params: { ...mpu6050ImuParams, gyroBiasRadS: { x: 2 * DEG, y: 0, z: 0 } } });
-      while (session.tick < tickAt(4)) session.step();
-      session.apply(kick(-150 * DEG));
-      while (!session.done) session.step();
-      // The run keeps what the estimator learned, so the replay compares it too.
-      expect(session.samples.at(-1)?.output.gyroBiasRadS.x).toBeCloseTo(2 * DEG, 3);
-
-      const recording = parseReplayable(JSON.parse(JSON.stringify(createAxisRecording(noisy, session))));
-      expect(replay(recording, await createAxisFlightCore(wasm))).toEqual({ matches: true });
-      expect(replay({ ...recording, events: recording.events.slice(0, 1) }, core)).toMatchObject({ matches: false, tick: tickAt(3) });
-      expect(replay({ ...recording, events: recording.events.slice(0, 2) }, core)).toMatchObject({ matches: false, tick: tickAt(4) });
-      expect(replay({ ...recording, scenario: { ...noisy, imu: { ...noisy.imu, seed: 8 } } }, core)).toMatchObject({ matches: false, tick: 0 });
-    });
-
-    it('replays a version 3 file exported before the axis contract took its Axis prefix', async () => {
-      // Noisy, aligned at tick 24, then kicked, retuned and given a gyro bias, as the build of
-      // 9f0d1ed saved it.
-      const exported = JSON.parse(await readFile(new URL('./axis-run-v3.json', import.meta.url), 'utf8'));
-      const recording = parseReplayable(exported);
-      expect(recording.events.map((e) => e.event.kind)).toEqual(['disturb', 'params', 'imu']);
-      expect(replay(recording, await createAxisFlightCore(wasm))).toEqual({ matches: true });
-    });
-
-    it('catches a tampered sample at its tick', () => {
-      const edited = JSON.parse(file);
-      edited.samples[tickAt(5)].output.motorLeft += 1e-6;
-      expect(replay(parseReplayable(edited), core)).toMatchObject({
-        matches: false,
-        tick: tickAt(5),
-        reason: expect.stringMatching(/^output\.motorLeft differs at tick 2500: /),
-      });
-    });
-
-    it('refuses a recording cut short before it is replayed', () => {
-      const edited = JSON.parse(file);
-      edited.samples.pop();
-      expect(() => parseAxisRecording(edited)).toThrow(new Error('samples must hold one sample per controller tick, 5001, got 5000'));
-    });
+describe('a file the page exported', () => {
+  it('reads back as it was saved', async () => {
+    // Noisy, aligned at tick 24, then kicked, retuned and given a gyro bias, as the build of 9f0d1ed
+    // saved it.
+    const exported = JSON.parse(await readFile(new URL('./axis-run-v3.json', import.meta.url), 'utf8'));
+    const recording = parseAxisRecording(exported);
+    expect(recording).toEqual(exported);
+    expect(recording.events.map((e) => e.event.kind)).toEqual(['disturb', 'params', 'imu']);
   });
 });

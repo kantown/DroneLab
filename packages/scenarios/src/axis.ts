@@ -1,15 +1,44 @@
 import {
   FLIGHT_FLAG_FAILSAFE,
   FLIGHT_FLAG_UNALIGNED,
-  type AxisFlightCore,
-  type AxisFlightOutput,
-  type AxisFlightParams,
+  type EstimatorParams,
+  type PidOutput,
+  type PidParams,
   type Quat,
+  type Vec3,
 } from '@dronelab/flight-wasm';
-import { stepAxis, type AxisParams, type AxisState } from '@dronelab/physics';
-import { checkImuParams, type ImuParams, type ImuReading } from '@dronelab/sim-sensors';
+import type { ImuParams, ImuReading } from '@dronelab/sim-sensors';
 
-import { checkEstimatorParams, frozenImuParams, seededImu, wholeRatio } from './common';
+// The single-axis runs the page recorded before the quad, on the spec §4 v0 pivot: one roll axis on
+// a frictionless pivot through the centre of mass. Nothing runs them any more; they are only shown.
+
+export interface AxisState {
+  rollRad: number;
+  rollRateRadS: number;
+}
+
+export interface AxisParams {
+  maxThrustN: number;
+  armM: number;
+  inertiaKgM2: number;
+}
+
+// What the single-axis core was given and what it returned, as its recordings hold them.
+export interface AxisFlightParams {
+  roll: PidParams;
+  baseThrottle: number;
+  attitude: EstimatorParams;
+}
+
+export interface AxisFlightOutput {
+  motorLeft: number;
+  motorRight: number;
+  rollPid: PidOutput;
+  flags: number;
+  // Identity until aligned.
+  attitude: Quat;
+  gyroBiasRadS: Vec3;
+}
 
 export interface AxisCriteria {
   settledFromS: number;
@@ -43,7 +72,7 @@ export interface AxisSampleBase extends AxisState {
   output: Omit<AxisFlightOutput, 'attitude' | 'gyroBiasRadS'>;
 }
 
-// From this core, whose controller is given the IMU reading and nothing else.
+// From the core that was given the IMU reading and nothing else.
 export interface AxisSample extends AxisSampleBase {
   output: AxisFlightOutput;
 }
@@ -53,8 +82,8 @@ export interface AxisVerdict {
   failures: string[];
 }
 
-// Applied at the start of controller tick `tick`, before the IMU reads the state. A disturbance is a
-// kick: it changes the roll rate, as a push would, and the gyro sees it.
+// Applied at the start of controller tick `tick`, before the IMU read the state. A disturbance was a
+// kick: it changed the roll rate, as a push would, and the gyro saw it.
 export type AxisEvent =
   | { kind: 'params'; flight: AxisFlightParams }
   | { kind: 'imu'; params: ImuParams }
@@ -65,115 +94,6 @@ export interface AxisEventAt {
   event: AxisEvent;
 }
 
-export interface AxisSim {
-  // Index of the next controller tick, at t = tick * controlDtS.
-  readonly tick: number;
-  readonly done: boolean;
-  readonly params: AxisFlightParams;
-  readonly imuParams: ImuParams;
-  readonly samples: readonly AxisSample[];
-  // Everything applied so far, scheduled or live, in the order it was applied; replaying it as a
-  // schedule reproduces the samples.
-  readonly events: readonly AxisEventAt[];
-  step(): AxisSample;
-  apply(event: AxisEvent): void;
-}
-
-// The core's state belongs to the sim from here on: one live sim per core.
-export function createAxisSim(scenario: AxisScenario, core: AxisFlightCore, schedule: readonly AxisEventAt[] = []): AxisSim {
-  const physicsPerControl = wholeRatio(scenario.controlDtS, scenario.physicsDtS, 'controlDtS / physicsDtS');
-  const lastTick = wholeRatio(scenario.durationS, scenario.controlDtS, 'durationS / controlDtS');
-  checkParams(scenario.flight, 'scenario.flight');
-  checkImuParams(scenario.imu.params, 'scenario.imu.params');
-  const imu = seededImu(scenario.imu.seed);
-  // Copied (and frozen) once checked, so the caller cannot slip an unchecked event in later.
-  const plan = schedule.map(({ tick, event }, i) => {
-    const previous = schedule[i - 1]?.tick ?? 0;
-    if (!Number.isInteger(tick) || tick < previous || tick > lastTick) {
-      throw new Error(`schedule[${i}].tick must be a whole tick in [${previous}, ${lastTick}], got ${tick}`);
-    }
-    checkEvent(event, `schedule[${i}]`);
-    return { tick, event: frozenCopy(event) };
-  });
-
-  let params = frozenParams(scenario.flight);
-  let imuParams = frozenImuParams(scenario.imu.params);
-  core.setParams(params);
-  core.reset();
-
-  const target = { rollRad: scenario.targetRollRad };
-  let state = scenario.initial;
-  let tick = 0;
-  let next = 0;
-  const samples: AxisSample[] = [];
-  const events: AxisEventAt[] = [];
-
-  // Takes a frozen copy: params and the log are handed out as-is, and editing them in place would
-  // rewrite history the core never ran.
-  const apply = (event: AxisEvent) => {
-    if (event.kind === 'params') {
-      params = event.flight;
-      core.setParams(params);
-    } else if (event.kind === 'imu') {
-      imuParams = event.params;
-    } else {
-      state = { rollRad: state.rollRad, rollRateRadS: state.rollRateRadS + event.deltaRollRateRadS };
-    }
-    events.push(Object.freeze({ tick, event }));
-  };
-  const applyScheduled = () => {
-    for (let due = plan[next]; due?.tick === tick; due = plan[++next]) apply(due.event);
-  };
-  applyScheduled();
-
-  return {
-    get tick() {
-      return tick;
-    },
-    get done() {
-      return tick > lastTick;
-    },
-    get params() {
-      return params;
-    },
-    get imuParams() {
-      return imuParams;
-    },
-    samples,
-    events,
-
-    step() {
-      if (tick > lastTick) throw new Error(`the run ended at tick ${lastTick}`);
-      const reading = imu.read(state, imuParams);
-      const output = core.update(reading, target, scenario.controlDtS);
-      const sample = { ...state, tS: tick * scenario.controlDtS, targetRollRad: target.rollRad, imu: reading, output };
-      samples.push(sample);
-
-      if (tick < lastTick) {
-        // Zero-order hold: the motors keep this command until the next controller tick.
-        for (let i = 0; i < physicsPerControl; i++) {
-          state = stepAxis(state, output, scenario.axis, scenario.physicsDtS);
-        }
-      }
-      tick++;
-      applyScheduled();
-      return sample;
-    },
-
-    apply(event) {
-      if (tick > lastTick) throw new Error(`the run ended at tick ${lastTick}`);
-      checkEvent(event, 'event');
-      apply(frozenCopy(event));
-    },
-  };
-}
-
-export function runAxisScenario(scenario: AxisScenario, core: AxisFlightCore, schedule: readonly AxisEventAt[] = []): AxisSample[] {
-  const sim = createAxisSim(scenario, core, schedule);
-  while (!sim.done) sim.step();
-  return [...sim.samples];
-}
-
 export function evaluateAxisRun(samples: readonly AxisSampleBase[], criteria: AxisCriteria): AxisVerdict {
   const inUnit = (x: number) => x >= 0 && x <= 1;
   const checks: [string, (s: AxisSampleBase) => boolean][] = [
@@ -181,7 +101,7 @@ export function evaluateAxisRun(samples: readonly AxisSampleBase[], criteria: Ax
     ['motors in [0, 1]', (s) => inUnit(s.output.motorLeft) && inUnit(s.output.motorRight)],
     ['no failsafe', (s) => (s.output.flags & FLIGHT_FLAG_FAILSAFE) === 0],
     ['aligned when settled', (s) => s.tS < criteria.settledFromS || (s.output.flags & FLIGHT_FLAG_UNALIGNED) === 0],
-    // Wrapped, as the core wraps its error: a flip settles level at 360 degrees.
+    // Wrapped, as the core wrapped its error: a flip settles level at 360 degrees.
     [
       'settled |roll - target|',
       (s) => s.tS < criteria.settledFromS || Math.abs(wrapRad(s.rollRad - s.targetRollRad)) < criteria.maxSettledErrorRad,
@@ -199,7 +119,7 @@ export function evaluateAxisRun(samples: readonly AxisSampleBase[], criteria: Ax
   return { passed: failures.length === 0, failures };
 }
 
-// The roll the core derives from its attitude estimate, within pi of zero.
+// The roll the core derived from its attitude estimate, within pi of zero.
 export function attitudeRollRad(q: Quat): number {
   return Math.atan2(2 * (q.w * q.x + q.y * q.z), 1 - 2 * (q.x * q.x + q.y * q.y));
 }
@@ -207,41 +127,4 @@ export function attitudeRollRad(q: Quat): number {
 // The same angle, within pi of zero.
 export function wrapRad(rad: number): number {
   return rad - 2 * Math.PI * Math.round(rad / (2 * Math.PI));
-}
-
-function frozenCopy(event: AxisEvent): AxisEvent {
-  switch (event.kind) {
-    case 'params':
-      return Object.freeze({ kind: 'params', flight: frozenParams(event.flight) });
-    case 'imu':
-      return Object.freeze({ kind: 'imu', params: frozenImuParams(event.params) });
-    case 'disturb':
-      return Object.freeze({ kind: 'disturb', deltaRollRateRadS: event.deltaRollRateRadS });
-  }
-}
-
-function frozenParams(flight: AxisFlightParams): AxisFlightParams {
-  return Object.freeze({
-    roll: Object.freeze({ ...flight.roll }),
-    baseThrottle: flight.baseThrottle,
-    attitude: Object.freeze({ ...flight.attitude }),
-  });
-}
-
-function checkEvent(event: AxisEvent, what: string) {
-  if (event.kind === 'params') return checkParams(event.flight, `${what}.flight`);
-  if (event.kind === 'imu') return checkImuParams(event.params, `${what}.params`);
-  if (event.kind !== 'disturb') throw new Error(`${what}: unknown kind ${String((event as { kind: unknown }).kind)}`);
-  if (!Number.isFinite(event.deltaRollRateRadS)) {
-    throw new Error(`${what}: disturbance must be finite`);
-  }
-}
-
-// The core holds params as float32, where a double past ~3.4e38 is already Infinity.
-function checkParams(flight: AxisFlightParams, what: string) {
-  const { kp, ki, kd, iLimit, outLimit } = flight.roll;
-  if (![kp, ki, kd, iLimit, outLimit, flight.baseThrottle].every((v) => Number.isFinite(Math.fround(v)))) {
-    throw new Error(`${what} must be finite as float32`);
-  }
-  checkEstimatorParams(flight.attitude, `${what}.attitude`);
 }

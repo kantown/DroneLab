@@ -1,70 +1,8 @@
-import { FLIGHT_FLAG_FAILSAFE, FLIGHT_FLAG_UNALIGNED, type AxisFlightOutput } from '@dronelab/flight-wasm';
-import { stepAxis } from '@dronelab/physics';
+import { FLIGHT_FLAG_FAILSAFE, FLIGHT_FLAG_UNALIGNED } from '@dronelab/flight-wasm';
 import { describe, expect, it } from 'vitest';
 
-import { attitudeRollRad, evaluateAxisRun, runAxisScenario, wrapRad, type AxisSample } from '../src/index';
-import { fixedOutput, levelImu, recordingCore, scenario } from './fixtures';
-
-describe('runAxisScenario', () => {
-  it('sets params and resets before the first update', () => {
-    const rec = recordingCore();
-    runAxisScenario(scenario, rec.core);
-    expect(rec.log.slice(0, 3)).toEqual(['setParams', 'reset', 'update']);
-    expect(rec.params()).toEqual(scenario.flight);
-  });
-
-  it('ticks the controller once per controlDtS with that dt and the target', () => {
-    const rec = recordingCore();
-    runAxisScenario(scenario, rec.core);
-    expect(rec.calls).toHaveLength(6);
-    expect(rec.calls.every((c) => c.dt === scenario.controlDtS)).toBe(true);
-    expect(rec.calls.every((c) => c.target.rollRad === scenario.targetRollRad)).toBe(true);
-  });
-
-  it('holds the command over the physics steps between ticks', () => {
-    const samples = runAxisScenario(scenario, recordingCore().core);
-
-    let expected = scenario.initial;
-    for (let i = 0; i < 4; i++) {
-      expected = stepAxis(expected, fixedOutput, scenario.axis, scenario.physicsDtS);
-    }
-    expect(samples[0]).toMatchObject(scenario.initial);
-    expect(samples[1]).toMatchObject(expected);
-  });
-
-  it('records one sample per tick at k * controlDtS, including t = durationS', () => {
-    const samples = runAxisScenario(scenario, recordingCore().core);
-    expect(samples.map((s) => s.tS)).toEqual([0, 1, 2, 3, 4, 5].map((k) => k * scenario.controlDtS));
-    expect(samples[0]).toMatchObject({ ...scenario.initial, targetRollRad: scenario.targetRollRad, output: fixedOutput });
-  });
-
-  it.each([
-    ['not a whole number of physics steps', { controlDtS: 0.0021 }, /controlDtS/],
-    ['shorter than the physics step', { controlDtS: 0.0001 }, /controlDtS/],
-    ['zero', { controlDtS: 0 }, /controlDtS/],
-    ['NaN', { controlDtS: Number.NaN }, /controlDtS/],
-  ])('rejects a control step that is %s', (_, override, message) => {
-    expect(() => runAxisScenario({ ...scenario, ...override }, recordingCore().core)).toThrow(message);
-  });
-
-  it.each([
-    ['zero', { physicsDtS: 0 }],
-    ['NaN', { physicsDtS: Number.NaN }],
-    ['infinite', { physicsDtS: Number.POSITIVE_INFINITY }],
-    ['negative', { physicsDtS: -0.0005 }],
-    ['so small the ratio overflows', { physicsDtS: 1e-320 }],
-  ])('rejects a physics step that is %s', (_, override) => {
-    expect(() => runAxisScenario({ ...scenario, ...override }, recordingCore().core)).toThrow(/controlDtS/);
-  });
-
-  it.each([
-    ['not a whole number of control steps', { durationS: 0.011 }],
-    ['zero', { durationS: 0 }],
-    ['infinite', { durationS: Number.POSITIVE_INFINITY }],
-  ])('rejects a duration that is %s', (_, override) => {
-    expect(() => runAxisScenario({ ...scenario, ...override }, recordingCore().core)).toThrow(/durationS/);
-  });
-});
+import { attitudeRollRad, evaluateAxisRun, wrapRad, type AxisFlightOutput, type AxisSample } from '../src/index';
+import { fixedOutput, levelImu } from './fixtures';
 
 describe('evaluateAxisRun', () => {
   const criteria = { settledFromS: 1, maxSettledErrorRad: 0.1 };

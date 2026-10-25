@@ -2,22 +2,15 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
-import { createAxisFlightCore, createFlightCore } from '@dronelab/flight-wasm';
-import {
-  createAxisRecording,
-  createAxisSim,
-  createQuadRecording,
-  quadRollRecovery,
-  rollRecovery,
-  type AxisRecording,
-  type LegacyAxisRecording,
-} from '@dronelab/scenarios';
+import { createFlightCore } from '@dronelab/flight-wasm';
+import { createQuadRecording, quadRollRecovery, type LegacyAxisRecording } from '@dronelab/scenarios';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { RecordingPanel } from '../src/RecordingPanel';
 import type { ImportedRecording } from '../src/recordingFile';
 import { useQuadSim, type LiveQuadSim } from '../src/useQuadSim';
+import { axisRecording, rollRecovery } from './axis-runs';
 import { quadSample } from './quad-samples';
 
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
@@ -113,11 +106,7 @@ it('opens the file picker from the import button', async () => {
 });
 
 // A version 3 single-axis run, as the page wrote them before the quad.
-async function axisFile(): Promise<AxisRecording> {
-  const sim = createAxisSim(rollRecovery, await createAxisFlightCore(wasm));
-  while (!sim.done) sim.step();
-  return createAxisRecording(rollRecovery, sim);
-}
+const axisFile = () => axisRecording();
 
 it('hands a valid quad file to onImport as a parsed recording', async () => {
   const onImport = vi.fn();
