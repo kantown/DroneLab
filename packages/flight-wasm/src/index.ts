@@ -1,6 +1,15 @@
-import { LAYOUT, type ControlTarget, type FlightOutput, type FlightParams, type SensorFrame } from './contract';
+import {
+  readFlightOutput,
+  writeControlTarget,
+  writeFlightParams,
+  writeSensorFrame,
+  type ControlTarget,
+  type FlightOutput,
+  type FlightParams,
+  type SensorFrame,
+} from '@dronelab/protocol';
 
-export * from './contract';
+export * from '@dronelab/protocol';
 
 // WebAssembly is a host global (browser, Node), not part of the ES lib. Typed locally so the headless
 // packages that import this one typecheck without DOM types.
@@ -36,9 +45,6 @@ export async function createFlightCore(wasm: ArrayBuffer | ArrayBufferView): Pro
 
   // Linked with ALLOW_MEMORY_GROWTH=0, so the buffer is never detached and one view stays valid.
   const view = new DataView(ex.memory.buffer);
-  const setF32 = (ptr: number, value: number) => view.setFloat32(ptr, value, true);
-  const getF32 = (ptr: number) => view.getFloat32(ptr, true);
-
   const paramsPtr = ex.fc_params();
   const sensorsPtr = ex.fc_sensors();
   const targetPtr = ex.fc_target();
@@ -46,13 +52,7 @@ export async function createFlightCore(wasm: ArrayBuffer | ArrayBufferView): Pro
 
   return {
     setParams(params) {
-      const L = LAYOUT.FlightParams;
-      setF32(paramsPtr + L.kp, params.roll.kp);
-      setF32(paramsPtr + L.ki, params.roll.ki);
-      setF32(paramsPtr + L.kd, params.roll.kd);
-      setF32(paramsPtr + L.iLimit, params.roll.iLimit);
-      setF32(paramsPtr + L.outLimit, params.roll.outLimit);
-      setF32(paramsPtr + L.baseThrottle, params.baseThrottle);
+      writeFlightParams(view, paramsPtr, params);
     },
 
     reset() {
@@ -60,24 +60,10 @@ export async function createFlightCore(wasm: ArrayBuffer | ArrayBufferView): Pro
     },
 
     update(sensors, target, dt) {
-      setF32(sensorsPtr + LAYOUT.SensorFrame.rollRad, sensors.rollRad);
-      setF32(sensorsPtr + LAYOUT.SensorFrame.rollRateRadS, sensors.rollRateRadS);
-      setF32(targetPtr + LAYOUT.ControlTarget.rollRad, target.rollRad);
-
+      writeSensorFrame(view, sensorsPtr, sensors);
+      writeControlTarget(view, targetPtr, target);
       ex.fc_update(dt);
-
-      const L = LAYOUT.FlightOutput;
-      return {
-        motorLeft: getF32(outputPtr + L.motorLeft),
-        motorRight: getF32(outputPtr + L.motorRight),
-        rollPid: {
-          p: getF32(outputPtr + L.p),
-          i: getF32(outputPtr + L.i),
-          d: getF32(outputPtr + L.d),
-          out: getF32(outputPtr + L.out),
-        },
-        flags: view.getUint32(outputPtr + L.flags, true),
-      };
+      return readFlightOutput(view, outputPtr);
     },
 
     layout() {

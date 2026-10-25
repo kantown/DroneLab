@@ -1,0 +1,57 @@
+{
+  "flags": [
+    {
+      "name": "FLIGHT_FLAG_FAILSAFE",
+      "bit": 0,
+      "doc": "Non-finite sensors or target: no correction (both motors at base throttle), PID state untouched."
+    }
+  ],
+  "structs": [
+    {
+      "name": "SensorFrame",
+      "fields": [
+        { "name": "roll_rad", "type": "f32" },
+        { "name": "roll_rate_rad_s", "type": "f32" }
+      ]
+    },
+    {
+      "name": "ControlTarget",
+      "fields": [{ "name": "roll_rad", "type": "f32" }]
+    },
+    {
+      "name": "PidParams",
+      "fields": [
+        { "name": "kp", "type": "f32" },
+        { "name": "ki", "type": "f32" },
+        { "name": "kd", "type": "f32" },
+        { "name": "i_limit", "type": "f32" },
+        { "name": "out_limit", "type": "f32" }
+      ]
+    },
+    {
+      "name": "FlightParams",
+      "fields": [
+        { "name": "roll", "type": "PidParams" },
+        { "name": "base_throttle", "type": "f32" }
+      ]
+    },
+    {
+      "name": "PidOutput",
+      "fields": [
+        { "name": "p", "type": "f32" },
+        { "name": "i", "type": "f32" },
+        { "name": "d", "type": "f32" },
+        { "name": "out", "type": "f32" }
+      ]
+    },
+    {
+      "name": "FlightOutput",
+      "fields": [
+        { "name": "motor_left", "type": "f32" },
+        { "name": "motor_right", "type": "f32" },
+        { "name": "roll_pid", "type": "PidOutput" },
+        { "name": "flags", "type": "u32" }
+      ]
+    }
+  ]
+}

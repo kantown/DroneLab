@@ -222,9 +222,15 @@ importers:
         specifier: ^8.3.5
         version: 8.3.5(@types/node@26.6.5)
 
-  packages/flight-wasm: {}
+  packages/flight-wasm:
+    dependencies:
+      '@dronelab/protocol':
+        specifier: workspace:*
+        version: link:../protocol
 
   packages/physics: {}
+
+  packages/protocol: {}
 
   packages/scenarios:
     dependencies:
