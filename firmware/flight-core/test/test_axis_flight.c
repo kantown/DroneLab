@@ -112,6 +112,14 @@ static void test_pid_damps_the_bias_corrected_rate(void) {
     TEST_ASSERT_EQUAL_FLOAT(0.3f, out.gyro_bias_rad_s.x);
 }
 
+static void test_a_still_window_never_seeds_the_bias_on_the_pivot(void) {
+    /* The pivot can turn slowly through a window that passes the tolerances (M3 Decisions). */
+    AxisFlightParams p = with_window(10);
+    for (int i = 0; i < 10; i++) update(&p, imu_at(0.0f, 0.02f), 0.0f);
+    TEST_ASSERT_TRUE(state.attitude.aligned);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, state.attitude.gyro_bias_rad_s.x);
+}
+
 static void test_motors_stay_off_until_aligned(void) {
     AxisFlightParams p = with_window(3);
     for (int i = 0; i < 2; i++) {
@@ -229,6 +237,7 @@ int main(void) {
     RUN_TEST(test_pid_sees_the_wrapped_error_to_the_estimated_roll);
     RUN_TEST(test_half_a_turn_of_error_wraps_to_plus_pi);
     RUN_TEST(test_pid_damps_the_bias_corrected_rate);
+    RUN_TEST(test_a_still_window_never_seeds_the_bias_on_the_pivot);
     RUN_TEST(test_motors_stay_off_until_aligned);
     RUN_TEST(test_non_finite_input_triggers_failsafe);
     RUN_TEST(test_step_that_would_not_be_finite_triggers_failsafe);

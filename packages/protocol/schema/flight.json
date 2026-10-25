@@ -3,12 +3,12 @@
     {
       "name": "FLIGHT_FLAG_FAILSAFE",
       "bit": 0,
-      "doc": "A non-finite IMU value or target, a dt that is not positive and finite, or an estimator step that would not be finite: no correction, both motors at base throttle (0 while unaligned), PID untouched. A frame the estimator rejects leaves it untouched too."
+      "doc": "A non-finite IMU value or target, a dt that is not positive and finite, or an estimator step that would not be finite: no correction and the PIDs untouched, the motors at the base throttle (axis) or the target throttle when finite (quad), 0 while unaligned. A frame the estimator rejects leaves it untouched too."
     },
     {
       "name": "FLIGHT_FLAG_UNALIGNED",
       "bit": 1,
-      "doc": "The estimator has not aligned since the reset: both motors 0, no correction."
+      "doc": "The estimator has not aligned since the reset: every motor 0, no correction."
     }
   ],
   "structs": [
@@ -103,6 +103,57 @@
         { "name": "motor_left", "type": "f32" },
         { "name": "motor_right", "type": "f32" },
         { "name": "roll_pid", "type": "PidOutput" },
+        { "name": "flags", "type": "u32" },
+        { "name": "attitude", "type": "Quat", "doc": "Identity until aligned." },
+        { "name": "gyro_bias_rad_s", "type": "Vec3" }
+      ]
+    },
+    {
+      "name": "ControlTarget",
+      "doc": "Angle mode. Roll and pitch are the tilt from level as a rotation vector on the heading's forward and right axes, so a pitch past vertical stays a pitch.",
+      "fields": [
+        { "name": "roll_rad", "type": "f32" },
+        { "name": "pitch_rad", "type": "f32" },
+        { "name": "yaw_rate_rad_s", "type": "f32", "doc": "Body FRD." },
+        {
+          "name": "throttle",
+          "type": "f32",
+          "doc": "Collective, clamped to [0, 1]; at or below 0 the motors stop and, unless the tick fails safe, the rate integrators clear."
+        }
+      ]
+    },
+    {
+      "name": "FlightParams",
+      "fields": [
+        { "name": "angle_kp", "type": "f32", "doc": "Roll and pitch rate setpoint per radian of tilt error, 1/s." },
+        {
+          "name": "tilt_rate_limit_rad_s",
+          "type": "f32",
+          "doc": "Largest magnitude of the roll and pitch rate setpoint together; not positive allows none."
+        },
+        { "name": "roll_rate", "type": "PidParams" },
+        { "name": "pitch_rate", "type": "PidParams" },
+        { "name": "yaw_rate", "type": "PidParams" },
+        {
+          "name": "d_cutoff_hz",
+          "type": "f32",
+          "doc": "First-order low-pass on the measured rate's derivative that D acts on; not positive leaves it unfiltered."
+        },
+        { "name": "attitude", "type": "EstimatorParams" }
+      ]
+    },
+    {
+      "name": "FlightOutput",
+      "doc": "Quad X: front-left and rear-right spin clockwise seen from above, front-right and rear-left counter-clockwise.",
+      "fields": [
+        { "name": "motor_front_left", "type": "f32" },
+        { "name": "motor_front_right", "type": "f32" },
+        { "name": "motor_rear_right", "type": "f32" },
+        { "name": "motor_rear_left", "type": "f32" },
+        { "name": "rate_setpoint_rad_s", "type": "Vec3", "doc": "Body FRD; zero while the rate loop does not run." },
+        { "name": "roll_rate_pid", "type": "PidOutput" },
+        { "name": "pitch_rate_pid", "type": "PidOutput" },
+        { "name": "yaw_rate_pid", "type": "PidOutput" },
         { "name": "flags", "type": "u32" },
         { "name": "attitude", "type": "Quat", "doc": "Identity until aligned." },
         { "name": "gyro_bias_rad_s", "type": "Vec3" }

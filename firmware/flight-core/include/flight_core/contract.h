@@ -5,10 +5,10 @@
 
 #include <stdint.h>
 
-/* A non-finite IMU value or target, a dt that is not positive and finite, or an estimator step that would not be finite: no correction, both motors at base throttle (0 while unaligned), PID untouched. A frame the estimator rejects leaves it untouched too. */
+/* A non-finite IMU value or target, a dt that is not positive and finite, or an estimator step that would not be finite: no correction and the PIDs untouched, the motors at the base throttle (axis) or the target throttle when finite (quad), 0 while unaligned. A frame the estimator rejects leaves it untouched too. */
 #define FLIGHT_FLAG_FAILSAFE (1u << 0)
 
-/* The estimator has not aligned since the reset: both motors 0, no correction. */
+/* The estimator has not aligned since the reset: every motor 0, no correction. */
 #define FLIGHT_FLAG_UNALIGNED (1u << 1)
 
 typedef struct {
@@ -83,5 +83,45 @@ typedef struct {
     Quat attitude;
     Vec3 gyro_bias_rad_s;
 } AxisFlightOutput;
+
+/* Angle mode. Roll and pitch are the tilt from level as a rotation vector on the heading's forward and right axes, so a pitch past vertical stays a pitch. */
+typedef struct {
+    float roll_rad;
+    float pitch_rad;
+    /* Body FRD. */
+    float yaw_rate_rad_s;
+    /* Collective, clamped to [0, 1]; at or below 0 the motors stop and, unless the tick fails safe, the rate integrators clear. */
+    float throttle;
+} ControlTarget;
+
+typedef struct {
+    /* Roll and pitch rate setpoint per radian of tilt error, 1/s. */
+    float angle_kp;
+    /* Largest magnitude of the roll and pitch rate setpoint together; not positive allows none. */
+    float tilt_rate_limit_rad_s;
+    PidParams roll_rate;
+    PidParams pitch_rate;
+    PidParams yaw_rate;
+    /* First-order low-pass on the measured rate's derivative that D acts on; not positive leaves it unfiltered. */
+    float d_cutoff_hz;
+    EstimatorParams attitude;
+} FlightParams;
+
+/* Quad X: front-left and rear-right spin clockwise seen from above, front-right and rear-left counter-clockwise. */
+typedef struct {
+    float motor_front_left;
+    float motor_front_right;
+    float motor_rear_right;
+    float motor_rear_left;
+    /* Body FRD; zero while the rate loop does not run. */
+    Vec3 rate_setpoint_rad_s;
+    PidOutput roll_rate_pid;
+    PidOutput pitch_rate_pid;
+    PidOutput yaw_rate_pid;
+    uint32_t flags;
+    /* Identity until aligned. */
+    Quat attitude;
+    Vec3 gyro_bias_rad_s;
+} FlightOutput;
 
 #endif
