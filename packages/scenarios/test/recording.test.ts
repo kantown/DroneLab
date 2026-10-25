@@ -331,6 +331,12 @@ describe('a version 1 recording', () => {
     expect(replay(parseAxisRecording(v1()), await createFlightCore(wasm))).toEqual({ matches: true });
   });
 
+  it('rejects an imu event, which a version 1 file cannot have had', () => {
+    const recording = v1();
+    recording.events[1].event = { kind: 'imu', params: mpu6050ImuParams };
+    expect(() => parseAxisRecording(recording)).toThrow(new Error('events[1].event.kind cannot be "imu" in version 1, which had no IMU'));
+  });
+
   it('ignores an imu a version 1 file cannot have had', () => {
     const recording = v1();
     recording.scenario.imu = { seed: 3, params: mpu6050ImuParams };

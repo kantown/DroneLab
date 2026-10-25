@@ -50,7 +50,7 @@ export function parseAxisRecording(json: unknown): AxisRecording {
   const v1 = recording.version === 1 ? createImu(0) : null;
   const scenario = parseScenario(recording.scenario, 'scenario', v1 !== null);
   checkScenario(scenario);
-  const events = parseEvents(recording.events, 'events');
+  const events = parseEvents(recording.events, 'events', v1 !== null);
   checkReplays(scenario, events);
   return {
     format: AXIS_RECORDING_FORMAT,
@@ -169,7 +169,6 @@ function parseFlight(value: unknown, path: string): FlightParams {
   };
 }
 
-// Whole, ordered and in range is left to checkReplays, which runs the sim's own tick checks.
 function parseImu(value: unknown, path: string): AxisImu {
   const imu = object(value, path);
   return { seed: finite(imu.seed, `${path}.seed`), params: parseImuParams(imu.params, `${path}.params`) };
@@ -186,20 +185,23 @@ function parseImuParams(value: unknown, path: string): ImuParams {
   };
 }
 
-function parseEvents(value: unknown, path: string): AxisEventAt[] {
+// Whole, ordered and in range is left to checkReplays, which runs the sim's own tick checks.
+function parseEvents(value: unknown, path: string, v1: boolean): AxisEventAt[] {
   return array(value, path).map((item, i) => {
     const at = `${path}[${i}]`;
     const { tick, event } = object(item, at);
-    return { tick: finite(tick, `${at}.tick`), event: parseEvent(event, `${at}.event`) };
+    return { tick: finite(tick, `${at}.tick`), event: parseEvent(event, `${at}.event`, v1) };
   });
 }
 
-function parseEvent(value: unknown, path: string): AxisEvent {
+function parseEvent(value: unknown, path: string, v1: boolean): AxisEvent {
   const event = object(value, path);
   switch (event.kind) {
     case 'params':
       return { kind: 'params', flight: parseFlight(event.flight, `${path}.flight`) };
     case 'imu':
+      // Its samples are rebuilt from an ideal IMU, which such an event would contradict.
+      if (v1) throw new Error(`${path}.kind cannot be "imu" in version 1, which had no IMU`);
       return { kind: 'imu', params: parseImuParams(event.params, `${path}.params`) };
     case 'disturb':
       return { kind: 'disturb', ...numbers(event, path, ['deltaRollRad', 'deltaRollRateRadS']) };
