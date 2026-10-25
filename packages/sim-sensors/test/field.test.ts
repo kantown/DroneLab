@@ -22,7 +22,7 @@ describe('dipoleField', () => {
     expect(pole.lon / DEG).toBeCloseTo(-72.68, 2);
     const at = dipoleField(pole.lat, pole.lon);
     expect(at.inclinationRad / DEG).toBeCloseTo(90, 6);
-    expect(Math.hypot(at.fieldUT.x, at.fieldUT.y, at.fieldUT.z)).toBeCloseTo((2 * B0) / 1000, 6);
+    expect(Math.hypot(at.fieldUt.x, at.fieldUt.y, at.fieldUt.z)).toBeCloseTo((2 * B0) / 1000, 6);
   });
 
   it('is horizontal on the geomagnetic equator, at the equatorial strength, pointing at the pole', () => {
@@ -33,7 +33,7 @@ describe('dipoleField', () => {
       expect(arc(lat, lon, pole.lat, pole.lon) / DEG).toBeCloseTo(90, 9);
       const at = dipoleField(lat, lon);
       expect(at.inclinationRad / DEG).toBeCloseTo(0, 6);
-      expect(Math.hypot(at.fieldUT.x, at.fieldUT.y, at.fieldUT.z)).toBeCloseTo(B0 / 1000, 6);
+      expect(Math.hypot(at.fieldUt.x, at.fieldUt.y, at.fieldUt.z)).toBeCloseTo(B0 / 1000, 6);
     }
   });
 
@@ -48,8 +48,8 @@ describe('dipoleField', () => {
     const [lat, lon] = [latDeg * DEG, lonDeg * DEG];
     const at = dipoleField(lat, lon);
     expect(at.declinationRad).toBeCloseTo(bearing(lat, lon, pole.lat, pole.lon), 9);
-    expect(at.declinationRad).toBeCloseTo(Math.atan2(at.fieldUT.y, at.fieldUT.x), 12);
+    expect(at.declinationRad).toBeCloseTo(Math.atan2(at.fieldUt.y, at.fieldUt.x), 12);
     // Down in the north of the dipole, up in its south.
-    expect(Math.sign(at.fieldUT.z)).toBe(Math.sign(Math.PI / 2 - arc(lat, lon, pole.lat, pole.lon)));
+    expect(Math.sign(at.fieldUt.z)).toBe(Math.sign(Math.PI / 2 - arc(lat, lon, pole.lat, pole.lon)));
   });
 });

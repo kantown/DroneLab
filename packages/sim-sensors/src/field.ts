@@ -8,7 +8,7 @@ const H11 = 4652.5;
 
 export interface EarthField {
   // World NED.
-  fieldUT: Vec3;
+  fieldUt: Vec3;
   // Of the field's horizontal part from true north, clockwise.
   declinationRad: number;
   // Of the field below the horizontal.
@@ -26,7 +26,7 @@ export function dipoleField(latitudeRad: number, longitudeRad: number): EarthFie
   const east = G11 * Math.sin(longitudeRad) - H11 * Math.cos(longitudeRad);
   const down = -2 * (G10 * cosT + equatorial * sinT);
   return {
-    fieldUT: { x: north / 1000, y: east / 1000, z: down / 1000 },
+    fieldUt: { x: north / 1000, y: east / 1000, z: down / 1000 },
     declinationRad: Math.atan2(east, north),
     inclinationRad: Math.atan2(down, Math.hypot(north, east)),
   };

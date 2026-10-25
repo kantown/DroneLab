@@ -6,6 +6,7 @@ import {
   geodeticFromNed,
   nedFromGeodetic,
   radiiOfCurvature,
+  checkOrigin,
   toBinaryAngle,
   wrapAngle,
   type Geodetic,
@@ -52,10 +53,11 @@ describe('nedFromGeodetic and geodeticFromNed', () => {
     expect(radiiOfCurvature(45 * DEG).northM * DEG).toBeCloseTo(111131.779, 2);
   });
 
-  it('shrinks a degree of longitude with the cosine of the latitude, on the prime vertical radius', () => {
-    expect(nedFromGeodetic(at(0, 0), at(0, 1)).y).toBeCloseTo(6378137 * DEG, 3);
-    const at60 = nedFromGeodetic(at(60, 0), at(60, 1)).y;
-    expect(at60).toBeCloseTo(radiiOfCurvature(60 * DEG).eastM * 0.5 * DEG, 3);
+  // A degree of longitude, 111412.84 cos φ - 93.5 cos 3φ + 0.118 cos 5φ m (WGS-84): the prime
+  // vertical radius times cos φ.
+  it.each([0, 30, 45, 52.23, 60, 80])('makes a degree of longitude its length at %d°', (latDeg) => {
+    const [c1, c3, c5] = [1, 3, 5].map((k) => Math.cos(k * latDeg * DEG));
+    expect(nedFromGeodetic(at(latDeg, 0), at(latDeg, 1)).y).toBeCloseTo(111412.84 * c1! - 93.5 * c3! + 0.118 * c5!, 0);
   });
 
   it('is continuous across the antimeridian, both ways', () => {
@@ -103,5 +105,21 @@ describe('binary angles', () => {
   it('reject an angle that is not finite', () => {
     expect(() => toBinaryAngle(Number.NaN)).toThrow(new Error('angle must be finite, got NaN'));
     expect(() => toBinaryAngle(Number.POSITIVE_INFINITY)).toThrow(/finite/);
+  });
+});
+
+describe('checkOrigin', () => {
+  it('accepts an origin up to 85° from the equator, any longitude and altitude', () => {
+    expect(() => checkOrigin(at(85, -179.9, -400))).not.toThrow();
+    expect(() => checkOrigin(at(-85, 540, 9000))).not.toThrow();
+  });
+
+  it.each([
+    [at(85.01, 0), /^scenario\.origin\.latitudeRad must be within ±1\.48\d+ \(85°\), got 1\.48/],
+    [{ ...at(0, 0), latitudeRad: Number.NaN }, /^scenario\.origin\.latitudeRad must be within .*, got NaN$/],
+    [{ ...at(0, 0), longitudeRad: Number.POSITIVE_INFINITY }, /^scenario\.origin\.longitudeRad must be finite, got Infinity$/],
+    [{ ...at(0, 0), altitudeM: Number.NaN }, /^scenario\.origin\.altitudeM must be finite, got NaN$/],
+  ])('rejects %o', (origin, message) => {
+    expect(() => checkOrigin(origin, 'scenario.origin')).toThrow(message);
   });
 });

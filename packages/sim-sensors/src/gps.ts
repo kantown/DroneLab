@@ -1,4 +1,4 @@
-import { geodeticFromNed, toBinaryAngle, type Geodetic, type Vec3 } from '@dronelab/physics';
+import { checkOrigin, geodeticFromNed, toBinaryAngle, type Geodetic, type Vec3 } from '@dronelab/physics';
 
 import { checkPositive, checkSigma } from './checks';
 import { createRng } from './rng';
@@ -20,10 +20,10 @@ export interface GpsInput {
   velocityMS: Vec3;
 }
 
-// As the flight-core contract carries it: latitude and longitude as binary angles.
+// In the form flight-core takes it: latitude and longitude as binary angles.
 export interface GpsFix {
-  latitude: number;
-  longitude: number;
+  latitudeBam: number;
+  longitudeBam: number;
   velocityMS: Vec3;
 }
 
@@ -40,38 +40,39 @@ export const idealGpsParams: GpsParams = Object.freeze({
   outage: false,
 });
 
-// u-blox NEO-M8 data sheet: 2.5 m CEP horizontally, 0.05 m/s velocity. CEP is 1.1774 σ for a
-// circular normal error, about 2.1 m per axis here. The data sheet neither splits it nor gives its
-// correlation; the split and the minute it wanders over are chosen.
+// u-blox NEO-M8 data sheet: 2.5 m CEP horizontally and 0.05 m/s velocity, both 50% figures. A 50%
+// radius is 1.1774 σ for a circular normal error, so about 2.1 m and 0.042 m/s per axis. The data
+// sheet neither splits the position error nor gives its correlation; the split and the minute it
+// wanders over are chosen.
 export const neoM8GpsParams: GpsParams = Object.freeze({
   positionSigmaM: 0.5,
   driftSigmaM: 2.06,
   driftTimeS: 60,
-  velocitySigmaMS: 0.05,
+  velocitySigmaMS: 0.05 / 1.1774,
   outage: false,
 });
 
 // A fix every periodS. Seven normals per fix, outage or not, so the stream does not depend on when
 // one ran: drift north, east, white north, east, velocity north, east, down.
 export function createGps(seed: number, origin: Geodetic, periodS: number): Gps {
+  checkOrigin(origin);
   checkPositive(periodS, 'periodS');
   const rng = createRng(seed);
-  let drift: { x: number; y: number } | undefined;
+  // At unit variance, so a drift sigma changed mid-run scales it at once, as the other sigmas do.
+  let wander: { x: number; y: number } | undefined;
 
   return {
     sense(input, params) {
       checkGpsParams(params);
       const step = Math.exp(-periodS / params.driftTimeS);
-      const innovation = params.driftSigmaM * Math.sqrt(1 - step * step);
+      const innovation = Math.sqrt(1 - step * step);
       const [n, e] = [rng.normal(), rng.normal()];
       // The first fix draws from the stationary spread, so a run does not start on the truth.
-      drift = drift
-        ? { x: step * drift.x + innovation * n, y: step * drift.y + innovation * e }
-        : { x: params.driftSigmaM * n, y: params.driftSigmaM * e };
+      wander = wander ? { x: step * wander.x + innovation * n, y: step * wander.y + innovation * e } : { x: n, y: e };
       const p = input.positionM;
       const at = geodeticFromNed(origin, {
-        x: p.x + drift.x + params.positionSigmaM * rng.normal(),
-        y: p.y + drift.y + params.positionSigmaM * rng.normal(),
+        x: p.x + params.driftSigmaM * wander.x + params.positionSigmaM * rng.normal(),
+        y: p.y + params.driftSigmaM * wander.y + params.positionSigmaM * rng.normal(),
         z: p.z,
       });
       const v = input.velocityMS;
@@ -81,7 +82,7 @@ export function createGps(seed: number, origin: Geodetic, periodS: number): Gps 
         z: v.z + params.velocitySigmaMS * rng.normal(),
       };
       if (params.outage) return null;
-      return { latitude: toBinaryAngle(at.latitudeRad), longitude: toBinaryAngle(at.longitudeRad), velocityMS };
+      return { latitudeBam: toBinaryAngle(at.latitudeRad), longitudeBam: toBinaryAngle(at.longitudeRad), velocityMS };
     },
   };
 }

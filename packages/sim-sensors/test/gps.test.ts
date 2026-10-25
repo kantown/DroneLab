@@ -10,7 +10,7 @@ const input: GpsInput = { positionM: { x: 120, y: -45, z: -30 }, velocityMS: { x
 
 // The fix back in NED from the origin; down is not in a fix.
 const ned = (fix: GpsFix) =>
-  nedFromGeodetic(origin, { latitudeRad: fromBinaryAngle(fix.latitude), longitudeRad: fromBinaryAngle(fix.longitude), altitudeM: 0 });
+  nedFromGeodetic(origin, { latitudeRad: fromBinaryAngle(fix.latitudeBam), longitudeRad: fromBinaryAngle(fix.longitudeBam), altitudeM: 0 });
 
 const fixes = (seed: number, paramsAt: (i: number) => GpsParams, n: number) => {
   const gps = createGps(seed, origin, PERIOD_S);
@@ -85,14 +85,29 @@ describe('createGps', () => {
     expect(broken.slice(25)).toEqual(unbroken.slice(25));
   });
 
-  it('draws at sigma 0 too, so noise turned on mid-run matches a run noisy throughout', () => {
-    const switchedOn = fixes(9, (i) => (i < 10 ? { ...neoM8GpsParams, positionSigmaM: 0, velocitySigmaMS: 0 } : neoM8GpsParams), 20);
-    expect(switchedOn.slice(10)).toEqual(fixes(9, () => neoM8GpsParams, 20).slice(10));
+  it('draws at sigma 0 too, so noise turned on mid-run matches a run noisy throughout, drift included', () => {
+    const switchedOn = fixes(9, (i) => (i < 10 ? idealGpsParams : { ...neoM8GpsParams, driftTimeS: idealGpsParams.driftTimeS }), 20);
+    expect(switchedOn.slice(10)).toEqual(fixes(9, () => ({ ...neoM8GpsParams, driftTimeS: idealGpsParams.driftTimeS }), 20).slice(10));
+  });
+
+  it('reads the truth at once when the noise and drift are turned off mid-run', () => {
+    const [fix] = fixes(9, (i) => (i < 10 ? neoM8GpsParams : idealGpsParams), 11).slice(10);
+    expect(Math.abs(ned(fix!).x - input.positionM.x)).toBeLessThan(0.01);
+    expect(Math.abs(ned(fix!).y - input.positionM.y)).toBeLessThan(0.01);
+    expect(fix!.velocityMS).toEqual(input.velocityMS);
+  });
+
+  it('scales the wander it has when the drift sigma changes, rather than starting a new one', () => {
+    const doubled = fixes(12, (i) => ({ ...idealGpsParams, driftSigmaM: i < 5 ? 1 : 2 }), 8);
+    const steady = fixes(12, () => ({ ...idealGpsParams, driftSigmaM: 1 }), 8);
+    for (const i of [5, 6, 7]) {
+      expect(ned(doubled[i]!).x - input.positionM.x).toBeCloseTo(2 * (ned(steady[i]!).x - input.positionM.x), 1);
+    }
   });
 
   it('gives the same fixes for the same seed and different ones for another', () => {
     expect(fixes(7, () => neoM8GpsParams, 30)).toEqual(fixes(7, () => neoM8GpsParams, 30));
-    const [a, b] = [7, 8].map((seed) => fixes(seed, () => neoM8GpsParams, 30).map((f) => f!.latitude));
+    const [a, b] = [7, 8].map((seed) => fixes(seed, () => neoM8GpsParams, 30).map((f) => f!.latitudeBam));
     expect(a!.some((v, i) => v === b![i])).toBe(false);
   });
 
@@ -103,15 +118,17 @@ describe('createGps', () => {
     );
     expect(gps.sense(input, neoM8GpsParams)).toEqual(createGps(13, origin, PERIOD_S).sense(input, neoM8GpsParams));
     expect(() => createGps(1, origin, 0)).toThrow(new Error('periodS must be > 0 and finite as float32, got 0'));
+    expect(() => createGps(1, { ...origin, longitudeRad: Number.NaN }, PERIOD_S)).toThrow(new Error('origin.longitudeRad must be finite, got NaN'));
+    expect(() => createGps(1, { ...origin, latitudeRad: 89 * DEG }, PERIOD_S)).toThrow(/^origin\.latitudeRad must be within/);
     expect(() => createGps(2 ** 32, origin, PERIOD_S)).toThrow(/^seed must be a whole number/);
   });
 });
 
 describe('neoM8GpsParams', () => {
-  it('is the data sheet 2.5 m CEP horizontally and 0.05 m/s, frozen', () => {
+  it('is the data sheet 2.5 m CEP horizontally and a 0.05 m/s median horizontal speed error, frozen', () => {
     const perAxis = Math.hypot(neoM8GpsParams.positionSigmaM, neoM8GpsParams.driftSigmaM);
     expect(1.1774 * perAxis).toBeCloseTo(2.5, 2);
-    expect(neoM8GpsParams.velocitySigmaMS).toBe(0.05);
+    expect(1.1774 * neoM8GpsParams.velocitySigmaMS).toBeCloseTo(0.05, 6);
     expect([neoM8GpsParams, idealGpsParams].every(Object.isFrozen)).toBe(true);
     expect(() => checkGpsParams(neoM8GpsParams)).not.toThrow();
   });
