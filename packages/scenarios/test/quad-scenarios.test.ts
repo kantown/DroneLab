@@ -1,0 +1,240 @@
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+
+import { createFlightCore, FLIGHT_FLAG_UNALIGNED, type ControlTarget } from '@dronelab/flight-wasm';
+import { idealImuParams, mpu6050ImuParams, type ImuParams } from '@dronelab/sim-sensors';
+import { expect, it } from 'vitest';
+
+import {
+  createQuadSim,
+  evaluateQuadRun,
+  quadHover,
+  quadRollRecovery,
+  runQuadScenario,
+  tiltErrorRad,
+  tiltRad,
+  type QuadCriteria,
+  type QuadEventAt,
+  type QuadSample,
+  type QuadScenario,
+} from '../src/index';
+
+const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
+
+const DEG = Math.PI / 180;
+const MOTORS = ['motorFrontLeft', 'motorFrontRight', 'motorRearRight', 'motorRearLeft'] as const;
+const run = async (scenario: QuadScenario, schedule: QuadEventAt[] = []) => runQuadScenario(scenario, await createFlightCore(wasm), schedule);
+const tickAt = (tS: number) => Math.round(tS / quadHover.controlDtS);
+const withImu = (scenario: QuadScenario, params: ImuParams, seed = 0): QuadScenario => ({ ...scenario, imu: { seed, params } });
+const setpointAt = (tS: number, target: Partial<ControlTarget>): QuadEventAt => ({
+  tick: tickAt(tS),
+  event: { kind: 'setpoint', target: { ...quadHover.target, ...target } },
+});
+const between = (samples: QuadSample[], fromS: number, toS = Number.POSITIVE_INFINITY) => samples.filter((s) => s.tS >= fromS && s.tS <= toS);
+const maxTiltErrorRad = (samples: QuadSample[]) => Math.max(...samples.map((s) => tiltErrorRad(s.attitude, s.target)));
+const maxYawRateErrorRadS = (samples: QuadSample[]) => Math.max(...samples.map((s) => Math.abs(s.bodyRateRadS.z - s.target.yawRateRadS)));
+const aligned = (s: QuadSample) => (s.output.flags & FLIGHT_FLAG_UNALIGNED) === 0;
+// The rotation angle between the true tilt and the core's estimate of it, from alignment on.
+const maxEstimateErrorRad = (samples: QuadSample[]) => Math.max(...samples.filter(aligned).map((s) => tiltErrorRad(s.attitude, tiltRad(s.output.attitude))));
+const passes = { passed: true, failures: [] };
+
+const twoDegS = { x: 2 * DEG, y: 2 * DEG, z: 2 * DEG };
+const biased: ImuParams = { ...idealImuParams, gyroBiasRadS: twoDegS };
+
+it('hover: released level at the hover throttle, it stays level and does not turn', async () => {
+  const samples = await run(quadHover);
+  expect(evaluateQuadRun(samples, quadHover.criteria)).toEqual(passes);
+  expect(maxTiltErrorRad(samples)).toBeLessThan(1e-9);
+  expect(maxYawRateErrorRadS(samples)).toBeLessThan(1e-9);
+});
+
+// Measured 4.9 mN; the window is 250 samples, so the first aligned one is tick 249.
+it('releases the quad releaseS after its first aligned sample, held still until then, the thrust caught up', async () => {
+  const samples = await run(quadRollRecovery);
+  const firstAligned = samples.findIndex(aligned);
+  const release = samples.findIndex((s) => !s.held);
+  expect(firstAligned).toBe(quadRollRecovery.flight.attitude.alignSamples - 1);
+  expect(release).toBe(firstAligned + tickAt(quadRollRecovery.releaseS));
+  expect(samples.slice(release).every((s) => !s.held)).toBe(true);
+
+  const { positionM, attitude } = quadRollRecovery.initial;
+  for (const s of samples.slice(0, release + 1)) {
+    expect([s.positionM, s.attitude, s.velocityMS, s.bodyRateRadS]).toEqual([positionM, attitude, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }]);
+  }
+  const followed = samples[release - 1]!.output;
+  for (const motor of MOTORS) {
+    expect(Math.abs(samples[release]!.thrustN[motor] - followed[motor] * quadRollRecovery.vehicle.maxThrustN)).toBeLessThan(0.01);
+  }
+});
+
+// Measured: within 0.23 deg from 2 s, and the estimate within 0.28 deg of the true tilt while the
+// quad accelerates sideways and back.
+it('roll recovery: held at 20 deg roll and released, it levels within the criteria', async () => {
+  const samples = await run(quadRollRecovery);
+  expect(tiltRad(quadRollRecovery.initial.attitude).rollRad).toBeCloseTo(20 * DEG, 12);
+  expect(evaluateQuadRun(samples, quadRollRecovery.criteria)).toEqual(passes);
+  expect(maxEstimateErrorRad(samples)).toBeLessThan(0.4 * DEG);
+});
+
+it('fails the same criteria without rate control', async () => {
+  const off = { kp: 0, ki: 0, kd: 0, iLimit: 0, outLimit: 0 };
+  const uncontrolled: QuadScenario = { ...quadRollRecovery, flight: { ...quadRollRecovery.flight, rollRate: off, pitchRate: off, yawRate: off } };
+  expect(evaluateQuadRun(await run(uncontrolled), uncontrolled.criteria)).toEqual({
+    passed: false,
+    failures: ['settled tilt error violated at t=2.000 s'],
+  });
+});
+
+it('is deterministic', async () => {
+  expect(await run(quadRollRecovery)).toEqual(await run(quadRollRecovery));
+  const noisy = withImu(quadRollRecovery, mpu6050ImuParams, 4);
+  expect(await run(noisy)).toEqual(await run(noisy));
+});
+
+// Measured over seeds 0 to 19: aligned and released at the same ticks as with an ideal IMU, within
+// 0.27 deg of level and 0.03 deg/s of the yaw rate from 2 s, the estimate within 0.31 deg.
+it('roll recovery with MPU6050 noise passes for seeds 0 to 19, the estimate within 0.4 deg', async () => {
+  const ideal = await run(quadRollRecovery);
+  for (let seed = 0; seed < 20; seed++) {
+    const samples = await run(withImu(quadRollRecovery, mpu6050ImuParams, seed));
+    expect(samples.findIndex((s) => !s.held), `seed ${seed}`).toBe(ideal.findIndex((s) => !s.held));
+    expect(evaluateQuadRun(samples, quadRollRecovery.criteria), `seed ${seed}`).toEqual(passes);
+    expect(maxEstimateErrorRad(samples), `seed ${seed}`).toBeLessThan(0.4 * DEG);
+  }
+});
+
+// Tilted, the quad accelerates, and until drag catches up over m / c = 3 s the accelerometer sees
+// less tilt than there is: the estimator follows it slowly, the loop holds the estimate at the
+// target, and the true tilt runs past it. Measured: 3.8 deg past at worst, 0.2 deg from 30 s.
+it('setpoint step: to 10 deg of roll and pitch at 5 s, tracked within 4.5 deg and within 0.3 deg from 30 s', async () => {
+  const criteria: QuadCriteria = { ...quadHover.criteria, settledFromS: 6, maxTiltErrorRad: 4.5 * DEG };
+  const samples = await run({ ...quadHover, durationS: 40, criteria }, [setpointAt(5, { rollRad: 10 * DEG, pitchRad: 10 * DEG })]);
+  expect(evaluateQuadRun(samples, criteria)).toEqual(passes);
+  expect(maxTiltErrorRad(between(samples, 6))).toBeGreaterThan(3 * DEG);
+  expect(maxTiltErrorRad(between(samples, 30))).toBeLessThan(0.3 * DEG);
+  const settled = samples.at(-1)!;
+  expect(tiltRad(settled.attitude).rollRad).toBeCloseTo(10 * DEG, 2);
+  expect(tiltRad(settled.attitude).pitchRad).toBeCloseTo(10 * DEG, 2);
+});
+
+// The yaw integrator winds up while held, so the rate overshoots to 93.5 deg/s after the release.
+// Measured: within 0.9 deg/s from 2.5 s and 0.51 deg/s from 3 s.
+it('yaw: a 90 deg/s yaw rate target is tracked from 3 s while the tilt stays level', async () => {
+  const criteria: QuadCriteria = { ...quadHover.criteria, settledFromS: 3, maxYawRateErrorRadS: 1 * DEG };
+  const samples = await run({ ...quadHover, target: { ...quadHover.target, yawRateRadS: 90 * DEG }, criteria });
+  expect(evaluateQuadRun(samples, criteria)).toEqual(passes);
+  expect(maxTiltErrorRad(samples)).toBeLessThan(1e-9);
+  expect(Math.max(...samples.map((s) => s.bodyRateRadS.z))).toBeLessThan(95 * DEG);
+  expect(samples.at(-1)!.bodyRateRadS.z).toBeCloseTo(90 * DEG, 4);
+});
+
+// A 20 rad/s pitch kick takes the nose to 111.8 deg. Read as yaw, pitch and roll it would be a
+// 68 deg pitch facing backwards rolled over, and a loop on those would roll; read as a tilt it
+// pitches back. Measured over seeds 0 to 9: roll within 0.11 deg, never more than 0.81 deg past
+// level on the way back, within 0.81 deg of level from 6 s, the estimate within 2.3 deg.
+it('past vertical: after a pitch kick past 90 deg it pitches back to level without rolling over', async () => {
+  const criteria: QuadCriteria = { ...quadHover.criteria, settledFromS: 6, maxTiltErrorRad: 1 * DEG };
+  for (let seed = 0; seed < 10; seed++) {
+    const samples = await run({ ...withImu(quadHover, mpu6050ImuParams, seed), criteria }, [
+      { tick: tickAt(3), event: { kind: 'kick', deltaBodyRateRadS: { x: 0, y: 20, z: 0 } } },
+    ]);
+    const after = between(samples, 3).map((s) => tiltRad(s.attitude));
+    const pitch = after.map((t) => t.pitchRad);
+    const peak = pitch.indexOf(Math.max(...pitch));
+    expect(pitch[peak], `seed ${seed}`).toBeGreaterThan(100 * DEG);
+    expect(pitch[peak], `seed ${seed}`).toBeLessThan(120 * DEG);
+    expect(Math.min(...pitch.slice(peak)), `seed ${seed}`).toBeGreaterThan(-1.5 * DEG);
+    expect(Math.max(...after.map((t) => Math.abs(t.rollRad))), `seed ${seed}`).toBeLessThan(0.25 * DEG);
+    expect(evaluateQuadRun(samples, criteria), `seed ${seed}`).toEqual(passes);
+    expect(maxEstimateErrorRad(samples), `seed ${seed}`).toBeLessThan(3 * DEG);
+  }
+});
+
+// Measured: the run moves by at most 0.07 mm from the unbiased one.
+it('seeds a +2 deg/s gyro bias on x, y and z present from the start at alignment, and flies as without it', async () => {
+  const samples = await run(withImu(quadRollRecovery, biased));
+  const firstAligned = samples.find(aligned)!;
+  // The window's float32 mean.
+  for (const axis of ['x', 'y', 'z'] as const) expect(firstAligned.output.gyroBiasRadS[axis]).toBeCloseTo(2 * DEG, 6);
+
+  const unbiased = await run(quadRollRecovery);
+  for (const [k, s] of samples.entries()) {
+    const u = unbiased[k]!;
+    expect(tiltErrorRad(s.attitude, tiltRad(u.attitude))).toBeLessThan(0.001 * DEG);
+    expect(Math.abs(s.bodyRateRadS.z - u.bodyRateRadS.z)).toBeLessThan(0.001 * DEG);
+    expect(Math.hypot(s.positionM.x - u.positionM.x, s.positionM.y - u.positionM.y, s.positionM.z - u.positionM.z)).toBeLessThan(1e-4);
+  }
+  expect(evaluateQuadRun(samples, quadRollRecovery.criteria)).toEqual(passes);
+});
+
+// The rate loops hold the biased gyro at the setpoint, so the quad turns at -2 deg/s on every
+// axis. The estimate turns with the gyro and the accelerometer pulls it back only through kp = 0.12
+// against the drag lag, so on x and y the tilt runs to 21.5 deg before the integral term learns
+// the bias, over tens of seconds. Level, the correction has no z component: z is never learned and
+// the heading turns at the bias. Measured: 7.8 deg from 60 s, 3.8 deg from 85 s, and x and y
+// learned to 1.67 and 2.06 deg/s by 90 s.
+it('a +2 deg/s gyro bias switched on mid-run shows as a tilt error the integral term removes slowly, and as a turn on z', async () => {
+  const samples = await run({ ...quadRollRecovery, durationS: 90 }, [{ tick: tickAt(5), event: { kind: 'imu', params: biased } }]);
+  expect(maxTiltErrorRad(between(samples, 2, 5))).toBeLessThan(0.5 * DEG);
+  const peak = maxTiltErrorRad(samples);
+  expect(peak).toBeGreaterThan(15 * DEG);
+  expect(peak).toBeLessThan(25 * DEG);
+  expect(maxTiltErrorRad(between(samples, 60))).toBeLessThan(9 * DEG);
+  expect(maxTiltErrorRad(between(samples, 85))).toBeLessThan(4.5 * DEG);
+
+  const learned = samples.at(-1)!.output.gyroBiasRadS;
+  expect(learned.x).toBeGreaterThan(1.5 * DEG);
+  expect(learned.y).toBeGreaterThan(1.5 * DEG);
+  expect(Math.max(...samples.map((s) => Math.abs(s.output.gyroBiasRadS.z)))).toBeLessThan(0.001 * DEG);
+  for (const s of between(samples, 10)) expect(s.bodyRateRadS.z).toBeCloseTo(-2 * DEG, 3);
+
+  expect(evaluateQuadRun(samples, quadRollRecovery.criteria)).toEqual({
+    passed: false,
+    failures: ['settled tilt error violated at t=5.178 s', 'settled yaw rate error violated at t=5.056 s'],
+  });
+});
+
+// The pivot's estimator gains on the quad: kp = 2, ki = 1 put the tilt error's poles at
+// +0.063 +- 0.85j, so it swings on. Measured: every 5 s window from 10 s to 60 s reaches 27 deg;
+// the quad's gains are within 0.15 deg from 30 s.
+it('the pivot estimator gains on the quad: after a roll step the tilt never settles, as the quad gains do', async () => {
+  const pivotGains = { ...quadHover.flight, attitude: { ...quadHover.flight.attitude, kp: 2, ki: 1 } };
+  const criteria: QuadCriteria = { ...quadHover.criteria, settledFromS: 30 };
+  const step = [setpointAt(2, { rollRad: 10 * DEG })];
+  const pivot = await run({ ...quadHover, durationS: 60, flight: pivotGains, criteria }, step);
+  for (let fromS = 10; fromS < 60; fromS += 5) {
+    expect(maxTiltErrorRad(between(pivot, fromS, fromS + 5)), `from ${fromS} s`).toBeGreaterThan(20 * DEG);
+  }
+  expect(evaluateQuadRun(pivot, criteria).passed).toBe(false);
+
+  const quad = await run({ ...quadHover, durationS: 60, criteria }, step);
+  expect(evaluateQuadRun(quad, criteria)).toEqual(passes);
+  expect(maxTiltErrorRad(between(quad, 30))).toBeLessThan(0.3 * DEG);
+});
+
+it('reproduces a live session, given setpoints, retuned, kicked and given a gyro bias mid-run, from its event log', async () => {
+  const core = await createFlightCore(wasm);
+  const scenario = withImu(quadHover, mpu6050ImuParams, 2);
+  const live = createQuadSim(scenario, core);
+  const stepTo = (tS: number) => {
+    while (live.tick < tickAt(tS)) live.step();
+  };
+
+  // A kick while held does nothing, but stays in the log.
+  live.apply({ kind: 'kick', deltaBodyRateRadS: { x: 5, y: 0, z: 0 } });
+  stepTo(1);
+  live.apply({ kind: 'setpoint', target: { ...quadHover.target, rollRad: 5 * DEG, yawRateRadS: 30 * DEG } });
+  stepTo(2);
+  live.apply({ kind: 'kick', deltaBodyRateRadS: { x: -2, y: 1, z: 3 } });
+  stepTo(2.5);
+  live.apply({ kind: 'params', flight: { ...quadHover.flight, angleKp: 4, rollRate: { ...quadHover.flight.rollRate, kd: 0.001 } } });
+  stepTo(3);
+  live.apply({ kind: 'imu', params: { ...mpu6050ImuParams, gyroBiasRadS: { x: 0, y: -1 * DEG, z: 0 } } });
+  while (!live.done) live.step();
+  const recorded = [...live.samples];
+
+  expect(live.events).toHaveLength(5);
+  expect(recorded).not.toEqual(await run(scenario));
+  // Same core: the replay also proves reset clears what the run built up.
+  expect(runQuadScenario(scenario, core, live.events)).toEqual(recorded);
+});
