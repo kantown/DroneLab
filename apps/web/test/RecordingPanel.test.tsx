@@ -149,6 +149,8 @@ const cutShort = async () => {
 it.each([
   ['a file that is not JSON', async () => 'roll recovery', /^✗Import failed: .*JSON/],
   ['a file that is not an object', async () => '[1]', /^✗Import failed: recording must be an object, got an array$/],
+  ['a file of null', async () => 'null', /^✗Import failed: recording must be an object, got null$/],
+  ['a file of a string', async () => '"x"', /^✗Import failed: recording must be an object, got "x"$/],
   [
     'a file of another format',
     async () => JSON.stringify({ format: 'dronelab.run', version: 1 }),
