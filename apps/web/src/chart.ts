@@ -37,12 +37,13 @@ export function niceTicks(min: number, max: number, approxCount: number): number
   return ticks;
 }
 
-// Padded, and rounded out to whole steps of about `approxCount` ticks: the domain holds still while new
-// data stays inside it, so a live run redraws its paths only when it grows past a step.
-export function tickDomain(lo: number, hi: number, approxCount: number): Interval {
+// Padded, and rounded out to whole steps of about a twentieth of the span: the domain holds still while
+// new data stays inside it, so a live run redraws its paths only when it grows past a step, and the
+// steps are fine enough that the data still fills most of the plot.
+export function roundedDomain(lo: number, hi: number): Interval {
   // A floor on the padding keeps an all-zero run (or no samples yet) from collapsing the axis.
-  const pad = Math.max(0.1 * (hi - lo), 0.01);
-  const step = niceStep((hi - lo + 2 * pad) / approxCount);
+  const pad = Math.max(0.05 * (hi - lo), 0.01);
+  const step = niceStep((hi - lo + 2 * pad) / 20);
   return [Math.floor((lo - pad) / step) * step, Math.ceil((hi + pad) / step) * step];
 }
 

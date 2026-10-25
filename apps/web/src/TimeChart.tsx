@@ -1,7 +1,7 @@
 import type { AxisSampleBase } from '@dronelab/scenarios';
 import { useCallback, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 
-import { crosshairKey, extendPaths, extendValues, linearScale, nearestIndex, niceTicks, tickDomain, type SeriesPaths, type SeriesValues } from './chart';
+import { crosshairKey, extendPaths, extendValues, linearScale, nearestIndex, niceTicks, roundedDomain, type SeriesPaths, type SeriesValues } from './chart';
 
 interface Timed {
   tS: number;
@@ -72,7 +72,7 @@ export function TimeChartView<S extends Timed>(props: TimeChartViewProps<S>) {
   // frame costs its new samples alone.
   const valueCache = useRef<SeriesValues<S, TimeSeries<S>> | null>(null);
   const data = useMemo(() => (valueCache.current = extendValues(valueCache.current, samples, series)), [samples, series]);
-  const [yMin, yMax] = tickDomain(Math.min(0, band?.min ?? 0, data.lo), Math.max(0, band?.max ?? 0, data.hi), Y_TICKS);
+  const [yMin, yMax] = roundedDomain(Math.min(0, band?.min ?? 0, data.lo), Math.max(0, band?.max ?? 0, data.hi));
 
   const scales = useMemo(
     () => ({
@@ -95,25 +95,25 @@ export function TimeChartView<S extends Timed>(props: TimeChartViewProps<S>) {
   // On data, not times: the times array is the cache's own and grows in place.
   const hoverIndex = useMemo(() => (hoverS === null ? null : nearestIndex(data.times, hoverS)), [data, hoverS]);
   const hovered = hoverIndex === null ? undefined : samples[hoverIndex];
-  // Plots that share a hover all show the readout, but only the one in use announces it.
-  const [active, setActive] = useState(false);
+  // Plots that share a hover all show the readout, but only the one that set it announces it.
+  const [ownS, setOwnS] = useState<number | null>(null);
+  const active = ownS === hoverS;
+  const hover = (tS: number | null) => {
+    setOwnS(tS);
+    onHover(tS);
+  };
 
   const onPointerMove = (e: PointerEvent<SVGSVGElement>) => {
     const left = e.currentTarget.getBoundingClientRect().left;
-    setActive(true);
-    onHover(x.invert(e.clientX - left));
+    hover(x.invert(e.clientX - left));
   };
   const onKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
     const next = crosshairKey(e.key, hoverIndex, samples.length, keyStep);
     if (next === undefined) return;
     e.preventDefault();
-    setActive(true);
-    onHover(next === null ? null : (samples[next]?.tS ?? null));
+    hover(next === null ? null : (samples[next]?.tS ?? null));
   };
-  const leave = () => {
-    setActive(false);
-    onHover(null);
-  };
+  const leave = () => hover(null);
 
   return (
     <>

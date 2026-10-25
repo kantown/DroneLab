@@ -42,13 +42,18 @@ export function useQuadSim(scenario: QuadScenario, core: FlightCore | null): Qua
   const sim = useRef<QuadSim | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Kept while the run adds none, so what is drawn from the events is not drawn again every step.
+  const events = useRef<{ from: QuadSim | null; list: readonly QuadEventAt[] }>({ from: null, list: [] });
 
   const publish = useCallback(() => {
     const s = sim.current;
+    if (s && (events.current.from !== s || events.current.list.length !== s.events.length)) {
+      events.current = { from: s, list: s.events.slice() };
+    }
     setSnapshot(
       s && {
         samples: s.samples.slice(),
-        events: s.events.slice(),
+        events: events.current.list,
         params: s.params,
         imuParams: s.imuParams,
         target: s.target,

@@ -133,11 +133,11 @@ describe('tilt error', () => {
     expect(html).toContain('pass band &lt; 2.0° from 1 s');
     expect(render({ panel: 'roll' })).not.toContain('class="band"');
 
-    // Tilt errors of 10 down to 2 degrees, padded to -1..11 and rounded out to steps of 5, put y at
-    // -5..15 degrees over 168..12, the band on 0..2.
+    // Tilt errors of 10 down to 2 degrees, padded to -0.5..10.5 and rounded out to whole degrees, put y
+    // at -1..11 degrees over 168..12, the band on 0..2.
     const tall = /<rect class="band" [^>]*y="([\d.]+)" height="([\d.]+)"/.exec(render({ panel: 'tiltError' }));
-    expect(Number(tall?.[1])).toBeCloseTo(168 - (156 * 7) / 20, 6);
-    expect(Number(tall?.[2])).toBeCloseTo((156 * 2) / 20, 6);
+    expect(Number(tall?.[1])).toBeCloseTo(168 - (156 * 3) / 12, 6);
+    expect(Number(tall?.[2])).toBeCloseTo((156 * 2) / 12, 6);
   });
 });
 

@@ -13,8 +13,8 @@ import {
   nearestIndex,
   niceStep,
   niceTicks,
+  roundedDomain,
   stableDomain,
-  tickDomain,
 } from '../src/chart';
 
 describe('linearScale', () => {
@@ -310,19 +310,21 @@ describe('extendPaths', () => {
   });
 });
 
-describe('tickDomain', () => {
-  it('pads by a tenth of the span and rounds out to whole steps of about the ticks asked for', () => {
-    expect(tickDomain(0, 10, 5)).toEqual([-5, 15]);
-    expect(tickDomain(-3, 0, 5)).toEqual([-4, 1]);
+describe('roundedDomain', () => {
+  it('pads by a twentieth of the span and rounds out to whole steps of about a twentieth of it', () => {
+    expect(roundedDomain(0, 10)).toEqual([-1, 11]);
+    const [lo, hi] = roundedDomain(-3, 0);
+    expect(lo).toBeCloseTo(-3.2, 9);
+    expect(hi).toBeCloseTo(0.2, 9);
   });
 
   it('holds still while the data grows inside a step', () => {
-    expect(tickDomain(0, 10.5, 5)).toEqual(tickDomain(0, 10, 5));
-    expect(tickDomain(-0.4, 10, 5)).toEqual(tickDomain(0, 10, 5));
+    expect(roundedDomain(0, 10.3)).toEqual(roundedDomain(0, 10));
+    expect(roundedDomain(-0.3, 10)).toEqual(roundedDomain(0, 10));
   });
 
   it('keeps an all-zero run from collapsing the axis', () => {
-    const [lo, hi] = tickDomain(0, 0, 5);
+    const [lo, hi] = roundedDomain(0, 0);
     expect(lo).toBeLessThan(0);
     expect(hi).toBeGreaterThan(0);
   });

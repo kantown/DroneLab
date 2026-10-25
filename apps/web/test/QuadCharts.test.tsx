@@ -149,7 +149,7 @@ it('reads every plot at the time one is hovered, and hides them all on leave', (
   expect(container.querySelector('.tooltip')).toBeNull();
 });
 
-// Stable, as the live run's events are between ticks.
+// Stable, as useQuadSim keeps the live run's events while it adds none.
 const noEvents: QuadEventAt[] = [];
 
 // Each sample counts the reads of its output.
@@ -217,6 +217,28 @@ it('announces the readout of the plot in use alone, though every plot shows it',
   expect(screen.getAllByRole('status').map((el) => el.parentElement)).toEqual([motors.parentElement]);
   fireEvent.blur(motors);
   expect(screen.queryAllByRole('status')).toEqual([]);
+});
+
+it('hands the announcement to the plot that last moved the readout', () => {
+  renderCharts();
+  const motors = screen.getByRole('img', { name: /^Commands of the four motors / });
+  fireEvent.keyDown(motors, { key: 'ArrowRight' });
+  const pitch = screen.getByRole('img', { name: /^True pitch, / });
+  pitch.getBoundingClientRect = () => ({ left: 100 }) as DOMRect;
+  fireEvent.pointerMove(pitch, { clientX: 100 + 316 });
+  expect(screen.getAllByRole('status').map((el) => el.parentElement)).toEqual([pitch.parentElement]);
+  fireEvent.keyDown(motors, { key: 'ArrowRight' });
+  expect(screen.getAllByRole('status').map((el) => el.parentElement)).toEqual([motors.parentElement]);
+});
+
+it('keeps a plot it has left quiet when another plot moves the readout back to its time', () => {
+  renderCharts();
+  const motors = screen.getByRole('img', { name: /^Commands of the four motors / });
+  const pitch = screen.getByRole('img', { name: /^True pitch, / });
+  fireEvent.keyDown(motors, { key: 'ArrowRight' });
+  fireEvent.blur(motors);
+  fireEvent.keyDown(pitch, { key: 'ArrowRight' });
+  expect(screen.getAllByRole('status').map((el) => el.parentElement)).toEqual([pitch.parentElement]);
 });
 
 it('steps the shared readout 0.1 s per arrow key from any plot', () => {
