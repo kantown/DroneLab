@@ -13,6 +13,12 @@ export interface ImuParams {
   accelBiasMS2: Vec3;
 }
 
+// Body FRD: what the body does where the IMU sits.
+export interface ImuInput {
+  bodyRateRadS: Vec3;
+  specificForceMS2: Vec3;
+}
+
 // Body FRD. The accelerometer reads specific force: -g on z when level and at rest.
 export interface ImuReading {
   gyroRadS: Vec3;
@@ -21,6 +27,8 @@ export interface ImuReading {
 
 export interface Imu {
   // Params come with each reading so that they can change mid-run without reseeding.
+  sense(input: ImuInput, params: ImuParams): ImuReading;
+  // The single-axis pivot through `sense`, on the same stream.
   read(state: AxisState, params: ImuParams): ImuReading;
 }
 
@@ -33,8 +41,6 @@ export const idealImuParams: ImuParams = Object.freeze({
   accelBiasMS2: ZERO,
 });
 
-// The IMU sits at the centre of mass on the v0 fixed pivot (M1 Decisions), which never accelerates,
-// so the specific force is (0, 0, -g) in NED rotated into the body by the roll.
 export function createImu(seed: number): Imu {
   const rng = createRng(seed);
   // Draws three normals even at sigma 0, so a change of sigma does not shift later readings.
@@ -44,18 +50,27 @@ export function createImu(seed: number): Imu {
     z: ideal.z + bias.z + sigma * rng.normal(),
   });
 
+  const sense = (input: ImuInput, params: ImuParams): ImuReading => {
+    // Before any draw, so a rejected reading leaves the stream where it was.
+    checkImuParams(params);
+    const gyroRadS = sensed(input.bodyRateRadS, params.gyroBiasRadS, params.gyroSigmaRadS);
+    const accelMS2 = sensed(input.specificForceMS2, params.accelBiasMS2, params.accelSigmaMS2);
+    return { gyroRadS, accelMS2 };
+  };
+
   return {
+    sense,
+    // The IMU sits at the centre of mass on the v0 fixed pivot (M1 Decisions), which never
+    // accelerates, so the specific force is (0, 0, -g) in NED rotated into the body by the roll.
     read(state, params) {
-      // Before any draw, so a rejected reading leaves the stream where it was.
-      checkImuParams(params);
       const g = STANDARD_GRAVITY_MS2;
-      const gyroRadS = sensed({ x: state.rollRateRadS, y: 0, z: 0 }, params.gyroBiasRadS, params.gyroSigmaRadS);
-      const accelMS2 = sensed(
-        { x: 0, y: -g * Math.sin(state.rollRad), z: -g * Math.cos(state.rollRad) },
-        params.accelBiasMS2,
-        params.accelSigmaMS2,
+      return sense(
+        {
+          bodyRateRadS: { x: state.rollRateRadS, y: 0, z: 0 },
+          specificForceMS2: { x: 0, y: -g * Math.sin(state.rollRad), z: -g * Math.cos(state.rollRad) },
+        },
+        params,
       );
-      return { gyroRadS, accelMS2 };
     },
   };
 }

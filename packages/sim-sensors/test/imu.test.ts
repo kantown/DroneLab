@@ -8,6 +8,7 @@ import {
   idealImuParams,
   mpu6050ImuParams,
   STANDARD_GRAVITY_MS2,
+  type ImuInput,
   type ImuParams,
   type ImuReading,
 } from '../src/index';
@@ -132,6 +133,72 @@ describe('createImu', () => {
 
   it('rejects a seed createRng would', () => {
     expect(() => createImu(2 ** 32)).toThrow(/^seed must be a whole number/);
+  });
+});
+
+describe('sense', () => {
+  const motion: ImuInput = {
+    bodyRateRadS: { x: 0.4, y: -1.1, z: 2.5 },
+    specificForceMS2: { x: 1.5, y: -0.8, z: -9.1 },
+  };
+
+  it('reads the body rates and the specific force on all three axes', () => {
+    expect(createImu(1).sense(motion, idealImuParams)).toEqual({
+      gyroRadS: motion.bodyRateRadS,
+      accelMS2: motion.specificForceMS2,
+    });
+  });
+
+  it.each([
+    ['gyroBiasRadS', 'x'],
+    ['gyroBiasRadS', 'y'],
+    ['gyroBiasRadS', 'z'],
+    ['accelBiasMS2', 'x'],
+    ['accelBiasMS2', 'y'],
+    ['accelBiasMS2', 'z'],
+  ] as const)('adds %s.%s exactly to its own axis', (bias, axis) => {
+    const params = { ...idealImuParams, [bias]: { ...idealImuParams[bias], [axis]: 0.123 } };
+    const ideal = createImu(1).sense(motion, idealImuParams);
+    const sensor = bias === 'gyroBiasRadS' ? 'gyroRadS' : 'accelMS2';
+    expect(createImu(2).sense(motion, params)).toEqual({
+      ...ideal,
+      [sensor]: { ...ideal[sensor], [axis]: ideal[sensor][axis] + 0.123 },
+    });
+  });
+
+  it('adds the normals of its seed times each sigma: gyro x, y, z, then accel x, y, z', () => {
+    const params: ImuParams = { ...idealImuParams, gyroSigmaRadS: 0.5, accelSigmaMS2: 2 };
+    const imu = createImu(5);
+    const rng = createRng(5);
+    const { bodyRateRadS: w, specificForceMS2: f } = motion;
+    for (let i = 0; i < 3; i++) {
+      const z = Array.from({ length: 6 }, () => rng.normal());
+      expect(imu.sense(motion, params)).toEqual({
+        gyroRadS: { x: w.x + 0.5 * z[0]!, y: w.y + 0.5 * z[1]!, z: w.z + 0.5 * z[2]! },
+        accelMS2: { x: f.x + 2 * z[3]!, y: f.y + 2 * z[4]!, z: f.z + 2 * z[5]! },
+      });
+    }
+  });
+
+  it('is what the single-axis read gives for the pivot, on the same stream', () => {
+    const pivot = (s: AxisState): ImuInput => ({
+      bodyRateRadS: { x: s.rollRateRadS, y: 0, z: 0 },
+      specificForceMS2: { x: 0, y: -G * Math.sin(s.rollRad), z: -G * Math.cos(s.rollRad) },
+    });
+    const axis = createImu(17);
+    const general = createImu(17);
+    for (let i = 0; i < 20; i++) {
+      const s = { rollRad: 0.1 * i, rollRateRadS: 0.3 - 0.05 * i };
+      expect(axis.read(s, noisy)).toEqual(general.sense(pivot(s), noisy));
+    }
+  });
+
+  it('rejects bad params before drawing, so the stream does not move', () => {
+    const imu = createImu(13);
+    expect(() => imu.sense(motion, { ...noisy, gyroBiasRadS: { ...noisy.gyroBiasRadS, y: NaN } })).toThrow(
+      new Error('params.gyroBiasRadS.y must be finite as float32, got NaN'),
+    );
+    expect(imu.sense(motion, noisy)).toEqual(createImu(13).sense(motion, noisy));
   });
 });
 
