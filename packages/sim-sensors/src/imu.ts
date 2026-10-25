@@ -1,12 +1,8 @@
-import type { AxisState } from '@dronelab/physics';
+import { STANDARD_GRAVITY_MS2, type AxisState, type Vec3 } from '@dronelab/physics';
 
 import { createRng } from './rng';
 
-export interface Vec3 {
-  x: number;
-  y: number;
-  z: number;
-}
+export { STANDARD_GRAVITY_MS2, type Vec3 };
 
 // White Gaussian noise with one sigma per sensor, the same on its three axes, and a constant bias
 // per axis in body FRD.
@@ -27,8 +23,6 @@ export interface Imu {
   // Params come with each reading so that they can change mid-run without reseeding.
   read(state: AxisState, params: ImuParams): ImuReading;
 }
-
-export const STANDARD_GRAVITY_MS2 = 9.80665;
 
 const ZERO: Vec3 = Object.freeze({ x: 0, y: 0, z: 0 });
 
