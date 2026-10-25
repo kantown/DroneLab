@@ -147,18 +147,29 @@ void flight_reset(FlightState *state) {
     navigation_reset(&state->navigation);
     mission_reset(&state->mission);
     state->collective = 0.0f;
+    state->tilt_target_roll_rad = 0.0f;
+    state->tilt_target_pitch_rad = 0.0f;
 }
 
 bool flight_load_mission(FlightState *state, const Waypoint *items, uint32_t count, uint32_t current) {
     return mission_load(&state->mission, items, count, current);
 }
 
+static bool pilot_finite(const ControlTarget *target) {
+    return isfinite(target->roll_rad) && isfinite(target->pitch_rad) && isfinite(target->yaw_rate_rad_s);
+}
+
 /* Whether this core flies the target's mode, with every field the mode reads finite. */
 static bool target_flyable(const ControlTarget *target) {
+    if (!isfinite(target->throttle)) return false;
     switch (target->mode) {
     case FLIGHT_MODE_ANGLE:
-        return isfinite(target->roll_rad) && isfinite(target->pitch_rad) && isfinite(target->yaw_rate_rad_s) &&
-               isfinite(target->throttle);
+        return pilot_finite(target);
+    case FLIGHT_MODE_ALTITUDE:
+        return pilot_finite(target) && isfinite(target->climb_rate_m_s);
+    case FLIGHT_MODE_POSITION:
+        return geo_latitude_valid(target->latitude_bam) && isfinite(target->altitude_m) &&
+               isfinite(target->heading_rad);
     default:
         return false;
     }
@@ -168,6 +179,32 @@ static void stop_motors(FlightState *state, FlightOutput *out) {
     out->motor_front_left = out->motor_front_right = out->motor_rear_right = out->motor_rear_left = 0.0f;
     out->collective = 0.0f;
     state->collective = 0.0f;
+    state->tilt_target_roll_rad = 0.0f;
+    state->tilt_target_pitch_rad = 0.0f;
+}
+
+static NavigationCommand navigate(FlightState *state, const FlightParams *params, const ControlTarget *target,
+                                  float dt) {
+    const PositionEstimate *estimate = &state->position.estimate;
+    NavigationTarget goal = {
+        .mode = target->mode,
+        .roll_rad = target->roll_rad,
+        .pitch_rad = target->pitch_rad,
+        .yaw_rate_rad_s = target->yaw_rate_rad_s,
+        .climb_rate_m_s = target->climb_rate_m_s,
+        /* Without home only its altitude is read, which needs no reference. */
+        .position_m = geo_ned(&estimate->home, target->latitude_bam, target->longitude_bam, target->altitude_m),
+        .heading_rad = target->heading_rad,
+    };
+    NavigationInput input = {
+        .attitude = state->attitude.attitude,
+        .has_heading = state->attitude.has_heading,
+        .position = *estimate,
+        .collective = state->collective,
+        .tilt_roll_rad = state->tilt_target_roll_rad,
+        .tilt_pitch_rad = state->tilt_target_pitch_rad,
+    };
+    return navigation_update(&state->navigation, &params->navigation, &goal, &input, dt);
 }
 
 FlightOutput flight_update(FlightState *state, const FlightParams *params, const SensorFrame *sensors,
@@ -216,11 +253,28 @@ FlightOutput flight_update(FlightState *state, const FlightParams *params, const
         pid_reset(&state->pitch_rate);
         pid_reset(&state->yaw_rate);
         state->rate_primed = false;
+        navigation_reset(&state->navigation);
         stop_motors(state, &out);
         return out;
     }
 
-    Vec3 setpoint = flight_rate_setpoint(&state->attitude.attitude, target, params);
+    ControlTarget angle = *target;
+    float collective = clamp01(target->throttle);
+    if (target->mode == FLIGHT_MODE_ANGLE) {
+        /* So that entering a navigation mode primes its loops. */
+        navigation_reset(&state->navigation);
+    } else {
+        NavigationCommand command = navigate(state, params, target, dt);
+        angle.roll_rad = command.roll_rad;
+        angle.pitch_rad = command.pitch_rad;
+        angle.yaw_rate_rad_s = command.yaw_rate_rad_s;
+        collective = command.collective;
+        out.velocity_setpoint_m_s = command.velocity_setpoint_m_s;
+        out.acceleration_setpoint_m_s2 = command.acceleration_setpoint_m_s2;
+        out.heading_target_rad = command.heading_target_rad;
+    }
+
+    Vec3 setpoint = flight_rate_setpoint(&state->attitude.attitude, &angle, params);
     const Vec3 *bias = &state->attitude.gyro_bias_rad_s;
     Vec3 rate = {sensors->gyro_rad_s.x - bias->x, sensors->gyro_rad_s.y - bias->y,
                  sensors->gyro_rad_s.z - bias->z};
@@ -230,11 +284,11 @@ FlightOutput flight_update(FlightState *state, const FlightParams *params, const
     out.pitch_rate_pid = pid_update(&state->pitch_rate, &params->pitch_rate, setpoint.y - rate.y, derivative.y, dt);
     out.yaw_rate_pid = pid_update(&state->yaw_rate, &params->yaw_rate, setpoint.z - rate.z, derivative.z, dt);
 
-    out.tilt_target_roll_rad = target->roll_rad;
-    out.tilt_target_pitch_rad = target->pitch_rad;
+    out.tilt_target_roll_rad = state->tilt_target_roll_rad = angle.roll_rad;
+    out.tilt_target_pitch_rad = state->tilt_target_pitch_rad = angle.pitch_rad;
 
     Vec3 command = {out.roll_rate_pid.out, out.pitch_rate_pid.out, out.yaw_rate_pid.out};
-    flight_mix(target->throttle, &command, &out);
-    out.collective = state->collective = clamp01(target->throttle);
+    flight_mix(collective, &command, &out);
+    out.collective = state->collective = collective;
     return out;
 }

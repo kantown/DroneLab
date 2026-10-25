@@ -24,7 +24,7 @@ export const SENSOR_FRESH_BARO = 2 ** 1;
 // The GPS fix was taken this tick.
 export const SENSOR_FRESH_GPS = 2 ** 2;
 
-// What the target asks of the core. One it does not know fails safe, and so far this core flies only ANGLE.
+// What the target asks of the core. One it does not know fails safe, and so far this core flies ANGLE, ALTITUDE and POSITION. Without an altitude estimate, which this core does not make yet, ALTITUDE and POSITION fly level at the hover throttle.
 // Roll, pitch, yaw rate and throttle as the collective.
 export const FLIGHT_MODE_ANGLE = 0;
 // Roll, pitch and yaw rate as in ANGLE; the climb rate moves the altitude the collective holds.
@@ -129,11 +129,11 @@ export interface PositionParams {
 export interface NavigationParams {
   // Velocity setpoint per metre of horizontal position error, 1/s.
   positionKp: number;
-  // Per horizontal NED axis: acceleration setpoint in m/s^2 from velocity error in m/s.
+  // Per horizontal NED axis: acceleration setpoint in m/s^2 from velocity error in m/s; kd is unused, with no acceleration estimate to act on.
   velocity: PidParams;
   // Climb rate setpoint per metre of altitude error, 1/s.
   altitudeKp: number;
-  // Vertical acceleration setpoint in m/s^2 from climb rate error in m/s.
+  // Vertical acceleration setpoint in m/s^2 from climb rate error in m/s; kd is unused, with no acceleration estimate to act on.
   climb: PidParams;
   // Collective that holds a level hover.
   hoverThrottle: number;
@@ -166,7 +166,7 @@ export interface ControlTarget {
   pitchRad: number;
   // Body FRD.
   yawRateRadS: number;
-  // The motors' on switch in every mode: at or below 0, or not finite, they stop and, unless the tick fails safe, the rate integrators clear. In ANGLE it is the collective, clamped to [0, 1].
+  // The motors' on switch in every mode: at or below 0, or not finite, they stop and, unless the tick fails safe, the rate integrators and the navigation loops clear. In ANGLE it is the collective, clamped to [0, 1].
   throttle: number;
   mode: FlightMode;
   // ALTITUDE: up positive.

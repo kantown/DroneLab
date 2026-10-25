@@ -29,7 +29,7 @@
 /* The GPS fix was taken this tick. */
 #define SENSOR_FRESH_GPS (1u << 2)
 
-/* What the target asks of the core. One it does not know fails safe, and so far this core flies only ANGLE. */
+/* What the target asks of the core. One it does not know fails safe, and so far this core flies ANGLE, ALTITUDE and POSITION. Without an altitude estimate, which this core does not make yet, ALTITUDE and POSITION fly level at the hover throttle. */
 typedef uint32_t FlightMode;
 /* Roll, pitch, yaw rate and throttle as the collective. */
 #define FLIGHT_MODE_ANGLE 0u
@@ -134,11 +134,11 @@ typedef struct {
 typedef struct {
     /* Velocity setpoint per metre of horizontal position error, 1/s. */
     float position_kp;
-    /* Per horizontal NED axis: acceleration setpoint in m/s^2 from velocity error in m/s. */
+    /* Per horizontal NED axis: acceleration setpoint in m/s^2 from velocity error in m/s; kd is unused, with no acceleration estimate to act on. */
     PidParams velocity;
     /* Climb rate setpoint per metre of altitude error, 1/s. */
     float altitude_kp;
-    /* Vertical acceleration setpoint in m/s^2 from climb rate error in m/s. */
+    /* Vertical acceleration setpoint in m/s^2 from climb rate error in m/s; kd is unused, with no acceleration estimate to act on. */
     PidParams climb;
     /* Collective that holds a level hover. */
     float hover_throttle;
@@ -171,7 +171,7 @@ typedef struct {
     float pitch_rad;
     /* Body FRD. */
     float yaw_rate_rad_s;
-    /* The motors' on switch in every mode: at or below 0, or not finite, they stop and, unless the tick fails safe, the rate integrators clear. In ANGLE it is the collective, clamped to [0, 1]. */
+    /* The motors' on switch in every mode: at or below 0, or not finite, they stop and, unless the tick fails safe, the rate integrators and the navigation loops clear. In ANGLE it is the collective, clamped to [0, 1]. */
     float throttle;
     FlightMode mode;
     /* ALTITUDE: up positive. */
