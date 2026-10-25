@@ -16,8 +16,17 @@ import {
   type Vec3,
 } from '../src/index';
 
-// A mass other than 1 and a drag lag other than the default's, so a lost factor of m shows.
-const params: QuadParams = { ...defaultQuadParams, massKg: 1.6, dragKgS: 0.4 };
+// Every value other than the default's, and the mass other than 1, so a param read from the wrong
+// place or a lost factor shows.
+const params: QuadParams = {
+  massKg: 1.6,
+  inertiaKgM2: { x: 0.007, y: 0.009, z: 0.015 },
+  armM: 0.25,
+  maxThrustN: 6,
+  motorTimeConstantS: 0.04,
+  yawTorquePerThrustM: 0.02,
+  dragKgS: 0.4,
+};
 const dtS = 0.0005;
 const zero: Vec3 = { x: 0, y: 0, z: 0 };
 const level: Quat = { w: 1, x: 0, y: 0, z: 0 };
@@ -111,8 +120,9 @@ it('forces come from the thrust the motors have, not the one commanded', () => {
 });
 
 it('a step command reaches 1 − 1/e of its thrust after one time constant, at any step', () => {
-  for (const dt of [0.03, 0.01, 0.0005, 0.0001]) {
-    const end = fly(quad(), each(1), params.motorTimeConstantS, params, dt);
+  const tau = params.motorTimeConstantS;
+  for (const steps of [1, 4, 80, 400]) {
+    const end = fly(quad(), each(1), tau, params, tau / steps);
     expectClose(end.thrustN, each(params.maxThrustN * (1 - Math.exp(-1))), 9);
   }
 });
