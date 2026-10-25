@@ -11,13 +11,13 @@
 /* The estimator has not aligned since the reset: every motor 0, no correction. */
 #define FLIGHT_FLAG_UNALIGNED (1u << 1)
 
-/* The attitude has no heading from the magnetometer: no usable field since alignment, or none for the magnetometer timeout. Navigation then holds level with a yaw rate of 0. */
+/* The attitude has no heading from the magnetometer: no usable field since alignment, or none for the magnetometer timeout. Navigation then holds level with a yaw rate of 0. This core does not set it yet. */
 #define FLIGHT_FLAG_NO_HEADING (1u << 2)
 
-/* No barometer reference yet, or no fresh pressure for the barometer timeout: the vertical estimate coasts. */
+/* No barometer reference yet, or no fresh pressure for the barometer timeout: the vertical estimate coasts. This core does not set it yet. */
 #define FLIGHT_FLAG_NO_ALTITUDE (1u << 3)
 
-/* No home yet, or no fresh GPS fix for the GPS timeout: the horizontal estimate coasts. */
+/* No home yet, or no fresh GPS fix for the GPS timeout: the horizontal estimate coasts. This core does not set it yet. */
 #define FLIGHT_FLAG_NO_POSITION (1u << 4)
 
 /* The magnetometer field was read this tick. */
@@ -29,7 +29,7 @@
 /* The GPS fix was taken this tick. */
 #define SENSOR_FRESH_GPS (1u << 2)
 
-/* What the target asks of the core. One it does not know fails safe. */
+/* What the target asks of the core. One it does not know fails safe, and so far this core flies only ANGLE. */
 typedef uint32_t FlightMode;
 /* Roll, pitch, yaw rate and throttle as the collective. */
 #define FLIGHT_MODE_ANGLE 0u
@@ -66,7 +66,7 @@ typedef struct {
     Vec3 velocity_m_s;
 } GpsFix;
 
-/* One tick's sensor reads, body FRD. The IMU is read every tick; the others count only when their fresh bit is set, and are ignored otherwise, whatever they hold. */
+/* One tick's sensor reads, body FRD. The IMU is read every tick; the others count only when their fresh bit is set, and are ignored otherwise, whatever they hold. This core ignores them all so far. */
 typedef struct {
     Vec3 gyro_rad_s;
     /* Specific force: (0, 0, -g) level and at rest. */

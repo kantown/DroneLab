@@ -145,6 +145,7 @@ export function quadRecordingCore(alignedFrom = 0) {
       return aligned ? coreOutput : { ...coreOutput, flags: FLIGHT_FLAG_UNALIGNED };
     },
     loadMission: () => true,
+    mission: () => [],
     nedFromHome: () => null,
     layout: () => [],
     values: () => [],

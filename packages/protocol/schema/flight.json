@@ -13,17 +13,17 @@
     {
       "name": "FLIGHT_FLAG_NO_HEADING",
       "bit": 2,
-      "doc": "The attitude has no heading from the magnetometer: no usable field since alignment, or none for the magnetometer timeout. Navigation then holds level with a yaw rate of 0."
+      "doc": "The attitude has no heading from the magnetometer: no usable field since alignment, or none for the magnetometer timeout. Navigation then holds level with a yaw rate of 0. This core does not set it yet."
     },
     {
       "name": "FLIGHT_FLAG_NO_ALTITUDE",
       "bit": 3,
-      "doc": "No barometer reference yet, or no fresh pressure for the barometer timeout: the vertical estimate coasts."
+      "doc": "No barometer reference yet, or no fresh pressure for the barometer timeout: the vertical estimate coasts. This core does not set it yet."
     },
     {
       "name": "FLIGHT_FLAG_NO_POSITION",
       "bit": 4,
-      "doc": "No home yet, or no fresh GPS fix for the GPS timeout: the horizontal estimate coasts."
+      "doc": "No home yet, or no fresh GPS fix for the GPS timeout: the horizontal estimate coasts. This core does not set it yet."
     },
     { "name": "SENSOR_FRESH_MAG", "bit": 0, "set": "SensorFresh", "doc": "The magnetometer field was read this tick." },
     { "name": "SENSOR_FRESH_BARO", "bit": 1, "set": "SensorFresh", "doc": "The pressure was read this tick." },
@@ -32,7 +32,7 @@
   "enums": [
     {
       "name": "FlightMode",
-      "doc": "What the target asks of the core. One it does not know fails safe.",
+      "doc": "What the target asks of the core. One it does not know fails safe, and so far this core flies only ANGLE.",
       "values": [
         { "name": "FLIGHT_MODE_ANGLE", "value": 0, "doc": "Roll, pitch, yaw rate and throttle as the collective." },
         {
@@ -93,7 +93,7 @@
     },
     {
       "name": "SensorFrame",
-      "doc": "One tick's sensor reads, body FRD. The IMU is read every tick; the others count only when their fresh bit is set, and are ignored otherwise, whatever they hold.",
+      "doc": "One tick's sensor reads, body FRD. The IMU is read every tick; the others count only when their fresh bit is set, and are ignored otherwise, whatever they hold. This core ignores them all so far.",
       "fields": [
         { "name": "gyro_rad_s", "type": "Vec3" },
         { "name": "accel_m_s2", "type": "Vec3", "doc": "Specific force: (0, 0, -g) level and at rest." },

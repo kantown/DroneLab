@@ -49,6 +49,16 @@ it.each([
   }
 });
 
+it.each(['home.latitudeBam', 'home.longitudeBam', 'point.latitudeBam', 'point.longitudeBam'])('rejects a %s that is no binary angle', (path) => {
+  const [where, key] = path.split('.') as ['home' | 'point', 'latitudeBam' | 'longitudeBam'];
+  const at = { latitudeBam: 0, longitudeBam: 0, altitudeM: 0 };
+  for (const value of [Number.NaN, 0.5, 2 ** 31]) {
+    const home = where === 'home' ? { ...at, [key]: value } : at;
+    const point = where === 'point' ? { ...at, [key]: value } : at;
+    expect(() => core.nedFromHome(home, point)).toThrow(`${path} must be a whole number in [-2^31, 2^31), got ${value}`);
+  }
+});
+
 it('refuses a home whose latitude is out of range', () => {
   expect(core.nedFromHome({ latitudeBam: 2 ** 30 + 1, longitudeBam: 0 }, { latitudeBam: 0, longitudeBam: 0, altitudeM: 0 })).toBeNull();
 });

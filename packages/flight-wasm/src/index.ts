@@ -2,6 +2,7 @@ import {
   FLIGHT_MISSION_CAPACITY,
   readFlightOutput,
   readVec3,
+  readWaypoint,
   STRUCT_SIZE,
   writeControlTarget,
   writeFlightParams,
@@ -37,6 +38,8 @@ interface Exports {
   fc_output(): number;
   fc_mission(): number;
   fc_load_mission(count: number, current: number): number;
+  fc_mission_items(): number;
+  fc_mission_count(): number;
   fc_geo_ned(homeLatitudeBam: number, homeLongitudeBam: number, latitudeBam: number, longitudeBam: number, altitudeM: number): number;
   fc_reset(): void;
   fc_update(dt: number): void;
@@ -49,6 +52,8 @@ export interface FlightCore {
   // False, keeping the old mission, for more than FLIGHT_MISSION_CAPACITY waypoints or one that does
   // not check. `current` is the waypoint to fly next, clamped into the list.
   loadMission(waypoints: readonly Waypoint[], current: number): boolean;
+  // The waypoints the core holds; the index it flies next is in each output.
+  mission(): Waypoint[];
   // The core's conversion to world NED from home, for comparing with the TS geodesy; null for a home
   // whose latitude is out of range.
   nedFromHome(home: Pick<Waypoint, 'latitudeBam' | 'longitudeBam'>, point: Waypoint): Vec3 | null;
@@ -60,6 +65,13 @@ export async function createFlightCore(wasm: ArrayBuffer | ArrayBufferView): Pro
   const { instance } = await wasmHost.instantiate(wasm);
   const ex = instance.exports as unknown as Exports;
   ex._initialize();
+  // An i32 parameter or field would take any other number modulo 2^32, so a bad angle could pass as
+  // a valid one.
+  const checkBinaryAngle = (value: number, what: string) => {
+    if (!(Number.isInteger(value) && value >= -(2 ** 31) && value < 2 ** 31)) {
+      throw new Error(`${what} must be a whole number in [-2^31, 2^31), got ${value}`);
+    }
+  };
   // Linked with ALLOW_MEMORY_GROWTH=0, so the buffer is never detached and one view stays valid.
   const view = new DataView(ex.memory.buffer);
   const [sensorsPtr, paramsPtr, targetPtr, outputPtr, missionPtr] = [ex.fc_sensors(), ex.fc_params(), ex.fc_target(), ex.fc_output(), ex.fc_mission()];
@@ -87,13 +99,25 @@ export async function createFlightCore(wasm: ArrayBuffer | ArrayBufferView): Pro
       // Past capacity a write would run over whatever the module keeps after the buffer.
       if (waypoints.length > FLIGHT_MISSION_CAPACITY) return false;
       waypoints.forEach((waypoint, i) => {
+        checkBinaryAngle(waypoint.latitudeBam, `waypoints[${i}].latitudeBam`);
+        checkBinaryAngle(waypoint.longitudeBam, `waypoints[${i}].longitudeBam`);
+        // Only the scratch buffer: the mission changes once the core takes the whole load.
         writeWaypoint(view, missionPtr + i * STRUCT_SIZE.Waypoint, waypoint);
       });
       // The module takes it modulo 2^32, so a larger one would wrap rather than clamp.
       return ex.fc_load_mission(waypoints.length, Math.min(current, 0xffffffff)) !== 0;
     },
 
+    mission() {
+      const ptr = ex.fc_mission_items();
+      return Array.from({ length: ex.fc_mission_count() }, (_, i) => readWaypoint(view, ptr + i * STRUCT_SIZE.Waypoint));
+    },
+
     nedFromHome(home, point) {
+      checkBinaryAngle(home.latitudeBam, 'home.latitudeBam');
+      checkBinaryAngle(home.longitudeBam, 'home.longitudeBam');
+      checkBinaryAngle(point.latitudeBam, 'point.latitudeBam');
+      checkBinaryAngle(point.longitudeBam, 'point.longitudeBam');
       const ptr = ex.fc_geo_ned(home.latitudeBam, home.longitudeBam, point.latitudeBam, point.longitudeBam, point.altitudeM);
       return ptr === 0 ? null : readVec3(view, ptr);
     },

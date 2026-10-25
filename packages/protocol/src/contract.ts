@@ -6,13 +6,13 @@ export const FLIGHT_FLAG_FAILSAFE = 2 ** 0;
 // The estimator has not aligned since the reset: every motor 0, no correction.
 export const FLIGHT_FLAG_UNALIGNED = 2 ** 1;
 
-// The attitude has no heading from the magnetometer: no usable field since alignment, or none for the magnetometer timeout. Navigation then holds level with a yaw rate of 0.
+// The attitude has no heading from the magnetometer: no usable field since alignment, or none for the magnetometer timeout. Navigation then holds level with a yaw rate of 0. This core does not set it yet.
 export const FLIGHT_FLAG_NO_HEADING = 2 ** 2;
 
-// No barometer reference yet, or no fresh pressure for the barometer timeout: the vertical estimate coasts.
+// No barometer reference yet, or no fresh pressure for the barometer timeout: the vertical estimate coasts. This core does not set it yet.
 export const FLIGHT_FLAG_NO_ALTITUDE = 2 ** 3;
 
-// No home yet, or no fresh GPS fix for the GPS timeout: the horizontal estimate coasts.
+// No home yet, or no fresh GPS fix for the GPS timeout: the horizontal estimate coasts. This core does not set it yet.
 export const FLIGHT_FLAG_NO_POSITION = 2 ** 4;
 
 // The magnetometer field was read this tick.
@@ -24,7 +24,7 @@ export const SENSOR_FRESH_BARO = 2 ** 1;
 // The GPS fix was taken this tick.
 export const SENSOR_FRESH_GPS = 2 ** 2;
 
-// What the target asks of the core. One it does not know fails safe.
+// What the target asks of the core. One it does not know fails safe, and so far this core flies only ANGLE.
 // Roll, pitch, yaw rate and throttle as the collective.
 export const FLIGHT_MODE_ANGLE = 0;
 // Roll, pitch and yaw rate as in ANGLE; the climb rate moves the altitude the collective holds.
@@ -61,7 +61,7 @@ export interface GpsFix {
   velocityMS: Vec3;
 }
 
-// One tick's sensor reads, body FRD. The IMU is read every tick; the others count only when their fresh bit is set, and are ignored otherwise, whatever they hold.
+// One tick's sensor reads, body FRD. The IMU is read every tick; the others count only when their fresh bit is set, and are ignored otherwise, whatever they hold. This core ignores them all so far.
 export interface SensorFrame {
   gyroRadS: Vec3;
   // Specific force: (0, 0, -g) level and at rest.

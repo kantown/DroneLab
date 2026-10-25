@@ -59,6 +59,15 @@ EMSCRIPTEN_KEEPALIVE uint32_t fc_load_mission(uint32_t count, uint32_t current) 
     return flight_load_mission(&state, mission, count, current);
 }
 
+/* The mission as the core holds it, so a test can see what a load stored. */
+EMSCRIPTEN_KEEPALIVE const Waypoint *fc_mission_items(void) {
+    return state.mission.items;
+}
+
+EMSCRIPTEN_KEEPALIVE uint32_t fc_mission_count(void) {
+    return state.mission.count;
+}
+
 /* The core's conversion alone, so a test can hold it against the TS geodesy; NULL for a home whose
    latitude is out of range. */
 EMSCRIPTEN_KEEPALIVE const Vec3 *fc_geo_ned(int32_t home_latitude_bam, int32_t home_longitude_bam, int32_t latitude_bam,

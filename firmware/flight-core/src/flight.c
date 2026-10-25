@@ -187,9 +187,8 @@ FlightOutput flight_update(FlightState *state, const FlightParams *params, const
     }
     out.mission_index = state->mission.index;
 
-    if (status == ESTIMATOR_REJECTED || !target_flyable(target)) {
-        out.flags = FLIGHT_FLAG_FAILSAFE;
-    }
+    bool failsafe = status == ESTIMATOR_REJECTED || !target_flyable(target);
+    if (failsafe) out.flags = FLIGHT_FLAG_FAILSAFE;
     /* A core that does not know its attitude never spins the motors, failsafe or not. */
     if (!state->attitude.aligned) {
         out.flags |= FLIGHT_FLAG_UNALIGNED;
@@ -199,7 +198,7 @@ FlightOutput flight_update(FlightState *state, const FlightParams *params, const
     /* Zero throttle stands in for disarmed until arming exists (M6/M7), in every mode. Failsafe comes
        before it: the PIDs stay as they were whatever the throttle. */
     bool throttle_on = target->throttle > 0.0f && isfinite(target->throttle);
-    if (out.flags != 0) {
+    if (failsafe) {
         state->rate_primed = false;
         if (!throttle_on) {
             stop_motors(state, &out);

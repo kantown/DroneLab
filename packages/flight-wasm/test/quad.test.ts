@@ -140,8 +140,20 @@ it('ignores fresh navigation sensors and the fields angle mode does not read', (
 });
 
 describe('loadMission', () => {
-  const waypoint = (i: number): Waypoint => ({ latitudeBam: 1000 * i - 5000, longitudeBam: -7 * i, altitudeM: 2 + i });
+  const waypoint = (i: number): Waypoint => ({ latitudeBam: 1000 * i - 5000, longitudeBam: -7 * i - 1, altitudeM: 2 + i });
   const index = () => core.update(level(), hover, DT).missionIndex;
+
+  it('stores the waypoints in order, as the native load does', () => {
+    const waypoints = [waypoint(0), waypoint(1), waypoint(2)];
+    expect(core.loadMission(waypoints, 1)).toBe(true);
+    expect(core.mission()).toEqual(waypoints);
+    // float32: altitudes a float32 holds exactly round-trip unchanged.
+    const full = Array.from({ length: FLIGHT_MISSION_CAPACITY }, (_, i) => ({ ...waypoint(i), altitudeM: 0.5 * i - 3 }));
+    expect(core.loadMission(full, 0)).toBe(true);
+    expect(core.mission()).toEqual(full);
+    expect(core.loadMission([waypoint(5)], 0)).toBe(true);
+    expect(core.mission()).toEqual([waypoint(5)]);
+  });
 
   it('loads the waypoints and the index to fly next, clamped into the list', () => {
     expect(core.loadMission([waypoint(0), waypoint(1), waypoint(2)], 1)).toBe(true);
@@ -175,6 +187,7 @@ describe('loadMission', () => {
     );
     expect(core.loadMission(unread, 0)).toBe(false);
     expect(index()).toBe(2);
+    expect(core.mission()).toEqual([waypoint(0), waypoint(1), waypoint(2)]);
   });
 
   it('refuses a waypoint that does not check, keeping the old mission', () => {
@@ -182,6 +195,28 @@ describe('loadMission', () => {
     expect(core.loadMission([waypoint(0), { ...waypoint(1), latitudeBam: 2 ** 30 + 1 }], 0)).toBe(false);
     expect(core.loadMission([waypoint(0), { ...waypoint(1), altitudeM: Number.NaN }], 0)).toBe(false);
     expect(index()).toBe(2);
+    expect(core.mission()).toEqual([waypoint(0), waypoint(1), waypoint(2)]);
+  });
+
+  it.each([
+    ['latitudeBam', Number.NaN],
+    ['latitudeBam', 0.5],
+    ['latitudeBam', 3 * 2 ** 30],
+    ['longitudeBam', 2 ** 31],
+    ['longitudeBam', -(2 ** 31) - 1],
+  ] as const)('rejects a %s of %d, which is no binary angle, keeping the old mission', (key, value) => {
+    expect(core.loadMission([waypoint(0), waypoint(1)], 1)).toBe(true);
+    expect(() => core.loadMission([waypoint(2), { ...waypoint(3), [key]: value }], 0)).toThrow(
+      `waypoints[1].${key} must be a whole number in [-2^31, 2^31), got ${value}`,
+    );
+    expect(core.mission()).toEqual([waypoint(0), waypoint(1)]);
+    expect(index()).toBe(1);
+  });
+
+  it('takes the extreme binary angles', () => {
+    const extremes = [{ latitudeBam: -(2 ** 30), longitudeBam: -(2 ** 31), altitudeM: 0 }, { latitudeBam: 2 ** 30, longitudeBam: 2 ** 31 - 1, altitudeM: 0 }];
+    expect(core.loadMission(extremes, 0)).toBe(true);
+    expect(core.mission()).toEqual(extremes);
   });
 
   it('rejects a current that is not a whole number from 0', () => {
@@ -193,6 +228,7 @@ describe('loadMission', () => {
     expect(core.loadMission([waypoint(0), waypoint(1)], 1)).toBe(true);
     core.reset();
     expect(index()).toBe(0);
+    expect(core.mission()).toEqual([]);
   });
 });
 

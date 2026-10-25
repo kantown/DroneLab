@@ -101,6 +101,7 @@ const INERT_CORE: FlightCore = {
     throw new Error('the inert core is never stepped');
   },
   loadMission: () => false,
+  mission: () => [],
   nedFromHome: () => null,
   layout: () => [],
   values: () => [],
