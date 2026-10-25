@@ -27,7 +27,7 @@ export interface SensorFrame {
   accelMS2: Vec3;
 }
 
-export interface ControlTarget {
+export interface AxisControlTarget {
   rollRad: number;
 }
 
@@ -56,7 +56,7 @@ export interface EstimatorParams {
   alignTimeoutS: number;
 }
 
-export interface FlightParams {
+export interface AxisFlightParams {
   roll: PidParams;
   baseThrottle: number;
   attitude: EstimatorParams;
@@ -69,7 +69,7 @@ export interface PidOutput {
   out: number;
 }
 
-export interface FlightOutput {
+export interface AxisFlightOutput {
   motorLeft: number;
   motorRight: number;
   rollPid: PidOutput;
@@ -122,11 +122,11 @@ export function readSensorFrame(view: DataView, ptr: number): SensorFrame {
   };
 }
 
-export function writeControlTarget(view: DataView, ptr: number, value: ControlTarget): void {
+export function writeAxisControlTarget(view: DataView, ptr: number, value: AxisControlTarget): void {
   view.setFloat32(ptr, value.rollRad, true);
 }
 
-export function readControlTarget(view: DataView, ptr: number): ControlTarget {
+export function readAxisControlTarget(view: DataView, ptr: number): AxisControlTarget {
   return {
     rollRad: view.getFloat32(ptr, true),
   };
@@ -172,13 +172,13 @@ export function readEstimatorParams(view: DataView, ptr: number): EstimatorParam
   };
 }
 
-export function writeFlightParams(view: DataView, ptr: number, value: FlightParams): void {
+export function writeAxisFlightParams(view: DataView, ptr: number, value: AxisFlightParams): void {
   writePidParams(view, ptr, value.roll);
   view.setFloat32(ptr + 20, value.baseThrottle, true);
   writeEstimatorParams(view, ptr + 24, value.attitude);
 }
 
-export function readFlightParams(view: DataView, ptr: number): FlightParams {
+export function readAxisFlightParams(view: DataView, ptr: number): AxisFlightParams {
   return {
     roll: readPidParams(view, ptr),
     baseThrottle: view.getFloat32(ptr + 20, true),
@@ -202,7 +202,7 @@ export function readPidOutput(view: DataView, ptr: number): PidOutput {
   };
 }
 
-export function writeFlightOutput(view: DataView, ptr: number, value: FlightOutput): void {
+export function writeAxisFlightOutput(view: DataView, ptr: number, value: AxisFlightOutput): void {
   view.setFloat32(ptr, value.motorLeft, true);
   view.setFloat32(ptr + 4, value.motorRight, true);
   writePidOutput(view, ptr + 8, value.rollPid);
@@ -211,7 +211,7 @@ export function writeFlightOutput(view: DataView, ptr: number, value: FlightOutp
   writeVec3(view, ptr + 44, value.gyroBiasRadS);
 }
 
-export function readFlightOutput(view: DataView, ptr: number): FlightOutput {
+export function readAxisFlightOutput(view: DataView, ptr: number): AxisFlightOutput {
   return {
     motorLeft: view.getFloat32(ptr, true),
     motorRight: view.getFloat32(ptr + 4, true),
@@ -232,17 +232,17 @@ export function layoutTable(): number[] {
     16, 0, 4, 8, 12,
     // SensorFrame
     24, 0, 4, 8, 12, 16, 20,
-    // ControlTarget
+    // AxisControlTarget
     4, 0,
     // PidParams
     20, 0, 4, 8, 12, 16,
     // EstimatorParams
     28, 0, 4, 8, 12, 16, 20, 24,
-    // FlightParams
+    // AxisFlightParams
     52, 0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48,
     // PidOutput
     16, 0, 4, 8, 12,
-    // FlightOutput
+    // AxisFlightOutput
     56, 0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52,
   ];
 }

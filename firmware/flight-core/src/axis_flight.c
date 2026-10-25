@@ -1,6 +1,6 @@
 #include <math.h>
 
-#include "flight_core/flight.h"
+#include "flight_core/axis_flight.h"
 
 #define PI_F 3.14159265f
 
@@ -16,15 +16,15 @@ static float wrap_pi(float angle) {
     return wrapped > -PI_F ? wrapped : wrapped + 2.0f * PI_F;
 }
 
-void flight_reset(FlightState *state) {
+void axis_flight_reset(AxisFlightState *state) {
     pid_reset(&state->roll);
     estimator_reset(&state->attitude);
 }
 
-FlightOutput flight_update(FlightState *state, const FlightParams *params,
-                           const SensorFrame *sensors, const ControlTarget *target,
+AxisFlightOutput axis_flight_update(AxisFlightState *state, const AxisFlightParams *params,
+                           const SensorFrame *sensors, const AxisControlTarget *target,
                            float dt) {
-    FlightOutput out = {0};
+    AxisFlightOutput out = {0};
 
     EstimatorStatus status = estimator_update(&state->attitude, &params->attitude,
                                               &sensors->gyro_rad_s, &sensors->accel_m_s2, dt);

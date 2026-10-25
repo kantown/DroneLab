@@ -2,9 +2,9 @@ import {
   FLIGHT_FLAG_FAILSAFE,
   FLIGHT_FLAG_UNALIGNED,
   type EstimatorParams,
-  type FlightCore,
-  type FlightOutput,
-  type FlightParams,
+  type AxisFlightCore,
+  type AxisFlightOutput,
+  type AxisFlightParams,
   type Quat,
 } from '@dronelab/flight-wasm';
 import { stepAxis, type AxisParams, type AxisState } from '@dronelab/physics';
@@ -28,7 +28,7 @@ export interface AxisScenario {
   initial: AxisState;
   targetRollRad: number;
   axis: AxisParams;
-  flight: FlightParams;
+  flight: AxisFlightParams;
   imu: AxisImu;
   criteria: AxisCriteria;
 }
@@ -39,12 +39,12 @@ export interface AxisSampleBase extends AxisState {
   tS: number;
   targetRollRad: number;
   imu: ImuReading;
-  output: Omit<FlightOutput, 'attitude' | 'gyroBiasRadS'>;
+  output: Omit<AxisFlightOutput, 'attitude' | 'gyroBiasRadS'>;
 }
 
 // From this core, whose controller is given the IMU reading and nothing else.
 export interface AxisSample extends AxisSampleBase {
-  output: FlightOutput;
+  output: AxisFlightOutput;
 }
 
 export interface AxisVerdict {
@@ -55,7 +55,7 @@ export interface AxisVerdict {
 // Applied at the start of controller tick `tick`, before the IMU reads the state. A disturbance is a
 // kick: it changes the roll rate, as a push would, and the gyro sees it.
 export type AxisEvent =
-  | { kind: 'params'; flight: FlightParams }
+  | { kind: 'params'; flight: AxisFlightParams }
   | { kind: 'imu'; params: ImuParams }
   | { kind: 'disturb'; deltaRollRateRadS: number };
 
@@ -68,7 +68,7 @@ export interface AxisSim {
   // Index of the next controller tick, at t = tick * controlDtS.
   readonly tick: number;
   readonly done: boolean;
-  readonly params: FlightParams;
+  readonly params: AxisFlightParams;
   readonly imuParams: ImuParams;
   readonly samples: readonly AxisSample[];
   // Everything applied so far, scheduled or live, in the order it was applied; replaying it as a
@@ -79,7 +79,7 @@ export interface AxisSim {
 }
 
 // The core's state belongs to the sim from here on: one live sim per core.
-export function createAxisSim(scenario: AxisScenario, core: FlightCore, schedule: readonly AxisEventAt[] = []): AxisSim {
+export function createAxisSim(scenario: AxisScenario, core: AxisFlightCore, schedule: readonly AxisEventAt[] = []): AxisSim {
   const physicsPerControl = wholeRatio(scenario.controlDtS, scenario.physicsDtS, 'controlDtS / physicsDtS');
   const lastTick = wholeRatio(scenario.durationS, scenario.controlDtS, 'durationS / controlDtS');
   checkParams(scenario.flight, 'scenario.flight');
@@ -167,7 +167,7 @@ export function createAxisSim(scenario: AxisScenario, core: FlightCore, schedule
   };
 }
 
-export function runAxisScenario(scenario: AxisScenario, core: FlightCore, schedule: readonly AxisEventAt[] = []): AxisSample[] {
+export function runAxisScenario(scenario: AxisScenario, core: AxisFlightCore, schedule: readonly AxisEventAt[] = []): AxisSample[] {
   const sim = createAxisSim(scenario, core, schedule);
   while (!sim.done) sim.step();
   return [...sim.samples];
@@ -246,7 +246,7 @@ function seededImu(seed: number): Imu {
   }
 }
 
-function frozenParams(flight: FlightParams): FlightParams {
+function frozenParams(flight: AxisFlightParams): AxisFlightParams {
   return Object.freeze({
     roll: Object.freeze({ ...flight.roll }),
     baseThrottle: flight.baseThrottle,
@@ -264,7 +264,7 @@ function checkEvent(event: AxisEvent, what: string) {
 }
 
 // The core holds params as float32, where a double past ~3.4e38 is already Infinity.
-function checkParams(flight: FlightParams, what: string) {
+function checkParams(flight: AxisFlightParams, what: string) {
   const { kp, ki, kd, iLimit, outLimit } = flight.roll;
   if (![kp, ki, kd, iLimit, outLimit, flight.baseThrottle].every((v) => Number.isFinite(Math.fround(v)))) {
     throw new Error(`${what} must be finite as float32`);

@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
-import { createFlightCore } from '@dronelab/flight-wasm';
+import { createAxisFlightCore } from '@dronelab/flight-wasm';
 import {
   createAxisRecording,
   createAxisSim,
@@ -50,7 +50,7 @@ const kickAt = (tick: number, degS: number): AxisEventAt => ({
 
 // A run of `scenario` kicked by `schedule`, as the JSON file an export writes.
 async function recordingFile(schedule: AxisEventAt[], scenario: AxisScenario = rollRecovery): Promise<string> {
-  const sim = createAxisSim(scenario, await createFlightCore(wasm), schedule);
+  const sim = createAxisSim(scenario, await createAxisFlightCore(wasm), schedule);
   while (!sim.done) sim.step();
   return JSON.stringify(createAxisRecording(scenario, sim));
 }

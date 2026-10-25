@@ -1,4 +1,4 @@
-import type { ControlTarget, FlightCore, FlightOutput, FlightParams, SensorFrame } from '@dronelab/flight-wasm';
+import type { AxisControlTarget, AxisFlightCore, AxisFlightOutput, AxisFlightParams, SensorFrame } from '@dronelab/flight-wasm';
 
 import { idealImuParams, STANDARD_GRAVITY_MS2, type ImuReading } from '@dronelab/sim-sensors';
 
@@ -32,7 +32,7 @@ export const scenario: AxisScenario = {
 // What an ideal IMU reads level and at rest.
 export const levelImu: ImuReading = { gyroRadS: { x: 0, y: 0, z: 0 }, accelMS2: { x: 0, y: 0, z: -STANDARD_GRAVITY_MS2 } };
 
-export const fixedOutput: FlightOutput = {
+export const fixedOutput: AxisFlightOutput = {
   motorLeft: 1,
   motorRight: 0,
   rollPid: { p: 0, i: 0, d: 0, out: 0 },
@@ -43,9 +43,9 @@ export const fixedOutput: FlightOutput = {
 
 export function recordingCore() {
   const log: string[] = [];
-  const calls: { sensors: SensorFrame; target: ControlTarget; dt: number }[] = [];
-  let params: FlightParams | undefined;
-  const core: FlightCore = {
+  const calls: { sensors: SensorFrame; target: AxisControlTarget; dt: number }[] = [];
+  let params: AxisFlightParams | undefined;
+  const core: AxisFlightCore = {
     setParams(p) {
       log.push('setParams');
       params = p;

@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
-import { createFlightCore, type FlightCore } from '@dronelab/flight-wasm';
+import { createAxisFlightCore, type AxisFlightCore } from '@dronelab/flight-wasm';
 import { attitudeRollRad, rollRecovery, type AxisScenario } from '@dronelab/scenarios';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -26,7 +26,7 @@ const live = () => {
   return current;
 };
 
-function Tuned({ core }: { core: FlightCore }) {
+function Tuned({ core }: { core: AxisFlightCore }) {
   current = useAxisSim(scenario, core).live;
   return current && <TuningPanel live={current} defaults={scenario.flight} />;
 }
@@ -48,7 +48,7 @@ const readout = () =>
 
 // A run in progress: ticks 0..4 have run, tick 5 is next.
 async function renderRunning() {
-  render(<Tuned core={await createFlightCore(wasm)} />);
+  render(<Tuned core={await createAxisFlightCore(wasm)} />);
   act(() => live().step(5));
   return { kp: gain('kp'), ki: gain('ki'), kd: gain('kd') };
 }
@@ -80,7 +80,7 @@ it("shows the run's estimator gains in a group of their own, with their units", 
 });
 
 it('has no values to show before the first tick', async () => {
-  render(<Tuned core={await createFlightCore(wasm)} />);
+  render(<Tuned core={await createAxisFlightCore(wasm)} />);
   expect(screen.getByRole('heading', { name: 'Roll before the first tick' })).toBeTruthy();
   expect(Object.values(readout())).toEqual(['–', '–', '–', '–', '–']);
 });

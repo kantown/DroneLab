@@ -2,12 +2,12 @@ import { readFile } from 'node:fs/promises';
 import { beforeEach, expect, it } from 'vitest';
 
 import {
-  createFlightCore,
+  createAxisFlightCore,
   FLIGHT_FLAG_FAILSAFE,
   FLIGHT_FLAG_UNALIGNED,
   layoutTable,
   type EstimatorParams,
-  type FlightCore,
+  type AxisFlightCore,
   type PidParams,
   type SensorFrame,
 } from '../src/index';
@@ -34,14 +34,14 @@ const imuAt = (rollRad: number, rollRateRadS = 0): SensorFrame => ({
 const level = imuAt(0);
 const toLevel = { rollRad: 0 };
 
-let core: FlightCore;
+let core: AxisFlightCore;
 
 function withRoll(roll: Partial<PidParams>, baseThrottle = 0.5, attitude: Partial<EstimatorParams> = {}) {
   core.setParams({ roll: { ...noGains, ...roll }, baseThrottle, attitude: { ...quickAlign, ...attitude } });
 }
 
 beforeEach(async () => {
-  core = await createFlightCore(wasm);
+  core = await createAxisFlightCore(wasm);
 });
 
 it('C struct layout matches the generated TS layout', () => {
@@ -159,7 +159,7 @@ it('setParams keeps the integrator and the alignment, so changing ki does not bu
 });
 
 it('module instances do not share state', async () => {
-  const other = await createFlightCore(wasm);
+  const other = await createAxisFlightCore(wasm);
   other.setParams({ roll: noGains, baseThrottle: 0.5, attitude: quickAlign });
   withRoll({ ki: 0.5 });
 

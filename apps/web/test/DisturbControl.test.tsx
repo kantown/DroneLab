@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
-import { createFlightCore } from '@dronelab/flight-wasm';
+import { createAxisFlightCore } from '@dronelab/flight-wasm';
 import { rollRecovery, runAxisScenario } from '@dronelab/scenarios';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -17,7 +17,7 @@ afterEach(cleanup);
 
 // A live run that nothing steps unless the test does.
 async function renderKick() {
-  const core = await createFlightCore(wasm);
+  const core = await createAxisFlightCore(wasm);
   let current: LiveAxisSim | null = null;
   function Harness() {
     const { live } = useAxisSim(rollRecovery, core);
@@ -67,7 +67,7 @@ describe('DisturbControl', () => {
       { tick: 5, event: { kind: 'disturb', deltaRollRateRadS: -25 * DEG } },
     ]);
     act(() => live().step(1));
-    const undisturbed = runAxisScenario(rollRecovery, await createFlightCore(wasm))[5];
+    const undisturbed = runAxisScenario(rollRecovery, await createAxisFlightCore(wasm))[5];
     expect(live().samples[5]?.rollRad).toBe(undisturbed?.rollRad);
     expect(live().samples[5]?.rollRateRadS).toBeCloseTo((undisturbed?.rollRateRadS ?? Number.NaN) + 75 * DEG, 12);
   });

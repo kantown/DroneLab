@@ -1,4 +1,4 @@
-import { FLIGHT_FLAG_FAILSAFE, FLIGHT_FLAG_UNALIGNED, type FlightOutput } from '@dronelab/flight-wasm';
+import { FLIGHT_FLAG_FAILSAFE, FLIGHT_FLAG_UNALIGNED, type AxisFlightOutput } from '@dronelab/flight-wasm';
 import { stepAxis } from '@dronelab/physics';
 import { describe, expect, it } from 'vitest';
 
@@ -68,7 +68,7 @@ describe('runAxisScenario', () => {
 
 describe('evaluateAxisRun', () => {
   const criteria = { settledFromS: 1, maxSettledErrorRad: 0.1 };
-  const sample = (tS: number, rollRad: number, more: Partial<AxisSample> = {}, output: Partial<FlightOutput> = {}): AxisSample => ({
+  const sample = (tS: number, rollRad: number, more: Partial<AxisSample> = {}, output: Partial<AxisFlightOutput> = {}): AxisSample => ({
     tS,
     rollRad,
     rollRateRadS: 0,

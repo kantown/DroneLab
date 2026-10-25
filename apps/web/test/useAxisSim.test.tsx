@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
-import { createFlightCore, type FlightCore } from '@dronelab/flight-wasm';
+import { createAxisFlightCore, type AxisFlightCore } from '@dronelab/flight-wasm';
 import { rollRecovery, runAxisScenario, type AxisEvent, type AxisScenario } from '@dronelab/scenarios';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
@@ -16,8 +16,8 @@ const lastTick = rollRecovery.durationS / rollRecovery.controlDtS;
 afterEach(cleanup);
 
 async function renderLive(scenario: AxisScenario = rollRecovery) {
-  const core = await createFlightCore(wasm);
-  const view = renderHook(({ s, c }: { s: AxisScenario; c: FlightCore | null }) => useAxisSim(s, c), {
+  const core = await createAxisFlightCore(wasm);
+  const view = renderHook(({ s, c }: { s: AxisScenario; c: AxisFlightCore | null }) => useAxisSim(s, c), {
     initialProps: { s: scenario, c: core },
   });
   const live = () => {
@@ -29,9 +29,9 @@ async function renderLive(scenario: AxisScenario = rollRecovery) {
 }
 
 it('is null without a core and starts at tick 0 once one arrives', async () => {
-  const core = await createFlightCore(wasm);
-  const view = renderHook(({ c }: { c: FlightCore | null }) => useAxisSim(rollRecovery, c), {
-    initialProps: { c: null as FlightCore | null },
+  const core = await createAxisFlightCore(wasm);
+  const view = renderHook(({ c }: { c: AxisFlightCore | null }) => useAxisSim(rollRecovery, c), {
+    initialProps: { c: null as AxisFlightCore | null },
   });
   expect(view.result.current).toEqual({ live: null, error: null });
 
@@ -84,7 +84,7 @@ it('steps up to the given number of ticks, publishing a new samples array each t
 it('matches the batch run when stepped to the end', async () => {
   const { live } = await renderLive();
   act(() => live().step(Number.POSITIVE_INFINITY));
-  expect(live().samples).toEqual(runAxisScenario(rollRecovery, await createFlightCore(wasm)));
+  expect(live().samples).toEqual(runAxisScenario(rollRecovery, await createAxisFlightCore(wasm)));
 });
 
 it('applies events to the live run and publishes them with the current params', async () => {

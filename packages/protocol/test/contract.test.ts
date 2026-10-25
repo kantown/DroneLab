@@ -3,18 +3,18 @@ import { expect, it } from 'vitest';
 import {
   FLIGHT_FLAG_FAILSAFE,
   FLIGHT_FLAG_UNALIGNED,
-  readFlightOutput,
-  readFlightParams,
+  readAxisFlightOutput,
+  readAxisFlightParams,
   readSensorFrame,
-  writeFlightOutput,
-  writeFlightParams,
+  writeAxisFlightOutput,
+  writeAxisFlightParams,
   writeSensorFrame,
-  type FlightOutput,
-  type FlightParams,
+  type AxisFlightOutput,
+  type AxisFlightParams,
 } from '../src/index';
 
 // Values a float32 holds exactly, so a round trip compares equal.
-const params: FlightParams = {
+const params: AxisFlightParams = {
   roll: { kp: 2, ki: 0.5, kd: 0.125, iLimit: 0.25, outLimit: 0.75 },
   baseThrottle: 0.5,
   attitude: {
@@ -27,7 +27,7 @@ const params: FlightParams = {
     alignTimeoutS: 2,
   },
 };
-const output: FlightOutput = {
+const output: AxisFlightOutput = {
   motorLeft: 0.25,
   motorRight: 0.75,
   rollPid: { p: -0.5, i: 0.125, d: 2, out: -1 },
@@ -38,11 +38,11 @@ const output: FlightOutput = {
 
 it('reads back what it writes, nested structs and flags included', () => {
   const view = new DataView(new ArrayBuffer(128));
-  writeFlightParams(view, 8, params);
-  expect(readFlightParams(view, 8)).toEqual(params);
+  writeAxisFlightParams(view, 8, params);
+  expect(readAxisFlightParams(view, 8)).toEqual(params);
 
-  writeFlightOutput(view, 8, output);
-  expect(readFlightOutput(view, 8)).toEqual(output);
+  writeAxisFlightOutput(view, 8, output);
+  expect(readAxisFlightOutput(view, 8)).toEqual(output);
 });
 
 it('writes at the given pointer, at the C offsets, little-endian', () => {
@@ -62,12 +62,12 @@ it('writes at the given pointer, at the C offsets, little-endian', () => {
 
 it('places nested fields after the struct that holds them', () => {
   const view = new DataView(new ArrayBuffer(64));
-  writeFlightParams(view, 0, params);
+  writeAxisFlightParams(view, 0, params);
   expect(view.getFloat32(16, true)).toBe(params.roll.outLimit);
   expect(view.getFloat32(20, true)).toBe(params.baseThrottle);
   expect(view.getUint32(36, true)).toBe(params.attitude.alignSamples);
 
-  writeFlightOutput(view, 0, output);
+  writeAxisFlightOutput(view, 0, output);
   expect(view.getFloat32(20, true)).toBe(output.rollPid.out);
   expect(view.getUint32(24, true)).toBe(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_UNALIGNED);
   expect(view.getFloat32(28, true)).toBe(output.attitude.w);
