@@ -73,6 +73,8 @@ async function instantiate(wasm: ArrayBuffer | ArrayBufferView) {
 
 function bind<Params, Target, Output>(ex: Exports, view: DataView, c: Controller<Params, Target, Output>) {
   const sensorsPtr = ex.fc_sensors();
+  // The static state starts zeroed, which is not the reset state: its attitude is no rotation.
+  c.reset();
   const core: Core<Params, Target, Output> = {
     setParams(params) {
       c.writeParams(view, c.paramsPtr, params);

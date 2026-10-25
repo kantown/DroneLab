@@ -203,6 +203,19 @@ static void test_the_tilt_rate_setpoint_is_limited_in_magnitude_keeping_its_dire
     TEST_ASSERT_FLOAT_WITHIN(1e-6f, sp.x, sp.y);
 }
 
+static void test_a_gain_whose_product_overflows_still_asks_for_the_limit(void) {
+    const float gains[] = {1e20f, 3e38f, INFINITY};
+    for (int i = 0; i < 3; i++) {
+        params.angle_kp = gains[i];
+        Vec3 sp = setpoint(heading(0.0f), target(0.5f, 0.0f, 0.0f, 0.5f));
+        TEST_ASSERT_FLOAT_WITHIN(1e-6f, 3.0f, sp.x);
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, sp.y);
+        sp = setpoint(heading(0.0f), target(0.0f, 0.0f, 0.0f, 0.5f));
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, sp.x);
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, sp.y);
+    }
+}
+
 static void test_a_non_positive_or_nan_tilt_rate_limit_allows_no_tilt_rate(void) {
     const float limits[] = {0.0f, -1.0f, NAN};
     for (int i = 0; i < 3; i++) {
@@ -568,6 +581,7 @@ int main(void) {
     RUN_TEST(test_a_roll_or_pitch_error_gives_angle_kp_times_it_as_rate_setpoint);
     RUN_TEST(test_the_error_takes_the_short_way_round);
     RUN_TEST(test_the_tilt_rate_setpoint_is_limited_in_magnitude_keeping_its_direction);
+    RUN_TEST(test_a_gain_whose_product_overflows_still_asks_for_the_limit);
     RUN_TEST(test_a_non_positive_or_nan_tilt_rate_limit_allows_no_tilt_rate);
     RUN_TEST(test_an_estimate_at_the_target_tilt_gives_no_roll_or_pitch_setpoint);
     RUN_TEST(test_the_same_tilt_under_any_heading_gives_the_same_setpoint);

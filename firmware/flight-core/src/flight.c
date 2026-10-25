@@ -66,16 +66,13 @@ Vec3 flight_rate_setpoint(const Quat *attitude, const ControlTarget *target, con
        the error is swing* * target swing, whatever the heading. */
     Quat swing = swing_of(*attitude);
     Vec3 error = rotation_vector(multiply(conjugate(swing), swing_from(target->roll_rad, target->pitch_rad)));
-    float x = params->angle_kp * error.x;
-    float y = params->angle_kp * error.y;
-    float norm = sqrtf(x * x + y * y);
+    /* Limited through the gain, on an error norm of at most pi, so a gain whose product would
+       overflow still asks for the limit. */
+    float norm = sqrtf(error.x * error.x + error.y * error.y);
+    float gain = params->angle_kp;
     float limit = params->tilt_rate_limit_rad_s;
-    if (!(norm <= limit)) {
-        float scale = limit > 0.0f ? limit / norm : 0.0f;
-        x *= scale;
-        y *= scale;
-    }
-    Vec3 setpoint = {x, y, target->yaw_rate_rad_s};
+    if (!(gain * norm <= limit)) gain = limit > 0.0f && norm > 0.0f ? limit / norm : 0.0f;
+    Vec3 setpoint = {gain * error.x, gain * error.y, target->yaw_rate_rad_s};
     return setpoint;
 }
 

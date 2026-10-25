@@ -117,6 +117,17 @@ it('outputs the estimated attitude and keeps the motors off until the alignment 
   expect(aligned.attitude).toEqual({ w: expect.closeTo(Math.cos(0.15), 6), x: expect.closeTo(Math.sin(0.15), 6), y: 0, z: 0 });
 });
 
+it('starts reset, reporting the identity attitude before it aligns', async () => {
+  const unaligned = { ...params.attitude, alignSamples: 2 };
+  const fresh = await createFlightCore(wasm);
+  fresh.setParams({ ...params, attitude: unaligned });
+  expect(fresh.update(level(), hover, DT)).toMatchObject({ flags: FLIGHT_FLAG_UNALIGNED, attitude: { w: 1, x: 0, y: 0, z: 0 } });
+
+  const axis = await createAxisFlightCore(wasm);
+  axis.setParams({ roll: noGains, baseThrottle: 0.5, attitude: unaligned });
+  expect(axis.update(level(), { rollRad: 0 }, DT)).toMatchObject({ flags: FLIGHT_FLAG_UNALIGNED, attitude: { w: 1, x: 0, y: 0, z: 0 } });
+});
+
 it('outputs the gyro bias it seeds from a still window', () => {
   const out = core.update(level({ x: 0.01, y: -0.02, z: 0.03 }), hover, DT);
   expect(out.gyroBiasRadS).toEqual({ x: expect.closeTo(0.01, 7), y: expect.closeTo(-0.02, 7), z: expect.closeTo(0.03, 7) });
