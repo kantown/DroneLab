@@ -1,14 +1,8 @@
 import {
-  readAxisFlightOutput,
   readFlightOutput,
-  writeAxisControlTarget,
-  writeAxisFlightParams,
   writeControlTarget,
   writeFlightParams,
   writeSensorFrame,
-  type AxisControlTarget,
-  type AxisFlightOutput,
-  type AxisFlightParams,
   type ControlTarget,
   type FlightOutput,
   type FlightParams,
@@ -35,60 +29,38 @@ interface Exports {
   fc_output(): number;
   fc_reset(): void;
   fc_update(dt: number): void;
-  fc_axis_params(): number;
-  fc_axis_target(): number;
-  fc_axis_output(): number;
-  fc_axis_reset(): void;
-  fc_axis_update(dt: number): void;
 }
 
-interface Core<Params, Target, Output> {
-  setParams(params: Params): void;
+export interface FlightCore {
+  setParams(params: FlightParams): void;
   reset(): void;
-  update(sensors: SensorFrame, target: Target, dt: number): Output;
+  update(sensors: SensorFrame, target: ControlTarget, dt: number): FlightOutput;
   layout(): number[];
 }
 
-export type FlightCore = Core<FlightParams, ControlTarget, FlightOutput>;
-export type AxisFlightCore = Core<AxisFlightParams, AxisControlTarget, AxisFlightOutput>;
-
-interface Controller<Params, Target, Output> {
-  paramsPtr: number;
-  targetPtr: number;
-  outputPtr: number;
-  writeParams(view: DataView, ptr: number, params: Params): void;
-  writeTarget(view: DataView, ptr: number, target: Target): void;
-  readOutput(view: DataView, ptr: number): Output;
-  reset(): void;
-  update(dt: number): void;
-}
-
-async function instantiate(wasm: ArrayBuffer | ArrayBufferView) {
+export async function createFlightCore(wasm: ArrayBuffer | ArrayBufferView): Promise<FlightCore> {
   const { instance } = await wasmHost.instantiate(wasm);
   const ex = instance.exports as unknown as Exports;
   ex._initialize();
   // Linked with ALLOW_MEMORY_GROWTH=0, so the buffer is never detached and one view stays valid.
-  return { ex, view: new DataView(ex.memory.buffer) };
-}
-
-function bind<Params, Target, Output>(ex: Exports, view: DataView, c: Controller<Params, Target, Output>) {
-  const sensorsPtr = ex.fc_sensors();
+  const view = new DataView(ex.memory.buffer);
+  const [sensorsPtr, paramsPtr, targetPtr, outputPtr] = [ex.fc_sensors(), ex.fc_params(), ex.fc_target(), ex.fc_output()];
   // The static state starts zeroed, which is not the reset state: its attitude is no rotation.
-  c.reset();
-  const core: Core<Params, Target, Output> = {
+  ex.fc_reset();
+  return {
     setParams(params) {
-      c.writeParams(view, c.paramsPtr, params);
+      writeFlightParams(view, paramsPtr, params);
     },
 
     reset() {
-      c.reset();
+      ex.fc_reset();
     },
 
     update(sensors, target, dt) {
       writeSensorFrame(view, sensorsPtr, sensors);
-      c.writeTarget(view, c.targetPtr, target);
-      c.update(dt);
-      return c.readOutput(view, c.outputPtr);
+      writeControlTarget(view, targetPtr, target);
+      ex.fc_update(dt);
+      return readFlightOutput(view, outputPtr);
     },
 
     layout() {
@@ -96,33 +68,4 @@ function bind<Params, Target, Output>(ex: Exports, view: DataView, c: Controller
       return Array.from({ length: ex.fc_layout_len() }, (_, i) => view.getUint32(ptr + i * 4, true));
     },
   };
-  return core;
-}
-
-export async function createFlightCore(wasm: ArrayBuffer | ArrayBufferView): Promise<FlightCore> {
-  const { ex, view } = await instantiate(wasm);
-  return bind(ex, view, {
-    paramsPtr: ex.fc_params(),
-    targetPtr: ex.fc_target(),
-    outputPtr: ex.fc_output(),
-    writeParams: writeFlightParams,
-    writeTarget: writeControlTarget,
-    readOutput: readFlightOutput,
-    reset: () => ex.fc_reset(),
-    update: (dt) => ex.fc_update(dt),
-  });
-}
-
-export async function createAxisFlightCore(wasm: ArrayBuffer | ArrayBufferView): Promise<AxisFlightCore> {
-  const { ex, view } = await instantiate(wasm);
-  return bind(ex, view, {
-    paramsPtr: ex.fc_axis_params(),
-    targetPtr: ex.fc_axis_target(),
-    outputPtr: ex.fc_axis_output(),
-    writeParams: writeAxisFlightParams,
-    writeTarget: writeAxisControlTarget,
-    readOutput: readAxisFlightOutput,
-    reset: () => ex.fc_axis_reset(),
-    update: (dt) => ex.fc_axis_update(dt),
-  });
 }

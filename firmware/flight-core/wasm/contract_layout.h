@@ -26,8 +26,6 @@
     offsetof(SensorFrame, accel_m_s2.x), \
     offsetof(SensorFrame, accel_m_s2.y), \
     offsetof(SensorFrame, accel_m_s2.z), \
-    sizeof(AxisControlTarget), \
-    offsetof(AxisControlTarget, roll_rad), \
     sizeof(PidParams), \
     offsetof(PidParams, kp), \
     offsetof(PidParams, ki), \
@@ -42,40 +40,11 @@
     offsetof(EstimatorParams, align_accel_spread_m_s2), \
     offsetof(EstimatorParams, align_gyro_spread_rad_s), \
     offsetof(EstimatorParams, align_timeout_s), \
-    sizeof(AxisFlightParams), \
-    offsetof(AxisFlightParams, roll.kp), \
-    offsetof(AxisFlightParams, roll.ki), \
-    offsetof(AxisFlightParams, roll.kd), \
-    offsetof(AxisFlightParams, roll.i_limit), \
-    offsetof(AxisFlightParams, roll.out_limit), \
-    offsetof(AxisFlightParams, base_throttle), \
-    offsetof(AxisFlightParams, attitude.kp), \
-    offsetof(AxisFlightParams, attitude.ki), \
-    offsetof(AxisFlightParams, attitude.bias_limit_rad_s), \
-    offsetof(AxisFlightParams, attitude.align_samples), \
-    offsetof(AxisFlightParams, attitude.align_accel_spread_m_s2), \
-    offsetof(AxisFlightParams, attitude.align_gyro_spread_rad_s), \
-    offsetof(AxisFlightParams, attitude.align_timeout_s), \
     sizeof(PidOutput), \
     offsetof(PidOutput, p), \
     offsetof(PidOutput, i), \
     offsetof(PidOutput, d), \
     offsetof(PidOutput, out), \
-    sizeof(AxisFlightOutput), \
-    offsetof(AxisFlightOutput, motor_left), \
-    offsetof(AxisFlightOutput, motor_right), \
-    offsetof(AxisFlightOutput, roll_pid.p), \
-    offsetof(AxisFlightOutput, roll_pid.i), \
-    offsetof(AxisFlightOutput, roll_pid.d), \
-    offsetof(AxisFlightOutput, roll_pid.out), \
-    offsetof(AxisFlightOutput, flags), \
-    offsetof(AxisFlightOutput, attitude.w), \
-    offsetof(AxisFlightOutput, attitude.x), \
-    offsetof(AxisFlightOutput, attitude.y), \
-    offsetof(AxisFlightOutput, attitude.z), \
-    offsetof(AxisFlightOutput, gyro_bias_rad_s.x), \
-    offsetof(AxisFlightOutput, gyro_bias_rad_s.y), \
-    offsetof(AxisFlightOutput, gyro_bias_rad_s.z), \
     sizeof(ControlTarget), \
     offsetof(ControlTarget, roll_rad), \
     offsetof(ControlTarget, pitch_rad), \

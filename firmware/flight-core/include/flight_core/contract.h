@@ -5,7 +5,7 @@
 
 #include <stdint.h>
 
-/* A non-finite IMU value or target, a dt that is not positive and finite, or an estimator step that would not be finite: no correction and the PIDs untouched, the motors at the base throttle (axis) or the target throttle when finite (quad), 0 while unaligned. A frame the estimator rejects leaves it untouched too. */
+/* A non-finite IMU value or target, a dt that is not positive and finite, or an estimator step that would not be finite: no correction and the PIDs untouched, the motors at the target throttle when finite, 0 while unaligned. A frame the estimator rejects leaves it untouched too. */
 #define FLIGHT_FLAG_FAILSAFE (1u << 0)
 
 /* The estimator has not aligned since the reset: every motor 0, no correction. */
@@ -33,10 +33,6 @@ typedef struct {
 } SensorFrame;
 
 typedef struct {
-    float roll_rad;
-} AxisControlTarget;
-
-typedef struct {
     float kp;
     float ki;
     float kd;
@@ -62,27 +58,11 @@ typedef struct {
 } EstimatorParams;
 
 typedef struct {
-    PidParams roll;
-    float base_throttle;
-    EstimatorParams attitude;
-} AxisFlightParams;
-
-typedef struct {
     float p;
     float i;
     float d;
     float out;
 } PidOutput;
-
-typedef struct {
-    float motor_left;
-    float motor_right;
-    PidOutput roll_pid;
-    uint32_t flags;
-    /* Identity until aligned. */
-    Quat attitude;
-    Vec3 gyro_bias_rad_s;
-} AxisFlightOutput;
 
 /* Angle mode. Roll and pitch are the tilt from level as a rotation vector on the heading's forward and right axes, so a pitch past vertical stays a pitch. */
 typedef struct {

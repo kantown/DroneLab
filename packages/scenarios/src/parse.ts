@@ -6,7 +6,7 @@ import type { ImuParams, ImuReading } from '@dronelab/sim-sensors';
 
 export type Parse<T> = (value: unknown, path: string) => T;
 
-// Ranges, and a whole window, are left to the sim's own checks.
+// Ranges, and a whole window, are left to the checks run once a recording is parsed.
 export const ESTIMATOR_KEYS = [
   'kp',
   'ki',
@@ -33,7 +33,7 @@ export function parseImuParams(value: unknown, path: string): ImuParams {
   };
 }
 
-// Whole, ordered and in range is left to checkReplays, which runs the sim's own tick checks.
+// Whole, ordered and in range is left to the checks run once a recording is parsed.
 export function parseEvents<E>(value: unknown, path: string, parse: Parse<E>): { tick: number; event: E }[] {
   return array(value, path).map((item, i) => {
     const at = `${path}[${i}]`;

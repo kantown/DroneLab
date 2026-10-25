@@ -1,15 +1,7 @@
-import type { AxisFlightCore, AxisFlightParams } from '@dronelab/flight-wasm';
-import { createImu, idealImuParams, type Imu, type ImuParams } from '@dronelab/sim-sensors';
+import { checkImuParams, createImu, idealImuParams, STANDARD_GRAVITY_MS2, type Imu, type ImuInput, type ImuParams } from '@dronelab/sim-sensors';
 
-import {
-  createAxisSim,
-  type AxisEvent,
-  type AxisEventAt,
-  type AxisImu,
-  type AxisSample,
-  type AxisSampleBase,
-  type AxisScenario,
-} from './axis';
+import type { AxisEvent, AxisEventAt, AxisFlightParams, AxisImu, AxisSample, AxisSampleBase, AxisScenario, AxisState } from './axis';
+import { checkEstimatorParams, seededImu, wholeRatio } from './common';
 import {
   array,
   describe,
@@ -25,12 +17,11 @@ import {
   XYZ,
   type Parse,
 } from './parse';
-import { rollRecovery } from './roll-recovery';
 
 export const AXIS_RECORDING_FORMAT = 'dronelab.axis-run';
 export const AXIS_RECORDING_VERSION = 3;
 
-// What a run was given (scenario, events) and what it produced (samples), so a replay can be checked.
+// What a run was given (scenario, events) and what it produced (samples).
 export interface AxisRecording {
   format: typeof AXIS_RECORDING_FORMAT;
   version: typeof AXIS_RECORDING_VERSION;
@@ -39,9 +30,8 @@ export interface AxisRecording {
   samples: AxisSample[];
 }
 
-// Versions 1 (M0.1) and 2 (M1) were recorded by a controller that read the true roll: they import
-// for viewing, but this core cannot replay them. They hold nothing of the estimator, and a kick
-// could also step the roll.
+// Versions 1 (M0.1) and 2 (M1) were recorded by a controller that read the true roll: they hold
+// nothing of the estimator, and a kick could also step the roll.
 export interface LegacyAxisRecording {
   format: typeof AXIS_RECORDING_FORMAT;
   version: 1 | 2;
@@ -68,30 +58,6 @@ export interface LegacyAxisEventAt {
 
 export type ImportedAxisRecording = AxisRecording | LegacyAxisRecording;
 
-export function isReplayable(recording: ImportedAxisRecording): recording is AxisRecording {
-  return recording.version === AXIS_RECORDING_VERSION;
-}
-
-export interface AxisRun {
-  readonly events: readonly AxisEventAt[];
-  readonly samples: readonly AxisSample[];
-}
-
-// `tick` is the first tick whose sample differs, or the length of the shorter run.
-export type AxisReplayCheck = { matches: true } | { matches: false; tick: number; reason: string };
-
-// Built through the parser so that what is exported always imports: it is a deep copy, and a NaN or
-// infinity (which JSON.stringify would write as null) throws here rather than when the file is read.
-export function createAxisRecording(scenario: AxisScenario, run: AxisRun): AxisRecording {
-  return parseCurrent({
-    format: AXIS_RECORDING_FORMAT,
-    version: AXIS_RECORDING_VERSION,
-    scenario,
-    events: run.events,
-    samples: run.samples,
-  });
-}
-
 // For untrusted input, e.g. JSON.parse of an imported file. Returns fresh objects holding only the
 // known fields, or throws naming the first offending path.
 export function parseAxisRecording(json: unknown): ImportedAxisRecording {
@@ -108,28 +74,23 @@ function parseCurrent(recording: Record<string, unknown>): AxisRecording {
     throw new Error(`version must be 1, 2 or ${AXIS_RECORDING_VERSION}, got ${describe(recording.version)}`);
   }
   const scenario = parseScenario(recording.scenario, 'scenario', parseFlight, parseImu);
-  checkScenario(scenario);
+  checkScenario(scenario, checkFlight);
   const events = parseEvents(recording.events, 'events', parseEvent);
-  checkReplays(scenario, events);
+  checkEvents(events, scenario, checkFlight);
   const samples = array(recording.samples, 'samples').map((sample, i) => parseSample(sample, `samples[${i}]`));
   checkSampleTimes(samples, scenario);
   return { format: AXIS_RECORDING_FORMAT, version: AXIS_RECORDING_VERSION, scenario, events, samples };
 }
 
-// Held to the sim's own checks as a version 3 file is, with an estimator added that is never run,
-// so that a file which parses shows a run the sim could have run.
+// Held to the checks of a version 3 file, bar the estimator it did not have.
 function parseLegacy(recording: Record<string, unknown>, version: 1 | 2): LegacyAxisRecording {
   // An ideal IMU reads the same whatever its seed, so version 1 samples, which predate the IMU, get
   // theirs from their state.
   const v1 = version === 1 ? createImu(0) : null;
   const scenario = parseScenario(recording.scenario, 'scenario', parseLegacyFlight, v1 ? () => ({ seed: 0, params: idealImuParams }) : parseImu);
-  const checkable = { ...scenario, flight: withEstimator(scenario.flight) };
-  checkScenario(checkable);
+  checkScenario(scenario, checkLegacyFlight);
   const events = parseEvents(recording.events, 'events', (event, path) => parseLegacyEvent(event, path, v1 !== null));
-  checkReplays(
-    checkable,
-    events.map(({ tick, event }) => ({ tick, event: event.kind === 'params' ? { kind: 'params', flight: withEstimator(event.flight) } : event })),
-  );
+  checkEvents(events, scenario, checkLegacyFlight);
   const samples = array(recording.samples, 'samples').map((sample, i) => parseSampleBase(sample, `samples[${i}]`, v1));
   checkSampleTimes(samples, scenario);
   return { format: AXIS_RECORDING_FORMAT, version, scenario, events, samples };
@@ -141,84 +102,30 @@ function checkSampleTimes(samples: readonly AxisSampleBase[], scenario: Pick<Axi
   const ticks = Math.round(scenario.durationS / scenario.controlDtS) + 1;
   if (samples.length !== ticks) throw new Error(`samples must hold one sample per controller tick, ${ticks}, got ${samples.length}`);
   for (const [tick, sample] of samples.entries()) {
-    // Computed as the sim computes it, so a file it wrote matches exactly.
+    // Computed as the sim computed it, so a file it wrote matches exactly.
     const tS = tick * scenario.controlDtS;
     if (sample.tS !== tS) throw new Error(`samples[${tick}].tS must be ${tS}, got ${sample.tS}`);
   }
 }
 
-const withEstimator = (flight: LegacyAxisFlightParams): AxisFlightParams => ({ ...flight, attitude: rollRecovery.flight.attitude });
-
-export function compareAxisSamples(recorded: readonly AxisSample[], replayed: readonly AxisSample[]): AxisReplayCheck {
-  for (const [tick, a] of recorded.entries()) {
-    const b = replayed[tick];
-    if (!b) break;
-    // !== rather than Object.is: JSON writes -0 as 0, and a recording cannot hold NaN.
-    const differs = SAMPLE_FIELDS.find(([, get]) => get(a) !== get(b));
-    if (differs) {
-      const [path, get] = differs;
-      return { matches: false, tick, reason: `${path} differs at tick ${tick}: ${get(a)} recorded, ${get(b)} replayed` };
-    }
-  }
-  if (recorded.length !== replayed.length) {
-    return {
-      matches: false,
-      tick: Math.min(recorded.length, replayed.length),
-      reason: `the recording has ${recorded.length} samples, the replay ${replayed.length}`,
-    };
-  }
-  return { matches: true };
-}
-
-const SAMPLE_FIELDS: readonly (readonly [string, (s: AxisSample) => number])[] = [
-  ['tS', (s) => s.tS],
-  ['rollRad', (s) => s.rollRad],
-  ['rollRateRadS', (s) => s.rollRateRadS],
-  ['targetRollRad', (s) => s.targetRollRad],
-  ['imu.gyroRadS.x', (s) => s.imu.gyroRadS.x],
-  ['imu.gyroRadS.y', (s) => s.imu.gyroRadS.y],
-  ['imu.gyroRadS.z', (s) => s.imu.gyroRadS.z],
-  ['imu.accelMS2.x', (s) => s.imu.accelMS2.x],
-  ['imu.accelMS2.y', (s) => s.imu.accelMS2.y],
-  ['imu.accelMS2.z', (s) => s.imu.accelMS2.z],
-  ['output.motorLeft', (s) => s.output.motorLeft],
-  ['output.motorRight', (s) => s.output.motorRight],
-  ['output.rollPid.p', (s) => s.output.rollPid.p],
-  ['output.rollPid.i', (s) => s.output.rollPid.i],
-  ['output.rollPid.d', (s) => s.output.rollPid.d],
-  ['output.rollPid.out', (s) => s.output.rollPid.out],
-  ['output.flags', (s) => s.output.flags],
-  ['output.attitude.w', (s) => s.output.attitude.w],
-  ['output.attitude.x', (s) => s.output.attitude.x],
-  ['output.attitude.y', (s) => s.output.attitude.y],
-  ['output.attitude.z', (s) => s.output.attitude.z],
-  ['output.gyroBiasRadS.x', (s) => s.output.gyroBiasRadS.x],
-  ['output.gyroBiasRadS.y', (s) => s.output.gyroBiasRadS.y],
-  ['output.gyroBiasRadS.z', (s) => s.output.gyroBiasRadS.z],
-];
-
-// Never stepped: it only lets the parser run the sim's own checks without a real core.
-const INERT_CORE: AxisFlightCore = {
-  setParams() {},
-  reset() {},
-  update() {
-    throw new Error('the inert core is never stepped');
-  },
-  layout: () => [],
-};
-
-// A file of a few hundred bytes can ask for any amount of work, and the app steps a run
-// synchronously and keeps every sample. 300000 controller steps is 10 min at the built-in 500 Hz
+// A file of a few hundred bytes could ask for any amount of work, and the app stepped a run
+// synchronously and kept every sample. 300000 controller steps is 10 min at the built-in 500 Hz
 // (about 140 MB of JSON with a noisy IMU); 100 physics steps per tick is 25 times the built-in 4
-// and keeps the worst case, 3e7 physics steps, around a second.
+// and kept the worst case, 3e7 physics steps, around a second.
 const MAX_TICKS = 300_000;
 const MAX_PHYSICS_STEPS_PER_TICK = 100;
 
-// A scenario the sim would reject (step ratios that are not whole) fails the parse, so a recording
-// that parses also starts.
-function checkScenario(scenario: AxisScenario) {
+type Scenario<F> = Omit<AxisScenario, 'flight'> & { flight: F };
+
+// The checks the sim ran on a scenario when the page still replayed these files: kept, so that a
+// file refused then is still refused, with the same message.
+function checkScenario<F>(scenario: Scenario<F>, checkFlight: (flight: F, what: string) => void) {
   try {
-    createAxisSim(scenario, INERT_CORE);
+    wholeRatio(scenario.controlDtS, scenario.physicsDtS, 'controlDtS / physicsDtS');
+    wholeRatio(scenario.durationS, scenario.controlDtS, 'durationS / controlDtS');
+    checkFlight(scenario.flight, 'scenario.flight');
+    checkImuParams(scenario.imu.params, 'scenario.imu.params');
+    seededImu(scenario.imu.seed);
   } catch (e) {
     throw new Error(`scenario: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
   }
@@ -232,14 +139,36 @@ function checkScenario(scenario: AxisScenario) {
   }
 }
 
-// The sim's own checks on the events as well (gains that overflow its float32 core, say), so the
-// replay of a recording that parses cannot throw. The sim calls the events its schedule.
-function checkReplays(scenario: AxisScenario, events: readonly AxisEventAt[]) {
-  try {
-    createAxisSim(scenario, INERT_CORE, events);
-  } catch (e) {
-    throw new Error((e instanceof Error ? e.message : String(e)).replace(/^schedule/, 'events'), { cause: e });
+type Event<F> = { kind: 'params'; flight: F } | { kind: 'imu'; params: ImuParams } | { kind: 'disturb' };
+
+// As the sim checked its schedule, whose paths named an event by its place alone.
+function checkEvents<F>(
+  events: readonly { tick: number; event: Event<F> }[],
+  scenario: Pick<AxisScenario, 'durationS' | 'controlDtS'>,
+  checkFlight: (flight: F, what: string) => void,
+) {
+  const lastTick = Math.round(scenario.durationS / scenario.controlDtS);
+  events.forEach(({ tick, event }, i) => {
+    const previous = events[i - 1]?.tick ?? 0;
+    if (!Number.isInteger(tick) || tick < previous || tick > lastTick) {
+      throw new Error(`events[${i}].tick must be a whole tick in [${previous}, ${lastTick}], got ${tick}`);
+    }
+    if (event.kind === 'params') checkFlight(event.flight, `events[${i}].flight`);
+    else if (event.kind === 'imu') checkImuParams(event.params, `events[${i}].params`);
+  });
+}
+
+// The core held params as float32, where a double past ~3.4e38 is already Infinity.
+function checkLegacyFlight(flight: LegacyAxisFlightParams, what: string) {
+  const { kp, ki, kd, iLimit, outLimit } = flight.roll;
+  if (![kp, ki, kd, iLimit, outLimit, flight.baseThrottle].every((v) => Number.isFinite(Math.fround(v)))) {
+    throw new Error(`${what} must be finite as float32`);
   }
+}
+
+function checkFlight(flight: AxisFlightParams, what: string) {
+  checkLegacyFlight(flight, what);
+  checkEstimatorParams(flight.attitude, `${what}.attitude`);
 }
 
 function parseScenario<F>(value: unknown, path: string, flight: Parse<F>, imu: Parse<AxisImu>) {
@@ -305,7 +234,7 @@ const unknownKind = (kind: unknown, path: string) => new Error(`${path}.kind mus
 function parseSampleBase(value: unknown, path: string, v1: Imu | null): AxisSampleBase {
   const sample = object(value, path);
   const state = numbers(sample, path, ['tS', 'rollRad', 'rollRateRadS', 'targetRollRad']);
-  const imu = v1 ? v1.read(state, idealImuParams) : parseReading(sample.imu, `${path}.imu`);
+  const imu = v1 ? v1.sense(onThePivot(state), idealImuParams) : parseReading(sample.imu, `${path}.imu`);
   const output = object(sample.output, `${path}.output`);
   return {
     ...state,
@@ -328,5 +257,15 @@ function parseSample(value: unknown, path: string): AxisSample {
       attitude: numbers(output.attitude, `${path}.output.attitude`, ['w', 'x', 'y', 'z']),
       gyroBiasRadS: numbers(output.gyroBiasRadS, `${path}.output.gyroBiasRadS`, XYZ),
     },
+  };
+}
+
+// The IMU sat at the centre of mass on the fixed pivot (M1 Decisions), which never accelerates, so
+// the specific force was (0, 0, -g) in NED rotated into the body by the roll.
+function onThePivot(state: AxisState): ImuInput {
+  const g = STANDARD_GRAVITY_MS2;
+  return {
+    bodyRateRadS: { x: state.rollRateRadS, y: 0, z: 0 },
+    specificForceMS2: { x: 0, y: -g * Math.sin(state.rollRad), z: -g * Math.cos(state.rollRad) },
   };
 }

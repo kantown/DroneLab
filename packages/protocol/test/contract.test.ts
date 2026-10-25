@@ -3,20 +3,24 @@ import { expect, it } from 'vitest';
 import {
   FLIGHT_FLAG_FAILSAFE,
   FLIGHT_FLAG_UNALIGNED,
-  readAxisFlightOutput,
-  readAxisFlightParams,
+  readFlightOutput,
+  readFlightParams,
   readSensorFrame,
-  writeAxisFlightOutput,
-  writeAxisFlightParams,
+  writeFlightOutput,
+  writeFlightParams,
   writeSensorFrame,
-  type AxisFlightOutput,
-  type AxisFlightParams,
+  type FlightOutput,
+  type FlightParams,
 } from '../src/index';
 
 // Values a float32 holds exactly, so a round trip compares equal.
-const params: AxisFlightParams = {
-  roll: { kp: 2, ki: 0.5, kd: 0.125, iLimit: 0.25, outLimit: 0.75 },
-  baseThrottle: 0.5,
+const params: FlightParams = {
+  angleKp: 4,
+  tiltRateLimitRadS: 3.5,
+  rollRate: { kp: 2, ki: 0.5, kd: 0.125, iLimit: 0.25, outLimit: 0.75 },
+  pitchRate: { kp: 1.5, ki: 0.25, kd: 0.0625, iLimit: 0.5, outLimit: 0.625 },
+  yawRate: { kp: 1, ki: 0.125, kd: 0, iLimit: 0.375, outLimit: 0.25 },
+  dCutoffHz: 40,
   attitude: {
     kp: 1,
     ki: 0.25,
@@ -27,10 +31,15 @@ const params: AxisFlightParams = {
     alignTimeoutS: 2,
   },
 };
-const output: AxisFlightOutput = {
-  motorLeft: 0.25,
-  motorRight: 0.75,
-  rollPid: { p: -0.5, i: 0.125, d: 2, out: -1 },
+const output: FlightOutput = {
+  motorFrontLeft: 0.25,
+  motorFrontRight: 0.75,
+  motorRearRight: 0.5,
+  motorRearLeft: 1,
+  rateSetpointRadS: { x: -1.5, y: 0.25, z: 3 },
+  rollRatePid: { p: -0.5, i: 0.125, d: 2, out: -1 },
+  pitchRatePid: { p: 0.5, i: -0.125, d: -2, out: 1 },
+  yawRatePid: { p: 0.25, i: 0, d: 0, out: 0.25 },
   flags: FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_UNALIGNED,
   attitude: { w: 0.5, x: -0.5, y: 0.5, z: -0.5 },
   gyroBiasRadS: { x: 0.25, y: -0.125, z: 4 },
@@ -38,11 +47,11 @@ const output: AxisFlightOutput = {
 
 it('reads back what it writes, nested structs and flags included', () => {
   const view = new DataView(new ArrayBuffer(128));
-  writeAxisFlightParams(view, 8, params);
-  expect(readAxisFlightParams(view, 8)).toEqual(params);
+  writeFlightParams(view, 8, params);
+  expect(readFlightParams(view, 8)).toEqual(params);
 
-  writeAxisFlightOutput(view, 8, output);
-  expect(readAxisFlightOutput(view, 8)).toEqual(output);
+  writeFlightOutput(view, 8, output);
+  expect(readFlightOutput(view, 8)).toEqual(output);
 });
 
 it('writes at the given pointer, at the C offsets, little-endian', () => {
@@ -61,15 +70,17 @@ it('writes at the given pointer, at the C offsets, little-endian', () => {
 });
 
 it('places nested fields after the struct that holds them', () => {
-  const view = new DataView(new ArrayBuffer(64));
-  writeAxisFlightParams(view, 0, params);
-  expect(view.getFloat32(16, true)).toBe(params.roll.outLimit);
-  expect(view.getFloat32(20, true)).toBe(params.baseThrottle);
-  expect(view.getUint32(36, true)).toBe(params.attitude.alignSamples);
+  const view = new DataView(new ArrayBuffer(128));
+  writeFlightParams(view, 0, params);
+  expect(view.getFloat32(24, true)).toBe(params.rollRate.outLimit);
+  expect(view.getFloat32(28, true)).toBe(params.pitchRate.kp);
+  expect(view.getFloat32(68, true)).toBe(params.dCutoffHz);
+  expect(view.getUint32(84, true)).toBe(params.attitude.alignSamples);
 
-  writeAxisFlightOutput(view, 0, output);
-  expect(view.getFloat32(20, true)).toBe(output.rollPid.out);
-  expect(view.getUint32(24, true)).toBe(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_UNALIGNED);
-  expect(view.getFloat32(28, true)).toBe(output.attitude.w);
-  expect(view.getFloat32(52, true)).toBe(output.gyroBiasRadS.z);
+  writeFlightOutput(view, 0, output);
+  expect(view.getFloat32(24, true)).toBe(output.rateSetpointRadS.z);
+  expect(view.getFloat32(40, true)).toBe(output.rollRatePid.out);
+  expect(view.getUint32(76, true)).toBe(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_UNALIGNED);
+  expect(view.getFloat32(80, true)).toBe(output.attitude.w);
+  expect(view.getFloat32(104, true)).toBe(output.gyroBiasRadS.z);
 });

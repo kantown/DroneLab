@@ -44,7 +44,4 @@ EstimatorStatus estimator_update(EstimatorState *state, const EstimatorParams *p
                                  const Vec3 *gyro_rad_s, const Vec3 *accel_m_s2, float dt,
                                  EstimatorBiasSeeding seeding);
 
-/* Roll of a body-to-world attitude, ZYX convention, in (-pi, pi]. */
-float estimator_roll_rad(const Quat *attitude);
-
 #endif

@@ -2,7 +2,6 @@ import { readFile } from 'node:fs/promises';
 import { beforeEach, expect, it } from 'vitest';
 
 import {
-  createAxisFlightCore,
   createFlightCore,
   FLIGHT_FLAG_FAILSAFE,
   FLIGHT_FLAG_UNALIGNED,
@@ -122,10 +121,6 @@ it('starts reset, reporting the identity attitude before it aligns', async () =>
   const fresh = await createFlightCore(wasm);
   fresh.setParams({ ...params, attitude: unaligned });
   expect(fresh.update(level(), hover, DT)).toMatchObject({ flags: FLIGHT_FLAG_UNALIGNED, attitude: { w: 1, x: 0, y: 0, z: 0 } });
-
-  const axis = await createAxisFlightCore(wasm);
-  axis.setParams({ roll: noGains, baseThrottle: 0.5, attitude: unaligned });
-  expect(axis.update(level(), { rollRad: 0 }, DT)).toMatchObject({ flags: FLIGHT_FLAG_UNALIGNED, attitude: { w: 1, x: 0, y: 0, z: 0 } });
 });
 
 it('outputs the gyro bias it seeds from a still window', () => {
@@ -165,14 +160,10 @@ it('reset clears the integrators and the alignment; setParams keeps them', () =>
   expect(core.update(level(), hover, DT).rollRatePid.i).toBe(0);
 });
 
-it('module instances, and the quad and axis controllers, do not share state', async () => {
+it('module instances do not share state', async () => {
   const other = await createFlightCore(wasm);
   other.setParams({ ...params, rollRate: { ...noGains, ki: 1 } });
   core.setParams({ ...params, rollRate: { ...noGains, ki: 1 } });
   core.update(level({ x: -1, y: 0, z: 0 }), hover, DT);
   expect(other.update(level(), hover, DT).rollRatePid.i).toBe(0);
-
-  const axis = await createAxisFlightCore(wasm);
-  axis.setParams({ roll: noGains, baseThrottle: 0.5, attitude: params.attitude });
-  expect(axis.update(level(), { rollRad: 0 }, DT)).toMatchObject({ motorLeft: expect.closeTo(0.5, 6), flags: 0 });
 });

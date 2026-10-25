@@ -203,8 +203,3 @@ EstimatorStatus estimator_update(EstimatorState *state, const EstimatorParams *p
     state->gyro_bias_rad_s = bias;
     return ESTIMATOR_OK;
 }
-
-float estimator_roll_rad(const Quat *attitude) {
-    const Quat *q = attitude;
-    return atan2f(2.0f * (q->w * q->x + q->y * q->z), 1.0f - 2.0f * (q->x * q->x + q->y * q->y));
-}

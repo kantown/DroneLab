@@ -1,9 +1,9 @@
 import type { AxisEventAt, AxisSample } from '@dronelab/scenarios';
-import { rollRecovery } from '@dronelab/scenarios';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 
 import { PidChartView } from '../src/PidChart';
+import { rollRecovery } from './axis-runs';
 import { levelEstimate, levelImu } from './samples';
 
 const DURATION_S = 4;

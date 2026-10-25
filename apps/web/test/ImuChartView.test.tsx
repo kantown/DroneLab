@@ -1,10 +1,10 @@
 import type { AxisEventAt, AxisSample } from '@dronelab/scenarios';
 import { idealImuParams, mpu6050ImuParams, STANDARD_GRAVITY_MS2 } from '@dronelab/sim-sensors';
-import { rollRecovery } from '@dronelab/scenarios';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import { ImuChartView, ImuTable } from '../src/ImuChart';
+import { rollRecovery } from './axis-runs';
 import { levelEstimate } from './samples';
 
 const DURATION_S = 4;

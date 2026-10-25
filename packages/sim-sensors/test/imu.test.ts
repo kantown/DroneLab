@@ -1,4 +1,3 @@
-import type { AxisState } from '@dronelab/physics';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -14,8 +13,11 @@ import {
 } from '../src/index';
 
 const G = 9.80665;
-const DEG = Math.PI / 180;
-const state: AxisState = { rollRad: 0.3, rollRateRadS: -0.7 };
+// At rest rolled 0.3 rad, turning at -0.7 rad/s about x.
+const input: ImuInput = {
+  bodyRateRadS: { x: -0.7, y: 0, z: 0 },
+  specificForceMS2: { x: 0, y: -G * Math.sin(0.3), z: -G * Math.cos(0.3) },
+};
 
 const noisy: ImuParams = {
   gyroSigmaRadS: 0.02,
@@ -26,46 +28,16 @@ const noisy: ImuParams = {
 
 const reads = (seed: number, paramsAt: (i: number) => ImuParams, n: number) => {
   const imu = createImu(seed);
-  return Array.from({ length: n }, (_, i) => imu.read(state, paramsAt(i)));
+  return Array.from({ length: n }, (_, i) => imu.sense(input, paramsAt(i)));
 };
 
 // The six channels of a reading in draw order.
 const channels = (r: ImuReading) => [r.gyroRadS.x, r.gyroRadS.y, r.gyroRadS.z, r.accelMS2.x, r.accelMS2.y, r.accelMS2.z];
 
 describe('createImu', () => {
-  it.each([
-    [0, { x: 0, y: 0, z: -G }],
-    [90, { x: 0, y: -G, z: 0 }],
-    [-90, { x: 0, y: G, z: 0 }],
-    [180, { x: 0, y: 0, z: G }],
-  ])('reads the ideal gyro and gravity at %s deg', (deg, accel) => {
-    const reading = createImu(1).read({ rollRad: deg * DEG, rollRateRadS: 0.7 }, idealImuParams);
-    expect(reading.gyroRadS).toEqual({ x: 0.7, y: 0, z: 0 });
-    expect(reading.accelMS2.x).toBeCloseTo(accel.x, 12);
-    expect(reading.accelMS2.y).toBeCloseTo(accel.y, 12);
-    expect(reading.accelMS2.z).toBeCloseTo(accel.z, 12);
-  });
-
-  it.each([
-    ['gyroBiasRadS', 'x'],
-    ['gyroBiasRadS', 'y'],
-    ['gyroBiasRadS', 'z'],
-    ['accelBiasMS2', 'x'],
-    ['accelBiasMS2', 'y'],
-    ['accelBiasMS2', 'z'],
-  ] as const)('adds %s.%s exactly to its own axis', (bias, axis) => {
-    const params = { ...idealImuParams, [bias]: { ...idealImuParams[bias], [axis]: 0.123 } };
-    const ideal = createImu(1).read(state, idealImuParams);
-    const sensor = bias === 'gyroBiasRadS' ? 'gyroRadS' : 'accelMS2';
-    expect(createImu(2).read(state, params)).toEqual({
-      ...ideal,
-      [sensor]: { ...ideal[sensor], [axis]: ideal[sensor][axis] + 0.123 },
-    });
-  });
-
   it('adds noise with the mean and sigma of its params, independent on each axis', () => {
     const n = 100_000;
-    const ideal = [state.rollRateRadS, 0, 0, 0, -G * Math.sin(state.rollRad), -G * Math.cos(state.rollRad)];
+    const ideal = [input.bodyRateRadS, input.specificForceMS2].flatMap((v) => [v.x, v.y, v.z]);
     const bias = [noisy.gyroBiasRadS, noisy.accelBiasMS2].flatMap((b) => [b.x, b.y, b.z]);
     const sigma = [0, 1, 2, 3, 4, 5].map((k) => (k < 3 ? noisy.gyroSigmaRadS : noisy.accelSigmaMS2));
     const noise = reads(3, () => noisy, n).map((r) => channels(r).map((v, k) => v - ideal[k]! - bias[k]!));
@@ -87,12 +59,12 @@ describe('createImu', () => {
 
   it('draws six normals of its seed per reading: gyro x, y, z, then accel x, y, z', () => {
     const unit: ImuParams = { ...idealImuParams, gyroSigmaRadS: 1, accelSigmaMS2: 1 };
-    const level: AxisState = { rollRad: 0, rollRateRadS: 0 };
+    const level: ImuInput = { bodyRateRadS: { x: 0, y: 0, z: 0 }, specificForceMS2: { x: 0, y: 0, z: -G } };
     const imu = createImu(5);
     const rng = createRng(5);
     for (let i = 0; i < 3; i++) {
       const z = Array.from({ length: 6 }, () => rng.normal());
-      expect(imu.read(level, unit)).toEqual({
+      expect(imu.sense(level, unit)).toEqual({
         gyroRadS: { x: z[0], y: z[1], z: z[2] },
         accelMS2: { x: z[3], y: z[4], z: -G + z[5]! },
       });
@@ -116,8 +88,8 @@ describe('createImu', () => {
     const shaky = reads(11, () => ({ ...noisy, gyroSigmaRadS: 5 * noisy.gyroSigmaRadS }), 20);
     shaky.forEach((r, i) => {
       expect(r.accelMS2).toEqual(calm[i]!.accelMS2);
-      expect(r.gyroRadS.x - state.rollRateRadS - noisy.gyroBiasRadS.x).toBeCloseTo(
-        5 * (calm[i]!.gyroRadS.x - state.rollRateRadS - noisy.gyroBiasRadS.x),
+      expect(r.gyroRadS.x - input.bodyRateRadS.x - noisy.gyroBiasRadS.x).toBeCloseTo(
+        5 * (calm[i]!.gyroRadS.x - input.bodyRateRadS.x - noisy.gyroBiasRadS.x),
         12,
       );
     });
@@ -125,10 +97,10 @@ describe('createImu', () => {
 
   it('rejects bad params before drawing, so the stream does not move', () => {
     const imu = createImu(13);
-    expect(() => imu.read(state, { ...noisy, accelSigmaMS2: -1 })).toThrow(
+    expect(() => imu.sense(input, { ...noisy, accelSigmaMS2: -1 })).toThrow(
       new Error('params.accelSigmaMS2 must be >= 0 and finite as float32, got -1'),
     );
-    expect(imu.read(state, noisy)).toEqual(createImu(13).read(state, noisy));
+    expect(imu.sense(input, noisy)).toEqual(createImu(13).sense(input, noisy));
   });
 
   it('rejects a seed createRng would', () => {
@@ -177,19 +149,6 @@ describe('sense', () => {
         gyroRadS: { x: w.x + 0.5 * z[0]!, y: w.y + 0.5 * z[1]!, z: w.z + 0.5 * z[2]! },
         accelMS2: { x: f.x + 2 * z[3]!, y: f.y + 2 * z[4]!, z: f.z + 2 * z[5]! },
       });
-    }
-  });
-
-  it('is what the single-axis read gives for the pivot, on the same stream', () => {
-    const pivot = (s: AxisState): ImuInput => ({
-      bodyRateRadS: { x: s.rollRateRadS, y: 0, z: 0 },
-      specificForceMS2: { x: 0, y: -G * Math.sin(s.rollRad), z: -G * Math.cos(s.rollRad) },
-    });
-    const axis = createImu(17);
-    const general = createImu(17);
-    for (let i = 0; i < 20; i++) {
-      const s = { rollRad: 0.1 * i, rollRateRadS: 0.3 - 0.05 * i };
-      expect(axis.read(s, noisy)).toEqual(general.sense(pivot(s), noisy));
     }
   });
 

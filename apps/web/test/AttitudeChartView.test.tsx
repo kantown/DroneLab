@@ -1,10 +1,11 @@
 import { FLIGHT_FLAG_UNALIGNED } from '@dronelab/flight-wasm';
-import { rollRecovery, type AxisEvent, type AxisEventAt, type AxisSample } from '@dronelab/scenarios';
+import type { AxisEvent, AxisEventAt, AxisSample } from '@dronelab/scenarios';
 import { idealImuParams, STANDARD_GRAVITY_MS2 } from '@dronelab/sim-sensors';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import { AttitudeChart, AttitudeChartView, AttitudeTable } from '../src/AttitudeChart';
+import { rollRecovery } from './axis-runs';
 
 const DURATION_S = 4;
 const CONTROL_DT_S = 0.5;

@@ -50,8 +50,10 @@ static EstimatorStatus step(Vec3 gyro, Vec3 accel) {
     return estimator_update(&state, &params, &gyro, &accel, DT, seeding);
 }
 
+/* Roll of the estimate, ZYX convention, in (-pi, pi]. */
 static float roll(void) {
-    return estimator_roll_rad(&state.attitude);
+    const Quat *q = &state.attitude;
+    return atan2f(2.0f * (q->w * q->x + q->y * q->z), 1.0f - 2.0f * (q->x * q->x + q->y * q->y));
 }
 
 static float wrap(float angle) {
@@ -512,17 +514,6 @@ static void test_upside_down_aligns_to_a_half_turn(void) {
     TEST_ASSERT_FLOAT_WITHIN(1e-3f, -near, roll());
 }
 
-static void test_roll_of_an_attitude_is_in_minus_pi_to_pi(void) {
-    const float angles[] = {0.0f, 0.3f, -1.2f, 3.0f, -3.0f};
-    for (size_t i = 0; i < 5; i++) {
-        Quat q = {cosf(0.5f * angles[i]), sinf(0.5f * angles[i]), 0.0f, 0.0f};
-        TEST_ASSERT_FLOAT_WITHIN(1e-5f, angles[i], estimator_roll_rad(&q));
-    }
-    /* A full turn and a bit wraps back to the bit. */
-    Quat q = {cosf(0.5f * (2.0f * PI_F + 0.2f)), sinf(0.5f * (2.0f * PI_F + 0.2f)), 0.0f, 0.0f};
-    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.2f, estimator_roll_rad(&q));
-}
-
 static void test_reset_clears_the_attitude_bias_and_alignment(void) {
     align_still(0.3f);
     for (int i = 0; i < 1000; i++) step(vec(0.05f, 0.0f, 0.0f), accel_at(0.3f));
@@ -564,7 +555,6 @@ int main(void) {
     RUN_TEST(test_a_window_whose_vectors_cancel_aligns_to_its_latest_sample_past_the_timeout);
     RUN_TEST(test_a_still_window_with_an_unusable_mean_waits_for_the_timeout);
     RUN_TEST(test_upside_down_aligns_to_a_half_turn);
-    RUN_TEST(test_roll_of_an_attitude_is_in_minus_pi_to_pi);
     RUN_TEST(test_reset_clears_the_attitude_bias_and_alignment);
     return UNITY_END();
 }
