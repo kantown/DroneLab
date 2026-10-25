@@ -104,6 +104,17 @@ static void test_noisy_tilt_aligns_to_the_window_mean_well_inside_one_sample_noi
     TEST_ASSERT_FLOAT_WITHIN(0.5f * sigma / G, tilt, roll());
 }
 
+static void test_alignment_takes_the_window_mean_not_its_last_sample(void) {
+    /* Alternating 1 deg either side of 20 deg, within the spread limit, ending on the high side: the
+       mean points at 20 deg exactly, the last sample at 21. */
+    const float tilt = 20.0f * PI_F / 180.0f;
+    const float off = 1.0f * PI_F / 180.0f;
+    params.align_samples = 10;
+    for (int i = 1; i <= 10; i++) step(vec(0.0f, 0.0f, 0.0f), accel_at(i % 2 == 0 ? tilt + off : tilt - off));
+    TEST_ASSERT_TRUE(state.aligned);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, tilt, roll());
+}
+
 static void test_motion_inside_the_window_restarts_it(void) {
     params.align_samples = 10;
     for (int i = 1; i <= 10; i++) step(vec(i == 5 ? 1.0f : 0.0f, 0.0f, 0.0f), accel_at(0.0f));
@@ -144,6 +155,21 @@ static void test_a_rotation_that_never_settles_aligns_at_the_timeout_then_conver
     TEST_ASSERT_FLOAT_WITHIN(1e-3f, 0.0f, wrap(roll() - truth));
 }
 
+static void test_frames_with_an_unusable_vector_still_count_towards_the_timeout(void) {
+    /* Turning too fast to ever be still, with every other accelerometer read failing: the timeout is
+       time since reset, so it still aligns about 1 s in rather than after 1 s of usable frames. */
+    const float rate = 1.0f;
+    float truth = 0.0f;
+    float t = 0.0f;
+    for (int i = 0; !state.aligned; i++) {
+        step(vec(rate, 0.0f, 0.0f), i % 2 == 0 ? accel_at(truth) : vec(0.0f, 0.0f, 0.0f));
+        truth += rate * DT;
+        t += DT;
+        TEST_ASSERT_TRUE(t < 1.3f);
+    }
+    TEST_ASSERT_TRUE(t > 0.99f);
+}
+
 static void test_an_unusable_accelerometer_vector_never_counts_towards_the_window(void) {
     params.align_samples = 10;
     const Vec3 unusable[] = {vec(0.0f, 0.0f, 0.0f), vec(0.0f, 0.0f, 1e-30f), vec(0.0f, 1e20f, 0.0f),
@@ -159,10 +185,15 @@ static void test_an_unusable_accelerometer_vector_never_counts_towards_the_windo
 }
 
 static void test_an_unusable_vector_after_alignment_integrates_the_gyro_only(void) {
-    align_still(0.0f);
-    for (int i = 0; i < 250; i++) TEST_ASSERT_EQUAL_INT(ESTIMATOR_OK, step(vec(1.0f, 0.0f, 0.0f), vec(0.0f, 0.0f, 0.0f)));
-    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.5f, roll());
-    TEST_ASSERT_EQUAL_FLOAT(0.0f, state.gyro_bias_rad_s.x);
+    const Vec3 unusable[] = {vec(0.0f, 0.0f, 0.0f), vec(0.0f, 0.0f, 1e-30f), vec(0.0f, 1e20f, 0.0f),
+                             vec(0.0f, 0.0f, -0.4f * G), vec(0.0f, 0.0f, -2.1f * G)};
+    for (size_t k = 0; k < sizeof unusable / sizeof unusable[0]; k++) {
+        estimator_reset(&state);
+        align_still(0.0f);
+        for (int i = 0; i < 250; i++) TEST_ASSERT_EQUAL_INT(ESTIMATOR_OK, step(vec(1.0f, 0.0f, 0.0f), unusable[k]));
+        TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.5f, roll());
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, state.gyro_bias_rad_s.x);
+    }
 
     /* A level accelerometer would have pulled the estimate back towards 0. */
     estimator_reset(&state);
@@ -377,8 +408,10 @@ int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_still_and_level_aligns_after_the_window_then_holds_identity);
     RUN_TEST(test_noisy_tilt_aligns_to_the_window_mean_well_inside_one_sample_noise);
+    RUN_TEST(test_alignment_takes_the_window_mean_not_its_last_sample);
     RUN_TEST(test_motion_inside_the_window_restarts_it);
     RUN_TEST(test_a_rotation_that_never_settles_aligns_at_the_timeout_then_converges);
+    RUN_TEST(test_frames_with_an_unusable_vector_still_count_towards_the_timeout);
     RUN_TEST(test_an_unusable_accelerometer_vector_never_counts_towards_the_window);
     RUN_TEST(test_an_unusable_vector_after_alignment_integrates_the_gyro_only);
     RUN_TEST(test_a_zero_window_counts_as_one_sample);
