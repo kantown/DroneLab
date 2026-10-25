@@ -90,7 +90,7 @@ typedef struct {
     float pitch_rad;
     /* Body FRD. */
     float yaw_rate_rad_s;
-    /* Collective, clamped to [0, 1]; at or below 0 the motors stop and the rate integrators clear. */
+    /* Collective, clamped to [0, 1]; at or below 0 the motors stop and, unless the tick fails safe, the rate integrators clear. */
     float throttle;
 } ControlTarget;
 

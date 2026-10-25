@@ -118,7 +118,7 @@
         {
           "name": "throttle",
           "type": "f32",
-          "doc": "Collective, clamped to [0, 1]; at or below 0 the motors stop and the rate integrators clear."
+          "doc": "Collective, clamped to [0, 1]; at or below 0 the motors stop and, unless the tick fails safe, the rate integrators clear."
         }
       ]
     },

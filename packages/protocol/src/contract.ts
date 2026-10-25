@@ -85,7 +85,7 @@ export interface ControlTarget {
   pitchRad: number;
   // Body FRD.
   yawRateRadS: number;
-  // Collective, clamped to [0, 1]; at or below 0 the motors stop and the rate integrators clear.
+  // Collective, clamped to [0, 1]; at or below 0 the motors stop and, unless the tick fails safe, the rate integrators clear.
   throttle: number;
 }
 

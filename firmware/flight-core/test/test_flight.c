@@ -351,8 +351,16 @@ static void test_a_nan_cutoff_leaves_the_derivative_unfiltered(void) {
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, -params.roll_rate.kd * 0.1f / DT, out.roll_rate_pid.d);
 }
 
+/* Rates ramping on all three axes, so the derivative D acts on is far from 0 going into a gap. */
+static void ramp_rate(void) {
+    tick(level_frame(vec(0.1f, 0.1f, 0.1f)), hover);
+    tick(level_frame(vec(0.2f, 0.2f, 0.2f)), hover);
+    TEST_ASSERT_TRUE(state.rate_derivative_rad_s2.x > 1.0f);
+    TEST_ASSERT_TRUE(state.rate_derivative_rad_s2.z > 1.0f);
+}
+
 /* After the event, a rate unlike the last one measured: the first rate-loop tick gives D = 0, the
-   next one D again. */
+   next one D again, through the filter started afresh. */
 static void assert_d_primes_afresh(void) {
     FlightOutput first = tick(level_frame(vec(0.3f, 0.3f, 0.3f)), hover);
     TEST_ASSERT_EQUAL_UINT32(0, first.flags);
@@ -360,7 +368,8 @@ static void assert_d_primes_afresh(void) {
     TEST_ASSERT_EQUAL_FLOAT(0.0f, first.pitch_rate_pid.d);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, first.yaw_rate_pid.d);
     FlightOutput next = tick(level_frame(vec(0.4f, 0.4f, 0.4f)), hover);
-    TEST_ASSERT_FLOAT_WITHIN(1e-3f, -params.roll_rate.kd * 0.1f / DT, next.roll_rate_pid.d);
+    float k = params.d_cutoff_hz > 0.0f ? 1.0f - expf(-2.0f * PI_F * params.d_cutoff_hz * DT) : 1.0f;
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, -params.roll_rate.kd * k * 0.1f / DT, next.roll_rate_pid.d);
 }
 
 static void test_the_first_rate_loop_tick_after_alignment_gives_no_d(void) {
@@ -388,7 +397,7 @@ static void test_the_first_rate_loop_tick_after_a_reset_gives_no_d(void) {
 
 static void test_the_first_rate_loop_tick_after_failsafe_gives_no_d(void) {
     align_level();
-    tick(level_frame(vec(0.0f, 0.0f, 0.0f)), hover);
+    ramp_rate();
     SensorFrame bad = level_frame(vec(NAN, 0.0f, 0.0f));
     TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE, tick(bad, hover).flags);
     TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE, tick(bad, hover).flags);
@@ -397,14 +406,23 @@ static void test_the_first_rate_loop_tick_after_failsafe_gives_no_d(void) {
 
 static void test_the_first_rate_loop_tick_after_zero_throttle_gives_no_d(void) {
     align_level();
-    tick(level_frame(vec(0.0f, 0.0f, 0.0f)), hover);
+    ramp_rate();
     tick(level_frame(vec(0.0f, 0.0f, 0.0f)), target(0.0f, 0.0f, 0.0f, 0.0f));
+    assert_d_primes_afresh();
+}
+
+static void test_a_filtered_derivative_restarts_from_zero_after_a_gap(void) {
+    params.d_cutoff_hz = 20.0f;
+    align_level();
+    for (int i = 1; i <= 20; i++) tick(level_frame(vec(0.01f * i, 0.01f * i, 0.01f * i)), hover);
+    TEST_ASSERT_TRUE(state.rate_derivative_rad_s2.x > 1.0f);
+    tick(level_frame(vec(NAN, 0.0f, 0.0f)), hover);
     assert_d_primes_afresh();
 }
 
 static void test_a_dt_small_enough_to_overflow_the_derivative_primes_again(void) {
     align_level();
-    tick(level_frame(vec(0.0f, 0.0f, 0.0f)), hover);
+    ramp_rate();
     FlightOutput out = tick_at(level_frame(vec(1.0f, 0.0f, 0.0f)), hover, 1e-40f);
     TEST_ASSERT_EQUAL_UINT32(0, out.flags);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, out.roll_rate_pid.d);
@@ -567,6 +585,7 @@ int main(void) {
     RUN_TEST(test_the_first_rate_loop_tick_after_a_reset_gives_no_d);
     RUN_TEST(test_the_first_rate_loop_tick_after_failsafe_gives_no_d);
     RUN_TEST(test_the_first_rate_loop_tick_after_zero_throttle_gives_no_d);
+    RUN_TEST(test_a_filtered_derivative_restarts_from_zero_after_a_gap);
     RUN_TEST(test_a_dt_small_enough_to_overflow_the_derivative_primes_again);
     RUN_TEST(test_zero_throttle_stops_the_motors_skips_the_rate_loop_and_clears_its_integrators);
     RUN_TEST(test_failsafe_runs_all_four_at_the_target_throttle_and_leaves_the_pids_untouched);
