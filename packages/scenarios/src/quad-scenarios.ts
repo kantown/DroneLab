@@ -1,12 +1,13 @@
+import type { FlightParams } from '@dronelab/flight-wasm';
 import { defaultQuadParams, hoverCommand } from '@dronelab/physics';
 import { idealImuParams } from '@dronelab/sim-sensors';
 
-import type { QuadFlightParams, QuadScenario } from './quad';
+import { angleFlightParams, angleTarget, type AngleFlightParams, type QuadScenario } from './quad';
 
 const DEG = Math.PI / 180;
 
 // For defaultQuadParams.
-export const quadFlight: QuadFlightParams = Object.freeze({
+const m3Flight: AngleFlightParams = Object.freeze({
   // A quarter of the rate loops' crossover, so the cascade does not fight itself.
   angleKp: 6,
   tiltRateLimitRadS: 4,
@@ -38,6 +39,14 @@ export const quadFlight: QuadFlightParams = Object.freeze({
   }),
 });
 
+const deepFrozen = <T extends object>(value: T): T => {
+  for (const part of Object.values(value)) if (typeof part === 'object') deepFrozen(part as object);
+  return Object.freeze(value);
+};
+
+// In angle mode on the IMU alone, as M3 flew.
+export const quadFlight: FlightParams = deepFrozen(angleFlightParams(m3Flight));
+
 export const quadHover: QuadScenario = Object.freeze({
   name: 'hover',
   durationS: 10,
@@ -46,7 +55,7 @@ export const quadHover: QuadScenario = Object.freeze({
   initial: Object.freeze({ positionM: Object.freeze({ x: 0, y: 0, z: 0 }), attitude: Object.freeze({ w: 1, x: 0, y: 0, z: 0 }) }),
   // Almost seven motor time constants, so the thrust has caught up with its command by the release.
   releaseS: 0.2,
-  target: Object.freeze({ rollRad: 0, pitchRad: 0, yawRateRadS: 0, throttle: hoverCommand(defaultQuadParams) }),
+  target: Object.freeze(angleTarget({ rollRad: 0, pitchRad: 0, yawRateRadS: 0, throttle: hoverCommand(defaultQuadParams) })),
   vehicle: defaultQuadParams,
   flight: quadFlight,
   imu: Object.freeze({ seed: 0, params: idealImuParams }),

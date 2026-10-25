@@ -6,10 +6,11 @@ const level = { w: 1, x: 0, y: 0, z: 0 };
 const field = { x: 18.5, y: 1.8, z: 46.2 };
 const yawed = (rad: number) => ({ w: Math.cos(rad / 2), x: 0, y: 0, z: Math.sin(rad / 2) });
 
-const reads = (seed: number, paramsAt: (i: number) => MagParams, n: number, input: MagInput = { attitude: level, fieldUt: field }) => {
+const readings = (seed: number, paramsAt: (i: number) => MagParams, n: number, input: MagInput = { attitude: level, fieldUt: field }) => {
   const mag = createMagnetometer(seed);
-  return Array.from({ length: n }, (_, i) => mag.sense(input, paramsAt(i)).fieldUt);
+  return Array.from({ length: n }, (_, i) => mag.sense(input, paramsAt(i)));
 };
+const reads = (seed: number, paramsAt: (i: number) => MagParams, n: number, input?: MagInput) => readings(seed, paramsAt, n, input).map((r) => r!.fieldUt);
 
 describe('createMagnetometer', () => {
   it('reads the world field in body axes: level it is the field, yawed 90° right north reads on the left', () => {
@@ -28,7 +29,7 @@ describe('createMagnetometer', () => {
   });
 
   it('adds the hard-iron offset in body axes and three normals of its seed times sigma: x, y, z', () => {
-    const params: MagParams = { sigmaUt: 0.3, offsetUt: { x: 5, y: -12, z: 3 } };
+    const params: MagParams = { sigmaUt: 0.3, offsetUt: { x: 5, y: -12, z: 3 }, outage: false };
     const rng = createRng(4);
     const input = { attitude: yawed(1.1), fieldUt: field };
     const ideal = reads(4, () => idealMagParams, 1, input)[0]!;
@@ -44,6 +45,12 @@ describe('createMagnetometer', () => {
     expect(reads(9, () => hmc5883lMagParams, 5)).not.toEqual(reads(10, () => hmc5883lMagParams, 5));
   });
 
+  it('reads nothing during an outage and the readings of an unbroken run after it', () => {
+    const broken = readings(6, (i) => ({ ...hmc5883lMagParams, outage: i >= 5 && i < 25 }), 40);
+    expect(broken.map((r) => r === null)).toEqual(Array.from({ length: 40 }, (_, i) => i >= 5 && i < 25));
+    expect(broken.slice(25)).toEqual(readings(6, () => hmc5883lMagParams, 40).slice(25));
+  });
+
   it('rejects bad params before drawing', () => {
     const mag = createMagnetometer(13);
     const input = { attitude: level, fieldUt: field };
@@ -56,7 +63,8 @@ describe('createMagnetometer', () => {
 
 describe('hmc5883lMagParams', () => {
   it('is the data sheet 2 milligauss noise floor without an offset, frozen', () => {
-    expect(hmc5883lMagParams).toEqual({ sigmaUt: 0.2, offsetUt: { x: 0, y: 0, z: 0 } });
+    expect(hmc5883lMagParams).toEqual({ sigmaUt: 0.2, offsetUt: { x: 0, y: 0, z: 0 }, outage: false });
+    expect(idealMagParams).toEqual({ sigmaUt: 0, offsetUt: { x: 0, y: 0, z: 0 }, outage: false });
     expect([hmc5883lMagParams, idealMagParams].every(Object.isFrozen)).toBe(true);
   });
 });
@@ -66,5 +74,9 @@ describe('checkMagParams', () => {
     expect(() => checkMagParams({ ...hmc5883lMagParams, sigmaUt: value }, 'scenario.mag.params')).toThrow(
       new Error(`scenario.mag.params.sigmaUt must be >= 0 and finite as float32, got ${value}`),
     );
+  });
+
+  it('rejects an outage that is not a boolean', () => {
+    expect(() => checkMagParams({ ...hmc5883lMagParams, outage: 'no' as unknown as boolean })).toThrow(new Error('params.outage must be a boolean, got no'));
   });
 });

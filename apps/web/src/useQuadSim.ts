@@ -1,10 +1,9 @@
-import type { FlightCore } from '@dronelab/flight-wasm';
+import type { FlightCore, FlightParams } from '@dronelab/flight-wasm';
 import type { ImuParams } from '@dronelab/sim-sensors';
 import {
   createQuadSim,
   type QuadEvent,
   type QuadEventAt,
-  type QuadFlightParams,
   type QuadSample,
   type QuadScenario,
   type QuadSim,
@@ -15,7 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 interface Snapshot {
   samples: readonly QuadSample[];
   events: readonly QuadEventAt[];
-  params: QuadFlightParams;
+  params: FlightParams;
   imuParams: ImuParams;
   target: QuadTarget;
   // Whether the next tick reads the vehicle held.

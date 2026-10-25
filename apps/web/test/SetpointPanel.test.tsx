@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 
 import { createFlightCore, type FlightCore } from '@dronelab/flight-wasm';
 import { hoverCommand } from '@dronelab/physics';
-import { quadRollRecovery, type QuadScenario, type QuadTarget } from '@dronelab/scenarios';
+import { angleTarget, quadRollRecovery, type QuadScenario, type QuadTarget } from '@dronelab/scenarios';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -14,7 +14,7 @@ import { useQuadSim, type LiveQuadSim } from '../src/useQuadSim';
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
 const RAD = Math.PI / 180;
 // Off level and below hover, so the presets have something to restore.
-const scenario: QuadScenario = { ...quadRollRecovery, target: { rollRad: 5 * RAD, pitchRad: -10 * RAD, yawRateRadS: 30 * RAD, throttle: 0.25 } };
+const scenario: QuadScenario = { ...quadRollRecovery, target: angleTarget({ rollRad: 5 * RAD, pitchRad: -10 * RAD, yawRateRadS: 30 * RAD, throttle: 0.25 }) };
 const hover = hoverCommand(scenario.vehicle);
 
 let current: LiveQuadSim | null = null;

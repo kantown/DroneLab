@@ -1,5 +1,5 @@
 import { multiply } from '@dronelab/physics';
-import type { QuadCriteria, QuadEventAt, QuadSample } from '@dronelab/scenarios';
+import { angleTarget, type QuadCriteria, type QuadEventAt, type QuadSample } from '@dronelab/scenarios';
 import { idealImuParams, type ImuParams } from '@dronelab/sim-sensors';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -19,7 +19,7 @@ const samples: QuadSample[] = [0, 1, 2, 3, 4].map((k) => {
     held: k < 2,
     attitude: multiply(about('z', 90), about('x', 10 - 2 * k)),
     bodyRateRadS: { x: 0, y: 0, z: 0.1 * k },
-    target: { rollRad: 0, pitchRad: 0, yawRateRadS: 0.2, throttle: 0.5 },
+    target: angleTarget({ rollRad: 0, pitchRad: 0, yawRateRadS: 0.2, throttle: 0.5 }),
   });
   return {
     ...s,
@@ -37,7 +37,7 @@ samples[0] = unaligned(samples[0]!);
 
 const setpoint = (tick: number): QuadEventAt => ({
   tick,
-  event: { kind: 'setpoint', target: { rollRad: 0, pitchRad: 0, yawRateRadS: 0.2, throttle: 0.5 } },
+  event: { kind: 'setpoint', target: angleTarget({ rollRad: 0, pitchRad: 0, yawRateRadS: 0.2, throttle: 0.5 }) },
 });
 const kick = (tick: number): QuadEventAt => ({ tick, event: { kind: 'kick', deltaBodyRateRadS: { x: 1, y: 0, z: 0 } } });
 

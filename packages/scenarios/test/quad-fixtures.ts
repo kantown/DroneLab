@@ -1,18 +1,21 @@
 import {
   FLIGHT_FLAG_UNALIGNED,
-  FLIGHT_MODE_ANGLE,
+  FLIGHT_MODE_POSITION,
   type ControlTarget,
   type FlightCore,
   type FlightOutput,
   type FlightParams,
   type SensorFrame,
+  type Waypoint,
 } from '@dronelab/flight-wasm';
-import { idealImuParams, type ImuReading } from '@dronelab/sim-sensors';
+import { fromBinaryAngle, toBinaryAngle } from '@dronelab/physics';
+import { hmc5883lMagParams, idealImuParams, ms5611BaroParams, neoM8GpsParams, type ImuReading } from '@dronelab/sim-sensors';
 
-import type { QuadFlightParams, QuadOutput, QuadScenario, QuadTarget } from '../src/index';
+import type { QuadOutput, QuadScenario, QuadTarget } from '../src/index';
 
-// Ticks 0..10, released two ticks after the first aligned one. Every vehicle param differs from the
-// defaults, so a sim that read the defaults instead would show.
+// Ticks 0..10, released two ticks after the first aligned one, without the navigation sensors. Every
+// vehicle and flight param differs from the defaults and from the others, so a sim that read the
+// defaults, or one param for another, would show.
 export const quadScenario: QuadScenario = {
   name: 'test',
   durationS: 0.02,
@@ -20,7 +23,18 @@ export const quadScenario: QuadScenario = {
   controlDtS: 0.002,
   initial: { positionM: { x: 1, y: -2, z: -3 }, attitude: { w: Math.cos(0.15), x: Math.sin(0.15), y: 0, z: 0 } },
   releaseS: 0.004,
-  target: { rollRad: 0.1, pitchRad: -0.05, yawRateRadS: 0.2, throttle: 0.5 },
+  target: {
+    rollRad: 0.1,
+    pitchRad: -0.05,
+    yawRateRadS: 0.2,
+    throttle: 0.5,
+    mode: FLIGHT_MODE_POSITION,
+    climbRateMS: 0.3,
+    latitudeRad: 0.6,
+    longitudeRad: -2.5,
+    altitudeM: 12,
+    headingRad: 1.2,
+  },
   vehicle: {
     massKg: 1.6,
     inertiaKgM2: { x: 0.007, y: 0.009, z: 0.015 },
@@ -45,14 +59,54 @@ export const quadScenario: QuadScenario = {
       alignAccelSpreadMS2: 0.5,
       alignGyroSpreadRadS: 0.05,
       alignTimeoutS: 1,
+      magKp: 17,
+      magMinHorizontalUt: 18,
+      declinationRad: 0.19,
+      magOffsetUt: { x: 20, y: 21, z: 22 },
+      magTimeoutS: 23,
+      compensatedKp: 24,
+    },
+    position: { horizontalTauS: 25, verticalTauS: 26, gpsTimeoutS: 27, baroTimeoutS: 28, accelerationCutoffHz: 29 },
+    navigation: {
+      positionKp: 30,
+      velocity: { kp: 31, ki: 32, kd: 33, iLimit: 34, outLimit: 35 },
+      altitudeKp: 36,
+      climb: { kp: 37, ki: 38, kd: 39, iLimit: 40, outLimit: 41 },
+      hoverThrottle: 0.42,
+      minCollective: 0.043,
+      maxSpeedMS: 44,
+      maxClimbMS: 45,
+      maxDescentMS: 46,
+      maxDescentAccelerationMS2: 4.7,
+      maxTiltRad: 0.48,
+      headingKp: 49,
+      maxYawRateRadS: 5,
+      acceptanceRadiusM: 51,
     },
   },
   imu: { seed: 0, params: idealImuParams },
   criteria: { settledFromS: 0.01, maxTiltErrorRad: 1, maxYawRateErrorRadS: 1 },
 };
 
-// Unequal, so the free body turns and drifts.
-export const quadOutput: QuadOutput = {
+// The fixture with every navigation sensor and a mission, over ticks 0..200: five GPS fixes, 21
+// pressures and 41 fields.
+export const navScenario: QuadScenario = {
+  ...quadScenario,
+  durationS: 0.4,
+  origin: { latitudeRad: 0.9, longitudeRad: 0.3, altitudeM: 250 },
+  gps: { seed: 1, params: neoM8GpsParams },
+  baro: { seed: 2, params: ms5611BaroParams },
+  mag: { seed: 3, params: hmc5883lMagParams },
+  mission: [
+    { latitudeRad: 0.9001, longitudeRad: 0.3, altitudeM: 10 },
+    { latitudeRad: 0.9001, longitudeRad: 0.3002, altitudeM: 15 },
+  ],
+};
+
+const HOME = { latitudeBam: 123_456_789, longitudeBam: -987_654_321 };
+
+// Unequal motors, so the free body turns and drifts.
+export const coreOutput: FlightOutput = {
   motorFrontLeft: 0.9,
   motorFrontRight: 0.1,
   motorRearRight: 0.6,
@@ -64,15 +118,10 @@ export const quadOutput: QuadOutput = {
   flags: 0,
   attitude: { w: 1, x: 0, y: 0, z: 0 },
   gyroBiasRadS: { x: 0, y: 0, z: 0 },
-};
-
-// Navigation outputs the quad runs drop.
-const coreOutput: FlightOutput = {
-  ...quadOutput,
   positionM: { x: 1, y: 2, z: 3 },
   velocityMS: { x: 4, y: 5, z: 6 },
-  homeLatitudeBam: -7,
-  homeLongitudeBam: 8,
+  homeLatitudeBam: HOME.latitudeBam,
+  homeLongitudeBam: HOME.longitudeBam,
   velocitySetpointMS: { x: 9, y: 10, z: 11 },
   accelerationSetpointMS2: { x: 12, y: 13, z: 14 },
   tiltTargetRollRad: 0.15,
@@ -82,20 +131,23 @@ const coreOutput: FlightOutput = {
   missionIndex: 19,
 };
 
-const ZERO = { x: 0, y: 0, z: 0 };
-const OFF = { kp: 0, ki: 0, kd: 0, iLimit: 0, outLimit: 0 };
-
-// What the core is given for a quad run: angle mode, the IMU alone, and no heading, position or
-// navigation params.
-export const angleTarget = (target: QuadTarget): ControlTarget => ({
-  ...target,
-  mode: FLIGHT_MODE_ANGLE,
-  climbRateMS: 0,
-  latitudeBam: 0,
-  longitudeBam: 0,
-  altitudeM: 0,
-  headingRad: 0,
+// What the sim keeps of a core output: all of it, home in radians.
+export const quadOutputOf = ({ homeLatitudeBam, homeLongitudeBam, ...kept }: FlightOutput): QuadOutput => ({
+  ...kept,
+  homeLatitudeRad: fromBinaryAngle(homeLatitudeBam),
+  homeLongitudeRad: fromBinaryAngle(homeLongitudeBam),
 });
+export const quadOutput = quadOutputOf(coreOutput);
+
+const ZERO = { x: 0, y: 0, z: 0 };
+
+// What the core is given for a target: the latitude and longitude as binary angles.
+export const coreTarget = ({ latitudeRad, longitudeRad, ...rest }: QuadTarget): ControlTarget => ({
+  ...rest,
+  latitudeBam: toBinaryAngle(latitudeRad),
+  longitudeBam: toBinaryAngle(longitudeRad),
+});
+// What the core is given without the navigation sensors.
 export const imuFrame = (reading: ImuReading): SensorFrame => ({
   ...reading,
   magUt: ZERO,
@@ -103,32 +155,14 @@ export const imuFrame = (reading: ImuReading): SensorFrame => ({
   gps: { latitudeBam: 0, longitudeBam: 0, velocityMS: ZERO },
   fresh: 0,
 });
-export const angleParams = (flight: QuadFlightParams): FlightParams => ({
-  ...flight,
-  attitude: { ...flight.attitude, magKp: 0, magMinHorizontalUt: 0, declinationRad: 0, magOffsetUt: ZERO, magTimeoutS: 0, compensatedKp: 0 },
-  position: { horizontalTauS: 0, verticalTauS: 0, gpsTimeoutS: 0, baroTimeoutS: 0, accelerationCutoffHz: 0 },
-  navigation: {
-    positionKp: 0,
-    velocity: OFF,
-    altitudeKp: 0,
-    climb: OFF,
-    hoverThrottle: 0,
-    minCollective: 0,
-    maxSpeedMS: 0,
-    maxClimbMS: 0,
-    maxDescentMS: 0,
-    maxDescentAccelerationMS2: 0,
-    maxTiltRad: 0,
-    headingKp: 0,
-    maxYawRateRadS: 0,
-    acceptanceRadiusM: 0,
-  },
-});
 
-// A core that reports unaligned before tick `alignedFrom` and quadOutput from then on.
-export function quadRecordingCore(alignedFrom = 0) {
+// A core that reports unaligned before tick `alignedFrom` and coreOutput from then on, and accepts
+// the missions it is given unless told otherwise.
+export function quadRecordingCore(alignedFrom = 0, acceptsMissions = true) {
   const log: string[] = [];
   const calls: { sensors: SensorFrame; target: ControlTarget; dt: number }[] = [];
+  // `tick` is the update the load came before.
+  const missions: { tick: number; waypoints: Waypoint[]; current: number }[] = [];
   let params: FlightParams | undefined;
   const core: FlightCore = {
     setParams(p) {
@@ -144,11 +178,15 @@ export function quadRecordingCore(alignedFrom = 0) {
       calls.push({ sensors: structuredClone(sensors), target: { ...target }, dt });
       return aligned ? coreOutput : { ...coreOutput, flags: FLIGHT_FLAG_UNALIGNED };
     },
-    loadMission: () => true,
+    loadMission(waypoints, current) {
+      log.push('loadMission');
+      missions.push({ tick: calls.length, waypoints: structuredClone([...waypoints]), current });
+      return acceptsMissions;
+    },
     mission: () => [],
     nedFromHome: () => null,
     layout: () => [],
     values: () => [],
   };
-  return { core, log, calls, params: () => params };
+  return { core, log, calls, missions, params: () => params };
 }

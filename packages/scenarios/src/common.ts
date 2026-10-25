@@ -21,12 +21,24 @@ export function frozenImuParams(params: ImuParams): ImuParams {
   });
 }
 
-export function seededImu(seed: number): Imu {
+export const seededImu = (seed: number): Imu => seeded('scenario.imu', () => createImu(seed));
+
+// A seed the generator refuses, named by the sensor's path.
+export function seeded<T>(what: string, create: () => T): T {
   try {
-    return createImu(seed);
+    return create();
   } catch (e) {
-    throw new Error(`scenario.imu.${e instanceof Error ? e.message : String(e)}`, { cause: e });
+    throw new Error(`${what}.${e instanceof Error ? e.message : String(e)}`, { cause: e });
   }
+}
+
+// The core holds params as float32, where a double past ~3.4e38 is already Infinity.
+export function checkFinite32(value: number, what: string) {
+  if (!Number.isFinite(Math.fround(value))) throw new Error(`${what} must be finite as float32, got ${value}`);
+}
+
+export function checkAtLeastZero(value: number, what: string) {
+  if (!(value >= 0 && Number.isFinite(Math.fround(value)))) throw new Error(`${what} must be >= 0 and finite as float32, got ${value}`);
 }
 
 const ESTIMATOR_BOUNDS = ['kp', 'ki', 'biasLimitRadS', 'alignAccelSpreadMS2', 'alignGyroSpreadRadS', 'alignTimeoutS'] as const;
@@ -38,9 +50,5 @@ export function checkEstimatorParams(params: ImuEstimatorParams, what: string) {
   if (!(Number.isInteger(samples) && samples >= 1 && samples <= 0xffffffff)) {
     throw new Error(`${what}.alignSamples must be a whole number in [1, ${0xffffffff}], got ${samples}`);
   }
-  for (const key of ESTIMATOR_BOUNDS) {
-    if (!(params[key] >= 0 && Number.isFinite(Math.fround(params[key])))) {
-      throw new Error(`${what}.${key} must be >= 0 and finite as float32, got ${params[key]}`);
-    }
-  }
+  for (const key of ESTIMATOR_BOUNDS) checkAtLeastZero(params[key], `${what}.${key}`);
 }

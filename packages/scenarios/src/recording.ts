@@ -10,10 +10,10 @@ import {
   numbers,
   object,
   parseEvents,
-  parseFlags,
   parseImu,
   parseImuParams,
   parseReading,
+  parseUint32,
   XYZ,
   type Parse,
 } from './parse';
@@ -242,7 +242,7 @@ function parseSampleBase(value: unknown, path: string, v1: Imu | null): AxisSamp
     output: {
       ...numbers(output, `${path}.output`, ['motorLeft', 'motorRight']),
       rollPid: numbers(output.rollPid, `${path}.output.rollPid`, ['p', 'i', 'd', 'out']),
-      flags: parseFlags(output.flags, `${path}.output.flags`),
+      flags: parseUint32(output.flags, `${path}.output.flags`),
     },
   };
 }

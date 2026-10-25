@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 import { createFlightCore } from '@dronelab/flight-wasm';
 import {
@@ -118,4 +119,14 @@ it('reports where a replay that was kicked live left the recording', async () =>
   finish();
 
   expect(result.current.check).toMatchObject({ matches: false, tick: 1000 });
+});
+
+it('compares a version 1 file only on what version 1 recorded', async () => {
+  // Slice 2's file, recorded by the M3 core; happy-dom's URL is not one node:fs takes.
+  const file = await readFile(fileURLToPath(import.meta.url).replace(/apps\/web\/test\/[^/]+$/, 'packages/scenarios/test/quad-run-v1.json'), 'utf8');
+  const m3 = parseQuadRecording(JSON.parse(file));
+  const { result, rerender, finish } = await renderReplay();
+  rerender({ replay: m3 });
+  finish();
+  expect(result.current.check).toEqual({ matches: true });
 });

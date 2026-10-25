@@ -1,5 +1,5 @@
-import type { PidParams } from '@dronelab/flight-wasm';
-import type { QuadEventAt, QuadFlightParams } from '@dronelab/scenarios';
+import type { FlightParams, PidParams } from '@dronelab/flight-wasm';
+import type { QuadEventAt } from '@dronelab/scenarios';
 
 import { FieldGroup, type Field } from './FieldGroup';
 import { parseNonNegative, sameValues } from './fields';
@@ -9,7 +9,7 @@ import './pid.css';
 const DEG = Math.PI / 180;
 const NON_NEGATIVE = 'Enter a number ≥ 0';
 
-const gain = (key: string, label: string, unit: string, get: (p: QuadFlightParams) => number, set: (p: QuadFlightParams, v: number) => QuadFlightParams): Field<QuadFlightParams> => ({
+const gain = (key: string, label: string, unit: string, get: (p: FlightParams) => number, set: (p: FlightParams, v: number) => FlightParams): Field<FlightParams> => ({
   key,
   label,
   unit,
@@ -22,7 +22,7 @@ const gain = (key: string, label: string, unit: string, get: (p: QuadFlightParam
 type RateAxis = 'rollRate' | 'pitchRate' | 'yawRate';
 // Units follow from P = kp * error, I = sum(ki * error * dt), D = -kd * d(rate)/dt, with the error a
 // rate in rad/s and the output dimensionless.
-const ratePid = (axis: RateAxis): Field<QuadFlightParams>[] =>
+const ratePid = (axis: RateAxis): Field<FlightParams>[] =>
   (
     [
       ['kp', 's/rad'],
@@ -36,7 +36,7 @@ const ratePid = (axis: RateAxis): Field<QuadFlightParams>[] =>
 const estimator = (name: 'kp' | 'ki', unit: string) =>
   gain(`attitude-${name}`, name, unit, (p) => p.attitude[name], (p, v) => ({ ...p, attitude: { ...p.attitude, [name]: v } }));
 
-const GROUPS: readonly { legend: string; fields: Field<QuadFlightParams>[] }[] = [
+const GROUPS: readonly { legend: string; fields: Field<FlightParams>[] }[] = [
   {
     legend: 'Angle loop',
     fields: [
@@ -52,16 +52,16 @@ const GROUPS: readonly { legend: string; fields: Field<QuadFlightParams>[] }[] =
 ];
 
 // Reset keeps the gains tuned in the run, so tune, reset and watch the recovery again is one loop.
-export function keepTunedGains(live: LiveQuadSim, defaults: QuadFlightParams): QuadEventAt[] {
+export function keepTunedGains(live: LiveQuadSim, defaults: FlightParams): QuadEventAt[] {
   return sameValues(live.params, defaults) ? [] : [{ tick: 0, event: { kind: 'params', flight: live.params } }];
 }
 
 // replaying: Reset then plays the recording again rather than keeping the gains.
-export function TuningPanel({ live, defaults, replaying = false }: { live: LiveQuadSim; defaults: QuadFlightParams; replaying?: boolean }) {
+export function TuningPanel({ live, defaults, replaying = false }: { live: LiveQuadSim; defaults: FlightParams; replaying?: boolean }) {
   const { params, done } = live;
 
   // apply() throws once the run is over, and a blur or a click can still land after the last tick.
-  const apply = (flight: QuadFlightParams) => {
+  const apply = (flight: FlightParams) => {
     try {
       live.apply({ kind: 'params', flight });
     } catch {
