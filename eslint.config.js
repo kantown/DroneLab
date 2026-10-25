@@ -7,9 +7,18 @@ export default defineConfig(
   js.configs.recommended,
   tseslint.configs.recommended,
   {
-    // CLAUDE.md MUST 4: these run headless in Node. DOM globals are caught by tsconfig.headless.json.
+    // CLAUDE.md MUST 4 and 5: these run headless in Node and deterministically. DOM globals are
+    // caught by tsconfig.headless.json.
     files: ['packages/{physics,sim-sensors,scenarios}/**'],
     rules: {
+      'no-restricted-properties': [
+        'error',
+        {
+          object: 'Math',
+          property: 'random',
+          message: 'Unseeded randomness breaks replay (CLAUDE.md MUST 5): draw from createRng(seed) in @dronelab/sim-sensors.',
+        },
+      ],
       'no-restricted-imports': [
         'error',
         {
