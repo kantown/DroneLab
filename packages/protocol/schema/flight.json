@@ -32,7 +32,7 @@
   "enums": [
     {
       "name": "FlightMode",
-      "doc": "What the target asks of the core. One it does not know fails safe, and so far this core flies only ANGLE.",
+      "doc": "What the target asks of the core. One it does not know fails safe, and so far this core flies ANGLE, ALTITUDE and POSITION.",
       "values": [
         { "name": "FLIGHT_MODE_ANGLE", "value": 0, "doc": "Roll, pitch, yaw rate and throttle as the collective." },
         {
@@ -201,13 +201,13 @@
         {
           "name": "velocity",
           "type": "PidParams",
-          "doc": "Per horizontal NED axis: acceleration setpoint in m/s^2 from velocity error in m/s."
+          "doc": "Per horizontal NED axis: acceleration setpoint in m/s^2 from velocity error in m/s; kd is unused, with no acceleration estimate to act on."
         },
         { "name": "altitude_kp", "type": "f32", "doc": "Climb rate setpoint per metre of altitude error, 1/s." },
         {
           "name": "climb",
           "type": "PidParams",
-          "doc": "Vertical acceleration setpoint in m/s^2 from climb rate error in m/s."
+          "doc": "Vertical acceleration setpoint in m/s^2 from climb rate error in m/s; kd is unused, with no acceleration estimate to act on."
         },
         { "name": "hover_throttle", "type": "f32", "doc": "Collective that holds a level hover." },
         {
@@ -248,7 +248,7 @@
         {
           "name": "throttle",
           "type": "f32",
-          "doc": "The motors' on switch in every mode: at or below 0, or not finite, they stop and, unless the tick fails safe, the rate integrators clear. In ANGLE it is the collective, clamped to [0, 1]."
+          "doc": "The motors' on switch in every mode: at or below 0, or not finite, they stop and, unless the tick fails safe, the rate integrators and the navigation loops clear. In ANGLE it is the collective, clamped to [0, 1]."
         },
         { "name": "mode", "type": "FlightMode" },
         { "name": "climb_rate_m_s", "type": "f32", "doc": "ALTITUDE: up positive." },

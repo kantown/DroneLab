@@ -116,13 +116,29 @@ it('reads an i32 TS writes as signed', () => {
 
 it('fails safe in a mode it does not fly, at the last collective whatever the throttle', () => {
   core.update(level(), { ...hover, throttle: 0.6 }, DT);
-  for (const mode of [FLIGHT_MODE_ALTITUDE, FLIGHT_MODE_POSITION, FLIGHT_MODE_MISSION, 4, 0xffffffff]) {
+  for (const mode of [FLIGHT_MODE_MISSION, 4, 0xffffffff]) {
     expect(core.update(level(), { ...hover, mode: mode as ControlTarget['mode'], throttle: 1 }, DT)).toMatchObject({
       flags: FLIGHT_FLAG_FAILSAFE,
       motorFrontLeft: expect.closeTo(0.6, 6),
       collective: expect.closeTo(0.6, 6),
     });
   }
+});
+
+it('flies altitude and position, level at the hover throttle without an altitude estimate', () => {
+  core.setParams({ ...params, navigation: { ...params.navigation, hoverThrottle: 0.45 } });
+  core.update(level(), hover, DT);
+  for (const mode of [FLIGHT_MODE_ALTITUDE, FLIGHT_MODE_POSITION] as const) {
+    expect(core.update(level(), { ...hover, mode, rollRad: 0.3, throttle: 1 }, DT)).toMatchObject({
+      flags: 0,
+      tiltTargetRollRad: 0,
+      motorFrontLeft: expect.closeTo(0.45, 6),
+      collective: expect.closeTo(0.45, 6),
+    });
+  }
+  expect(core.update(level(), { ...hover, mode: FLIGHT_MODE_POSITION, latitudeBam: 2 ** 30 + 1 }, DT).flags).toBe(
+    FLIGHT_FLAG_FAILSAFE,
+  );
 });
 
 it('ignores fresh navigation sensors and the fields angle mode does not read', () => {

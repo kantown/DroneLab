@@ -26,6 +26,10 @@ typedef struct {
     MissionState mission;
     /* The last tick's, 0 while the motors were stopped: what a failsafe tick outside ANGLE holds. */
     float collective;
+    /* The last tick's tilt target, 0 while the motors were stopped: what a navigation loop that
+       starts takes over. */
+    float tilt_target_roll_rad;
+    float tilt_target_pitch_rad;
 } FlightState;
 
 /* Also clears the mission. */
