@@ -180,6 +180,32 @@ describe('the camera presets', () => {
     expect(camera.projectionMatrix.elements).toEqual(new PerspectiveCamera(50, 16 / 9, 0.01, camera.far).projectionMatrix.elements);
   });
 
+  it('frames a nose that points straight down from north, as it would a level one', () => {
+    const noseDown: Pose = { ...level, attitude: { w: 0.5, x: -0.5, y: -0.5, z: -0.5 } };
+    const nose = rotate(noseDown.attitude, { x: 1, y: 0, z: 0 });
+    expect([nose.x, nose.y, nose.z]).toEqual([expect.closeTo(0, 12), expect.closeTo(0, 12), expect.closeTo(1, 12)]);
+    for (const preset of ['behind', 'above', 'side'] as const) {
+      const at = (pose: Pose) => {
+        const scene = createQuadScene(ARM_M, 0, COLORS);
+        scene.show(pose);
+        const camera = new PerspectiveCamera(50, 16 / 9);
+        scene.frame(camera, preset);
+        return camera.position;
+      };
+      expect(at(noseDown).distanceTo(at(level))).toBeLessThan(1e-9);
+    }
+  });
+
+  it('keeps the nearest track point inside the near plane with the camera just past it', () => {
+    const { scene, camera, target } = framed('behind', 16 / 9);
+    const reach = Math.max(...run.map((p) => sceneVector(p).distanceTo(target)));
+    const direction = camera.position.clone().sub(target).normalize();
+    camera.position.copy(target).addScaledVector(direction, reach * 1.005);
+    scene.clip(camera, target);
+    expect(camera.near).toBeLessThan(reach * 0.005);
+    expect(camera.near).toBeGreaterThan(0);
+  });
+
   it('starts a model that has not moved from a few arm lengths back, so the grid shows around it', () => {
     const scene = createQuadScene(ARM_M, 0, COLORS);
     scene.show(level);

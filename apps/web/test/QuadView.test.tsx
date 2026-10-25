@@ -184,6 +184,22 @@ it('renders again when the camera is orbited or zoomed', () => {
   fireEvent.wheel(screen.getByRole('img'), { deltaY: 100, deltaMode: 0 });
   expect(fake.render.mock.calls.length).toBeGreaterThan(before);
   expect(camera.position.distanceTo(sceneVector(run[10]!.positionM))).toBeGreaterThan(distance);
+
+  // Zoomed far out, the far plane moves out with the camera, so the quad stays drawn.
+  for (let i = 0; i < 80; i++) fireEvent.wheel(screen.getByRole('img'), { deltaY: 100, deltaMode: 0 });
+  const far = camera.position.distanceTo(sceneVector(run[10]!.positionM));
+  expect(far).toBeGreaterThan(20 * distance);
+  expect(camera.far).toBeGreaterThan(far);
+});
+
+it('waits for a width before it sizes or draws anything', () => {
+  render(<QuadView {...props()} />);
+  act(() => resize?.([{ contentRect: { width: 0 } }]));
+  expect(fake.setSize).not.toHaveBeenCalled();
+  expect(fake.render).not.toHaveBeenCalled();
+
+  act(() => resize?.([{ contentRect: { width: 600 } }]));
+  expect(lastCamera().position.toArray().every(Number.isFinite)).toBe(true);
 });
 
 it('recolours the scene when the colour scheme changes', () => {

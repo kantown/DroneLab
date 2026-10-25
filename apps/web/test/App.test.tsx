@@ -297,7 +297,7 @@ it('charts the bias estimate against the scenario’s true gyro bias', async () 
   render(<App scenario={{ ...quadRollRecovery, imu: { seed: 0, params: biased } }} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Run to end' }));
   const rows = tableRows('Gyro bias table (every 0.1 s)');
-  expect(rows[0]?.slice(1, 3)).toEqual(['0.000', `+${((0.01 * 180) / Math.PI).toFixed(3)}`]);
+  expect(rows[0]?.slice(1, 3)).toEqual(['–', `+${((0.01 * 180) / Math.PI).toFixed(3)}`]);
   // The core seeds its estimate from the still window it aligns to.
   expect(Number(rows.at(-1)?.[1])).toBeCloseTo((0.01 * 180) / Math.PI, 2);
 });

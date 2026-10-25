@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { multiply } from '@dronelab/physics';
-import type { QuadCriteria, QuadSample } from '@dronelab/scenarios';
+import type { QuadCriteria, QuadEventAt, QuadSample } from '@dronelab/scenarios';
 import { idealImuParams } from '@dronelab/sim-sensors';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
@@ -147,6 +147,76 @@ it('reads every plot at the time one is hovered, and hides them all on leave', (
   fireEvent.pointerLeave(pitch);
   expect(onHover).toHaveBeenLastCalledWith(null);
   expect(container.querySelector('.tooltip')).toBeNull();
+});
+
+// Stable, as the live run's events are between ticks.
+const noEvents: QuadEventAt[] = [];
+
+// Each sample counts the reads of its output.
+function countedSamples() {
+  const reads = samples.map(() => 0);
+  const counted = samples.map((s, k) => {
+    const sample = { ...s };
+    Object.defineProperty(sample, 'output', {
+      get: () => {
+        reads[k] = (reads[k] ?? 0) + 1;
+        return s.output;
+      },
+    });
+    return sample;
+  });
+  return { reads, counted };
+}
+
+it('reads only the hovered sample on a hover, redrawing no plot or table', () => {
+  const { reads, counted } = countedSamples();
+  function Counted() {
+    const [hoverS, setHoverS] = useState<number | null>(null);
+    return (
+      <QuadCharts samples={counted} events={noEvents} imu={idealImuParams} durationS={1} controlDtS={CONTROL_DT_S} criteria={criteria} hoverS={hoverS} onHover={setHoverS} />
+    );
+  }
+  render(<Counted />);
+  act(() => resize?.([{ contentRect: { width: 600 } }]));
+  reads.fill(0);
+
+  const pitch = screen.getByRole('img', { name: /^True pitch, / });
+  pitch.getBoundingClientRect = () => ({ left: 100 }) as DOMRect;
+  fireEvent.pointerMove(pitch, { clientX: 100 + 316 });
+  expect(reads[10]).toBeGreaterThan(0);
+  expect(reads.filter((n, k) => k !== 10 && n > 0)).toEqual([]);
+});
+
+it('reads only the new samples as the run grows', () => {
+  const { reads, counted } = countedSamples();
+  const charts = (n: number) => (
+    <QuadCharts samples={counted.slice(0, n)} events={noEvents} imu={idealImuParams} durationS={1} controlDtS={CONTROL_DT_S} criteria={criteria} hoverS={null} onHover={onHover} />
+  );
+  const { rerender } = render(charts(11));
+  act(() => resize?.([{ contentRect: { width: 600 } }]));
+  reads.fill(0);
+
+  rerender(charts(21));
+  expect(reads.slice(0, 10)).toEqual(Array(10).fill(0));
+  expect(reads.slice(11).every((n) => n > 0)).toBe(true);
+});
+
+it('announces the readout of the plot in use alone, though every plot shows it', () => {
+  const { container } = renderCharts();
+  const pitch = screen.getByRole('img', { name: /^True pitch, / });
+  pitch.getBoundingClientRect = () => ({ left: 100 }) as DOMRect;
+  fireEvent.pointerMove(pitch, { clientX: 100 + 316 });
+  expect(container.querySelectorAll('.tooltip')).toHaveLength(PLOTS.length);
+  const announced = screen.getAllByRole('status');
+  expect(announced).toHaveLength(1);
+  expect(announced[0]?.parentElement).toBe(pitch.parentElement);
+
+  fireEvent.pointerLeave(pitch);
+  const motors = screen.getByRole('img', { name: /^Commands of the four motors / });
+  fireEvent.keyDown(motors, { key: 'ArrowRight' });
+  expect(screen.getAllByRole('status').map((el) => el.parentElement)).toEqual([motors.parentElement]);
+  fireEvent.blur(motors);
+  expect(screen.queryAllByRole('status')).toEqual([]);
 });
 
 it('steps the shared readout 0.1 s per arrow key from any plot', () => {

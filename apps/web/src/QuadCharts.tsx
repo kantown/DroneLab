@@ -2,7 +2,7 @@ import { FLIGHT_FLAG_UNALIGNED, type PidOutput } from '@dronelab/flight-wasm';
 import type { Vec3 } from '@dronelab/physics';
 import { tiltErrorRad, tiltRad, type QuadCriteria, type QuadEventAt, type QuadSample } from '@dronelab/scenarios';
 import type { ImuParams } from '@dronelab/sim-sensors';
-import { useMemo, type ReactNode } from 'react';
+import { memo, useMemo, type ReactNode } from 'react';
 
 import { everyNth, formatDeg, formatSigned } from './chart';
 import { TimeChartView, useWidth, type Band, type Marker, type TimeSeries } from './TimeChart';
@@ -18,6 +18,7 @@ const isAligned = (s: QuadSample) => (s.output.flags & FLIGHT_FLAG_UNALIGNED) ==
 const trueTilt = (s: QuadSample) => tiltRad(s.attitude);
 // The core has no estimate before it aligns, whatever its output holds.
 const estimatedTilt = (s: QuadSample) => (isAligned(s) ? tiltRad(s.output.attitude) : { rollRad: NaN, pitchRad: NaN });
+const estimatedBias = (s: QuadSample, axis: 'x' | 'y' | 'z') => (isAligned(s) ? s.output.gyroBiasRadS[axis] : NaN);
 
 // The target is drawn first and the estimate last, so the estimate shows where it leaves the truth.
 const tiltSeries = (axis: 'roll' | 'pitch', name: string): TimeSeries<QuadSample>[] => [
@@ -83,7 +84,7 @@ const constant = (series: readonly TimeSeries<QuadSample>[]) => () => series;
 // Estimate and truth share an axis's colour, the truth dashed.
 const biasSeries = ({ trueGyroBiasRadS }: PanelContext): TimeSeries<QuadSample>[] =>
   AXES.flatMap(([axis]) => [
-    { key: `quad-${axis}`, label: `Estimate ${axis}`, value: (s: QuadSample) => s.output.gyroBiasRadS[axis] * DEG },
+    { key: `quad-${axis}`, label: `Estimate ${axis}`, value: (s: QuadSample) => estimatedBias(s, axis) * DEG },
     { key: `quad-true-${axis}`, label: `True ${axis}`, value: (s: QuadSample) => trueGyroBiasRadS(s.tS)[axis] * DEG },
   ]);
 
@@ -408,16 +409,23 @@ export function SeriesTable({ title, series, unit, cell, samples, controlDtS }: 
         </thead>
         <tbody>
           {everyNth(samples, Math.round(TABLE_EVERY_S / controlDtS)).map((row) => (
-            <tr key={row.tS}>
-              <td>{row.tS.toFixed(1)}</td>
-              {series.map((line) => {
-                const v = line.value(row);
-                return <td key={line.key}>{Number.isFinite(v) ? cell(v) : '–'}</td>;
-              })}
-            </tr>
+            <SeriesRow key={row.tS} row={row} series={series} cell={cell} />
           ))}
         </tbody>
       </table>
     </details>
   );
 }
+
+// A sample never changes, so a row drawn once is not drawn again as the run grows.
+const SeriesRow = memo(function SeriesRow({ row, series, cell }: Pick<SeriesTableProps, 'series' | 'cell'> & { row: QuadSample }) {
+  return (
+    <tr>
+      <td>{row.tS.toFixed(1)}</td>
+      {series.map((line) => {
+        const v = line.value(row);
+        return <td key={line.key}>{Number.isFinite(v) ? cell(v) : '–'}</td>;
+      })}
+    </tr>
+  );
+});

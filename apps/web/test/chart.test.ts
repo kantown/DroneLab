@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   crosshairKey,
   everyNth,
+  extendPaths,
+  extendValues,
   formatDeg,
   formatSigned,
   growPath,
@@ -12,6 +14,7 @@ import {
   niceStep,
   niceTicks,
   stableDomain,
+  tickDomain,
 } from '../src/chart';
 
 describe('linearScale', () => {
@@ -208,5 +211,119 @@ describe('formatSigned', () => {
     expect(formatSigned(-0.0004, 3)).toBe('0.000');
     expect(formatSigned(0.0004, 3)).toBe('0.000');
     expect(formatSigned(-0, 0)).toBe('0');
+  });
+});
+
+interface Item {
+  tS: number;
+  a: number;
+  b: number;
+}
+
+const items: Item[] = [
+  { tS: 0, a: 1, b: -2 },
+  { tS: 1, a: NaN, b: 3 },
+  { tS: 2, a: 4, b: Infinity },
+  { tS: 3, a: -5, b: 0.5 },
+  { tS: 4, a: 2, b: NaN },
+  { tS: 5, a: 3, b: 1 },
+];
+const lines = [{ value: (i: Item) => i.a }, { value: (i: Item) => i.b }];
+const fresh = (list: readonly Item[]) => extendValues(null, list, lines);
+const plain = (v: ReturnType<typeof fresh>) => ({ count: v.count, last: v.last, times: [...v.times], values: v.values.map((a) => [...a]), lo: v.lo, hi: v.hi });
+
+describe('extendValues', () => {
+  it('holds each series at each item, with the extremes of the finite values', () => {
+    expect(plain(fresh(items))).toEqual({
+      count: 6,
+      last: items[5],
+      times: [0, 1, 2, 3, 4, 5],
+      values: [
+        [1, NaN, 4, -5, 2, 3],
+        [-2, 3, Infinity, 0.5, NaN, 1],
+      ],
+      lo: -5,
+      hi: 4,
+    });
+    expect(plain(fresh([]))).toMatchObject({ count: 0, lo: Infinity, hi: -Infinity });
+  });
+
+  it('computes only the new items of a list that grew, ending as a fresh computation would', () => {
+    const value = vi.fn((i: Item) => i.a);
+    const counted = [{ value }];
+    let cache = extendValues(null, items.slice(0, 2), counted);
+    for (const n of [2, 4, 6]) cache = extendValues(cache, items.slice(0, n), counted);
+    expect(value).toHaveBeenCalledTimes(6);
+    expect(plain(cache)).toEqual(plain(extendValues(null, items, counted)));
+  });
+
+  it('starts afresh on other series, other items or fewer of them', () => {
+    const cache = fresh(items.slice(0, 4));
+    expect(extendValues(cache, items.slice(0, 5), [lines[1]!]).values).toEqual([[-2, 3, Infinity, 0.5, NaN]]);
+    const others = items.map((i) => ({ ...i, a: i.a * 10 }));
+    expect(plain(extendValues(cache, others.slice(0, 5), lines))).toEqual(plain(fresh(others.slice(0, 5))));
+    expect(plain(extendValues(cache, items.slice(0, 3), lines))).toEqual(plain(fresh(items.slice(0, 3))));
+  });
+
+  it('stays aligned when extended from a cache that a thrown-away render already ran ahead of', () => {
+    const cache = fresh(items.slice(0, 3));
+    extendValues(cache, items, lines);
+    expect(plain(extendValues(cache, items.slice(0, 4), lines))).toEqual(plain(fresh(items.slice(0, 4))));
+  });
+});
+
+describe('extendPaths', () => {
+  const x = linearScale([0, 5], [0, 50]);
+  const y = linearScale([-5, 5], [100, 0]);
+  const expected = (list: readonly Item[], line: (i: Item) => number) => linePath(list.map((i) => [x(i.tS), y(line(i))]));
+
+  it('draws each series as linePath does, broken at values that are not finite', () => {
+    const paths = extendPaths(null, fresh(items), x, y);
+    expect(paths.d).toEqual([expected(items, (i) => i.a), expected(items, (i) => i.b)]);
+  });
+
+  it('appends while the values grow under the same scales, a break carried across frames', () => {
+    let values = fresh(items.slice(0, 2));
+    let paths = extendPaths(null, values, x, y);
+    // Item 1 is a gap in the first series, so its next point starts a new line in the next frame.
+    expect(paths.broken).toEqual([true, false]);
+    const before = paths.d[0]!;
+    for (const n of [3, 5, 6]) {
+      values = extendValues(values, items.slice(0, n), lines);
+      paths = extendPaths(paths, values, x, y);
+    }
+    expect(paths.d[0]!.startsWith(before)).toBe(true);
+    expect(paths.d).toEqual([expected(items, (i) => i.a), expected(items, (i) => i.b)]);
+  });
+
+  it('draws afresh on a new scale or new values', () => {
+    const values = fresh(items);
+    const paths = extendPaths(null, values, x, y);
+    const taller = linearScale([-10, 10], [100, 0]);
+    expect(extendPaths(paths, values, x, taller).d[0]).toBe(linePath(items.map((i) => [x(i.tS), taller(i.a)])));
+    const wider = linearScale([0, 5], [0, 80]);
+    expect(extendPaths(paths, values, wider, y).d[0]).toBe(linePath(items.map((i) => [wider(i.tS), y(i.a)])));
+    const others = fresh(items.map((i) => ({ ...i, a: -i.a })));
+    expect(extendPaths(paths, others, x, y).d[0]).toBe(expected(items, (i) => -i.a));
+    const fewer = fresh(items.slice(0, 2));
+    expect(extendPaths(extendPaths(null, values, x, y), { ...values, count: 2 }, x, y).d).toEqual(extendPaths(null, fewer, x, y).d);
+  });
+});
+
+describe('tickDomain', () => {
+  it('pads by a tenth of the span and rounds out to whole steps of about the ticks asked for', () => {
+    expect(tickDomain(0, 10, 5)).toEqual([-5, 15]);
+    expect(tickDomain(-3, 0, 5)).toEqual([-4, 1]);
+  });
+
+  it('holds still while the data grows inside a step', () => {
+    expect(tickDomain(0, 10.5, 5)).toEqual(tickDomain(0, 10, 5));
+    expect(tickDomain(-0.4, 10, 5)).toEqual(tickDomain(0, 10, 5));
+  });
+
+  it('keeps an all-zero run from collapsing the axis', () => {
+    const [lo, hi] = tickDomain(0, 0, 5);
+    expect(lo).toBeLessThan(0);
+    expect(hi).toBeGreaterThan(0);
   });
 });

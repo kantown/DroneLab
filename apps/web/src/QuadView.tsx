@@ -229,6 +229,8 @@ const POSITION = [
   { key: 'down', label: 'Down', value: (s: QuadSample) => s.positionM.z },
 ];
 
+const positionCell = (v: number) => formatSigned(v, 2);
+
 export function PositionTable({ samples, controlDtS }: { samples: readonly QuadSample[]; controlDtS: number }) {
-  return <SeriesTable title="Position" series={POSITION} unit="m" cell={(v) => formatSigned(v, 2)} samples={samples} controlDtS={controlDtS} />;
+  return <SeriesTable title="Position" series={POSITION} unit="m" cell={positionCell} samples={samples} controlDtS={controlDtS} />;
 }

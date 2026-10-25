@@ -133,10 +133,11 @@ describe('tilt error', () => {
     expect(html).toContain('pass band &lt; 2.0° from 1 s');
     expect(render({ panel: 'roll' })).not.toContain('class="band"');
 
-    // Tilt errors of 10 down to 2 degrees put y at -1..11 degrees over 168..12, the band on 0..2.
+    // Tilt errors of 10 down to 2 degrees, padded to -1..11 and rounded out to steps of 5, put y at
+    // -5..15 degrees over 168..12, the band on 0..2.
     const tall = /<rect class="band" [^>]*y="([\d.]+)" height="([\d.]+)"/.exec(render({ panel: 'tiltError' }));
-    expect(Number(tall?.[1])).toBeCloseTo(168 - (156 * 3) / 12, 6);
-    expect(Number(tall?.[2])).toBeCloseTo((156 * 2) / 12, 6);
+    expect(Number(tall?.[1])).toBeCloseTo(168 - (156 * 7) / 20, 6);
+    expect(Number(tall?.[2])).toBeCloseTo((156 * 2) / 20, 6);
   });
 });
 
@@ -239,6 +240,9 @@ describe('IMU', () => {
     expect(at(1)).toMatchObject({ 'Estimate x': deg(0.008), 'True x': deg(0.03), 'True y': deg(-0.02), 'True z': deg(0.005) });
     const html = render({ panel: 'gyroBias', data, imu, events });
     for (const key of ['quad-x', 'quad-true-x', 'quad-y', 'quad-true-y', 'quad-z', 'quad-true-z']) expect(points(path(html, key))).toBe(4);
+    // The core has no estimate before it aligns; the truth is there all along.
+    const before = readout(render({ panel: 'gyroBias', hoverS: 0, data: [unaligned(data[1]!)], imu, events }));
+    expect(before).toMatchObject({ 'Estimate x': '–', 'True x': deg(0.01) });
     expect(html).toContain('aria-label="Gyro bias estimate against the true bias on three axes over 4 s, in degrees per second, ');
   });
 });
@@ -299,5 +303,18 @@ describe('readout', () => {
     expect(path(html, 'quad-true')).toBe('');
     expect(html).toContain('>0<');
     expect(html).toContain('not released yet, with 0 setpoint changes and 0 kicks marked.');
+  });
+});
+
+describe('panelContext', () => {
+  it('finds the tick of a sample at a 2 ms controller step even where t / dt falls just short of it', () => {
+    const changed = { ...idealImuParams, gyroBiasRadS: { x: 0.03, y: 0, z: 0 } };
+    const tick = 2001;
+    // The time the sim stamps that tick with, which divides back to a hair under 2001.
+    const tS = tick * 0.002;
+    expect(tS / 0.002).toBeLessThan(tick);
+    const context = panelContext(idealImuParams, [{ tick, event: { kind: 'imu', params: changed } }], 0.002);
+    expect(context.trueGyroBiasRadS(tS)).toBe(changed.gyroBiasRadS);
+    expect(context.trueGyroBiasRadS((tick - 1) * 0.002)).toBe(idealImuParams.gyroBiasRadS);
   });
 });

@@ -27,6 +27,7 @@ import { keepTunedGains, TuningPanel } from './TuningPanel';
 import { useQuadSim } from './useQuadSim';
 import { useReplay } from './useReplay';
 import { useTimeline } from './useTimeline';
+import { ViewBoundary } from './ViewBoundary';
 
 const DEG = 180 / Math.PI;
 
@@ -131,15 +132,17 @@ export function App({ scenario: initialScenario = quadRollRecovery }: { scenario
                 hoverThrottle={hoverCommand(scenario.vehicle)}
                 replaying={replay !== null}
               />
-              <Suspense fallback={<p className="subtitle">Loading the 3D view…</p>}>
-                <QuadView
-                  samples={live.samples}
-                  hoverS={hoverS}
-                  controlDtS={scenario.controlDtS}
-                  vehicle={scenario.vehicle}
-                  initial={scenario.initial}
-                />
-              </Suspense>
+              <ViewBoundary>
+                <Suspense fallback={<p className="subtitle">Loading the 3D view…</p>}>
+                  <QuadView
+                    samples={live.samples}
+                    hoverS={hoverS}
+                    controlDtS={scenario.controlDtS}
+                    vehicle={scenario.vehicle}
+                    initial={scenario.initial}
+                  />
+                </Suspense>
+              </ViewBoundary>
               <QuadCharts
                 samples={live.samples}
                 events={live.events}
