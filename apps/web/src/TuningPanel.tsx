@@ -17,14 +17,14 @@ interface Gain {
   set(params: FlightParams, value: number): FlightParams;
 }
 
-const pid = (name: keyof PidParams, unit: string): Gain => ({
+const pidGain = (name: keyof PidParams, unit: string): Gain => ({
   id: `roll-${name}`,
   name,
   unit,
   get: (p) => p.roll[name],
   set: (p, v) => ({ ...p, roll: { ...p.roll, [name]: v } }),
 });
-const estimator = (name: 'kp' | 'ki', unit: string): Gain => ({
+const estimatorGain = (name: 'kp' | 'ki', unit: string): Gain => ({
   id: `attitude-${name}`,
   name,
   unit,
@@ -36,12 +36,12 @@ const GROUPS = [
   {
     legend: 'Roll PID gains',
     // Units follow from P = kp * error, I = sum(ki * error * dt), D = -kd * rate, with the output dimensionless.
-    gains: [pid('kp', '1/rad'), pid('ki', '1/(rad·s)'), pid('kd', 's/rad')],
+    gains: [pidGain('kp', '1/rad'), pidGain('ki', '1/(rad·s)'), pidGain('kd', 's/rad')],
   },
   {
     legend: 'Estimator gains',
     // The estimate's error follows s^2 + kp s + ki, so kp is a rate and ki a rate squared.
-    gains: [estimator('kp', '1/s'), estimator('ki', '1/s²')],
+    gains: [estimatorGain('kp', '1/s'), estimatorGain('ki', '1/s²')],
   },
 ];
 
