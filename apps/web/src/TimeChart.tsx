@@ -19,18 +19,18 @@ export function useWidth() {
   return { width, measure };
 }
 
-export interface TimeSeries {
+export interface TimeSeries<S extends AxisSampleBase = AxisSampleBase> {
   // Styled by the class series-<key>.
   key: string;
   label: string;
-  // In the unit the chart shows.
-  value(sample: AxisSampleBase): number;
+  // In the unit the chart shows; NaN where the series has no value, which leaves a gap.
+  value(sample: S): number;
 }
 
-export interface TimeChartViewProps {
-  samples: readonly AxisSampleBase[];
+export interface TimeChartViewProps<S extends AxisSampleBase> {
+  samples: readonly S[];
   // Stable across renders (a module constant), or the paths are rebuilt every render.
-  series: readonly TimeSeries[];
+  series: readonly TimeSeries<S>[];
   // Ticks marked with a vertical line of class markerClass.
   markerTicks: readonly number[];
   markerClass: string;
@@ -47,7 +47,7 @@ export interface TimeChartViewProps {
 }
 
 // Line chart over the run's time axis, with 0 always on the y axis, a crosshair and a readout.
-export function TimeChartView(props: TimeChartViewProps) {
+export function TimeChartView<S extends AxisSampleBase>(props: TimeChartViewProps<S>) {
   const { samples, series, markerTicks, markerClass, durationS, controlDtS, width, height, label, format, hoverS, onHover } = props;
   const geometry = useMemo(() => {
     const times = samples.map((s) => s.tS);
@@ -139,9 +139,12 @@ export function TimeChartView(props: TimeChartViewProps) {
         {hovered && (
           <g className="crosshair">
             <line x1={x(hovered.tS)} x2={x(hovered.tS)} y1={MARGIN.top} y2={height - MARGIN.bottom} />
-            {series.map((line) => (
-              <circle key={line.key} className={`dot series-${line.key}`} cx={x(hovered.tS)} cy={y(line.value(hovered))} r={4} />
-            ))}
+            {series.map((line) => {
+              const v = line.value(hovered);
+              return (
+                Number.isFinite(v) && <circle key={line.key} className={`dot series-${line.key}`} cx={x(hovered.tS)} cy={y(v)} r={4} />
+              );
+            })}
           </g>
         )}
       </svg>
@@ -157,12 +160,15 @@ export function TimeChartView(props: TimeChartViewProps) {
           }
         >
           <div className="tooltip-time">t = {hovered.tS.toFixed(3)} s</div>
-          {series.map((line) => (
-            <div key={line.key} className="tooltip-row">
-              <span className={`key series-${line.key}`} />
-              <strong>{format(line.value(hovered))}</strong> {line.label}
-            </div>
-          ))}
+          {series.map((line) => {
+            const v = line.value(hovered);
+            return (
+              <div key={line.key} className="tooltip-row">
+                <span className={`key series-${line.key}`} />
+                <strong>{Number.isFinite(v) ? format(v) : '–'}</strong> {line.label}
+              </div>
+            );
+          })}
         </div>
       )}
     </>

@@ -1,0 +1,74 @@
+/* Truth in categorical slot 1 and the estimate in slot 2 on every plot, as the roll chart has its
+   roll in slot 1; the accelerometer tilt takes slot 3. Slots 1-3 of the dataviz reference palette,
+   validated all-pairs against the light and dark surfaces. Light slot 3 (aqua) is below 3:1 on the
+   surface, so the chart ships a table view. */
+:root {
+  --series-tilt: #1baf7a;
+  --series-estimate: #eb6834;
+  --series-bias-true: #2a78d6;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --series-tilt: #199e70;
+    --series-estimate: #d95926;
+    --series-bias-true: #3987e5;
+  }
+}
+
+.plot.attitude-plot {
+  min-height: 180px;
+}
+
+.key.series-tilt {
+  background: var(--series-tilt);
+}
+
+.key.series-estimate,
+.key.series-estimate-error,
+.key.series-bias-estimate {
+  background: var(--series-estimate);
+}
+
+.key.series-bias-true {
+  background: var(--series-bias-true);
+}
+
+.key.aligned {
+  width: 1px;
+  height: 12px;
+  background: var(--text-muted);
+}
+
+.line.series-tilt {
+  stroke: var(--series-tilt);
+}
+
+.line.series-estimate,
+.line.series-estimate-error,
+.line.series-bias-estimate {
+  stroke: var(--series-estimate);
+}
+
+.line.series-bias-true {
+  stroke: var(--series-bias-true);
+}
+
+.dot.series-tilt {
+  fill: var(--series-tilt);
+}
+
+.dot.series-estimate,
+.dot.series-estimate-error,
+.dot.series-bias-estimate {
+  fill: var(--series-estimate);
+}
+
+.dot.series-bias-true {
+  fill: var(--series-bias-true);
+}
+
+.aligned-marker {
+  stroke: var(--text-muted);
+  stroke-width: 1;
+}

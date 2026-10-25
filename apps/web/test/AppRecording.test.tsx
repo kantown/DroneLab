@@ -10,8 +10,8 @@ import {
   type AxisEventAt,
   type AxisScenario,
 } from '@dronelab/scenarios';
-import { mpu6050ImuParams } from '@dronelab/sim-sensors';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { idealImuParams, mpu6050ImuParams, STANDARD_GRAVITY_MS2 } from '@dronelab/sim-sensors';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { App } from '../src/App';
@@ -189,6 +189,61 @@ it('replays its own export of a run whose IMU changed mid-run', async () => {
   expect(bias.value).toBe('2');
 });
 
+it('replays its own export of a run whose accelerometer bias changed mid-run, estimate and all', async () => {
+  const blobs: Blob[] = [];
+  vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+    blobs.push(blob as Blob);
+    return 'blob:export';
+  });
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
+  for (let i = 0; i < 3; i++) fireEvent.click(button('Step 2 ms'));
+  const accelBias = screen.getByLabelText<HTMLInputElement>(/^Accel bias y /);
+  fireEvent.change(accelBias, { target: { value: '20' } });
+  fireEvent.keyDown(accelBias, { key: 'Enter' });
+  fireEvent.click(button('Run to end'));
+  const attitudeRows = () =>
+    [...(screen.getByText('Attitude table (every 0.1 s)').closest('details')?.querySelectorAll('tbody tr') ?? [])].map((tr) =>
+      [...tr.querySelectorAll('td')].map((td) => td.textContent),
+    );
+  const recorded = attitudeRows();
+  // The accelerometer reads level asin(20 mg / 1 g) off true level, and the loop holds the estimate there.
+  expect(Number(recorded.at(-1)?.[4])).toBeCloseTo(-Math.asin(0.02) / DEG, 2);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Export run' }));
+  const exported = await blobs[0]!.text();
+  const params = { ...idealImuParams, accelBiasMS2: { x: 0, y: 20 * (1e-3 * STANDARD_GRAVITY_MS2), z: 0 } };
+  expect(JSON.parse(exported).events).toEqual([{ tick: 3, event: { kind: 'imu', params } }]);
+  await importAndRun(exported);
+  expect((await replayStatus()).textContent).toBe('✓Replay matches recording');
+  expect(accelBias.value).toBe('20');
+  expect(attitudeRows()).toEqual(recorded);
+});
+
+it("charts the true gyro bias from a replayed recording's own IMU", async () => {
+  // Wide enough to draw the charts, so that their readouts show what they plot.
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private readonly resized: (entries: { contentRect: { width: number } }[]) => void) {}
+      observe() {
+        this.resized([{ contentRect: { width: 600 } }]);
+      }
+      disconnect() {}
+    },
+  );
+  await renderApp();
+  const biased = { ...rollRecovery, name: 'biased recovery', imu: { seed: 0, params: { ...idealImuParams, gyroBiasRadS: { x: 1.5 * DEG, y: 0, z: 0 } } } };
+  await importAndRun(await recordingFile([], biased));
+  await replayStatus();
+  const rows = screen.getByText('Attitude table (every 0.1 s)').closest('details')?.querySelectorAll('tbody tr') ?? [];
+  expect([rows[0], rows[rows.length - 1]].map((tr) => tr?.children[5]?.textContent)).toEqual(['+1.500', '+1.500']);
+  fireEvent.keyDown(screen.getByRole('img', { name: /^Gyro x bias estimate and the true bias over 10 s, / }), { key: 'End' });
+  expect(screen.getByText('True gyro bias x', { selector: '.tooltip-row' }).querySelector('strong')?.textContent).toBe('+1.500°/s');
+});
+
 it("offers the recording's IMU as the scenario one during a replay, and says Reset replays it", async () => {
   await renderApp();
   const noisy = { ...rollRecovery, name: 'noisy recovery', imu: { seed: 3, params: mpu6050ImuParams } };
@@ -270,8 +325,14 @@ it('shows a version 2 file as recorded, with the timeline off and why it cannot 
   );
   await renderApp();
   // Drafts, not yet applied: a remounted panel would lose them.
-  const drafts = () => ['Roll rate kick (°/s)', /^kp /, /^Gyro noise σ /].map((label) => screen.getByLabelText<HTMLInputElement>(label));
-  for (const [field, value] of drafts().map((field, i) => [field, ['500', '-1', '-2'][i]] as const)) {
+  const gains = (group: string) => within(screen.getByRole('group', { name: group }));
+  const drafts = () => [
+    screen.getByLabelText<HTMLInputElement>('Roll rate kick (°/s)'),
+    gains('Roll PID gains').getByLabelText<HTMLInputElement>(/^kp /),
+    gains('Estimator gains').getByLabelText<HTMLInputElement>(/^ki /),
+    screen.getByLabelText<HTMLInputElement>(/^Gyro noise σ /),
+  ];
+  for (const [field, value] of drafts().map((field, i) => [field, ['500', '-1', '-3', '-2'][i]] as const)) {
     fireEvent.change(field, { target: { value } });
   }
   // Unlike the live scenario in every number the page shows, at 250 Hz.
@@ -308,8 +369,9 @@ it('shows a version 2 file as recorded, with the timeline off and why it cannot 
   expect(screen.getByText('Fail: settled |roll - target| violated at t=4.200 s')).toBeTruthy();
   expect(screen.getByText(/^t = /, { selector: '.timeline-time' }).textContent).toBe('t = 8.000 s / 8 s');
   for (const name of ['Play', 'Step 4 ms', 'Reset', 'Run to end']) expect(button(name).disabled, name).toBe(true);
-  const tools = () => ['Kick', 'Roll PID gains', 'IMU'].map((name) => screen.queryByRole(name === 'Kick' ? 'button' : 'group', { name }));
-  expect(tools()).toEqual([null, null, null]);
+  const tools = () =>
+    ['Kick', 'Roll PID gains', 'Estimator gains', 'IMU'].map((name) => screen.queryByRole(name === 'Kick' ? 'button' : 'group', { name }));
+  expect(tools()).toEqual([null, null, null, null]);
 
   const atEnd = (chart: RegExp, value: string) => {
     fireEvent.keyDown(screen.getByRole('img', { name: chart }), { key: 'End' });
@@ -329,13 +391,19 @@ it('shows a version 2 file as recorded, with the timeline off and why it cannot 
   expect(lastRow('Table (every 0.1 s)').slice(0, 2)).toEqual(['8.0', '12.34°']);
   expect(lastRow('P, I, D table (every 0.1 s)').slice(0, 2)).toEqual(['8.0', '+0.777']);
   expect(lastRow('IMU table (every 0.1 s)').slice(0, 2)).toEqual(['8.0', '+56.78']);
+  // Recorded before the estimator, so it has none to draw or list.
+  expect(screen.getByText('This run was recorded before the core estimated its attitude, so it has no estimate to show.')).toBeTruthy();
+  expect(screen.queryByRole('img', { name: /^True roll, its estimate/ })).toBeNull();
+  expect(screen.queryByText('Attitude table (every 0.1 s)')).toBeNull();
 
   fireEvent.click(button('Close recording'));
   expect(screen.getByRole('heading', { name: 'Roll recovery' })).toBeTruthy();
   expect(screen.getByText('Pass')).toBeTruthy();
   expect(button('Reset').disabled).toBe(false);
   expect(tools().every(Boolean)).toBe(true);
-  expect(drafts().map((field) => field.value)).toEqual(['500', '-1', '-2']);
+  expect(drafts().map((field) => field.value)).toEqual(['500', '-1', '-3', '-2']);
+  expect(screen.getByRole('img', { name: /^True roll, its estimate .* over 10 s, / })).toBeTruthy();
+  expect(lastRow('Attitude table (every 0.1 s)', 101)[0]).toBe('10.0');
 });
 
 it('holds the live run while a version 2 file is viewed, and goes on as it was once it is closed', async () => {

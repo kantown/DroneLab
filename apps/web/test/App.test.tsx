@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
 import { rollRecovery, type AxisScenario } from '@dronelab/scenarios';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { App } from '../src/App';
@@ -82,7 +82,7 @@ it('retunes the running loop from the gains panel and keeps the retune through R
   // At t = 0 the roll is 20° and still: P = -0.26 * 20° in rad.
   expect(readoutP()).toBe('-0.091');
 
-  const kp = screen.getByLabelText<HTMLInputElement>(/^kp /);
+  const kp = within(screen.getByRole('group', { name: 'Roll PID gains' })).getByLabelText<HTMLInputElement>(/^kp /);
   fireEvent.change(kp, { target: { value: '0.52' } });
   fireEvent.keyDown(kp, { key: 'Enter' });
   fireEvent.click(button('Step 2 ms'));
@@ -115,6 +115,35 @@ it('feeds a gyro bias set in the IMU panel to the controller and keeps it throug
   fireEvent.click(button('Scenario IMU'));
   fireEvent.click(button('Step 2 ms'));
   expect(readout('D')).not.toBe('-0.006');
+});
+
+it('keeps retuned estimator gains through Reset, so with ki = 0 the reset run learns no gyro bias either', async () => {
+  serveWasm(200);
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
+  const bias = screen.getByLabelText<HTMLInputElement>(/^Gyro bias x /);
+  fireEvent.change(bias, { target: { value: '2' } });
+  fireEvent.keyDown(bias, { key: 'Enter' });
+  const ki = within(screen.getByRole('group', { name: 'Estimator gains' })).getByLabelText<HTMLInputElement>(/^ki /);
+  fireEvent.change(ki, { target: { value: '0' } });
+  fireEvent.keyDown(ki, { key: 'Enter' });
+  // The true bias and the bias estimate, the table's last two columns, at t = 10 s.
+  const biasAtEnd = () => {
+    fireEvent.click(button('Run to end'));
+    const rows = tableRows('Attitude table (every 0.1 s)');
+    expect(rows).toHaveLength(rollRecovery.durationS / 0.1 + 1);
+    return [...(rows[rows.length - 1]?.children ?? [])].slice(-2).map((td) => td.textContent);
+  };
+  expect(biasAtEnd()).toEqual(['+2.000', '0.000']);
+
+  fireEvent.click(button('Reset'));
+  expect(biasAtEnd()).toEqual(['+2.000', '0.000']);
+  expect(ki.value).toBe('0');
+
+  fireEvent.click(button('Reset'));
+  fireEvent.click(button('Scenario gains'));
+  // ki = 1 learns the bias in a few seconds, well inside the run.
+  expect(Number(biasAtEnd()[1])).toBeCloseTo(2, 2);
 });
 
 it('shows the IMU table under the IMU panel', async () => {

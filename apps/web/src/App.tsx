@@ -10,6 +10,7 @@ import {
 } from '@dronelab/scenarios';
 import { useEffect, useMemo, useState } from 'react';
 
+import { AttitudeChart, AttitudeTable } from './AttitudeChart';
 import { everyNth, formatDeg } from './chart';
 import { DisturbControl } from './DisturbControl';
 import { ImuChart, ImuTable } from './ImuChart';
@@ -122,6 +123,19 @@ export function App({ scenario: initialScenario = rollRecovery }: { scenario?: A
               <ImuPanel live={live} defaults={scenario.imu.params} replaying={replay !== null} />
             </div>
             <ImuTable samples={samples} controlDtS={s.controlDtS} />
+            <AttitudeChart
+              samples={viewed ? null : live.samples}
+              events={live.events}
+              initialImu={scenario.imu.params}
+              durationS={s.durationS}
+              controlDtS={s.controlDtS}
+            />
+            <AttitudeTable
+              samples={viewed ? null : live.samples}
+              events={live.events}
+              initialImu={scenario.imu.params}
+              controlDtS={s.controlDtS}
+            />
             <details>
               <summary>Table (every {TABLE_EVERY_S} s)</summary>
               <table>

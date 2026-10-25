@@ -13,6 +13,7 @@ import { useAxisSim, type LiveAxisSim } from '../src/useAxisSim';
 
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
 const RAD = Math.PI / 180;
+const MG = 1e-3 * STANDARD_GRAVITY_MS2;
 
 // A scenario IMU with some of everything, so a field that drops the others shows.
 const noisy: ImuParams = {
@@ -49,21 +50,24 @@ const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', {
 async function renderRunning(replaying?: boolean) {
   render(<Panel core={await createFlightCore(wasm)} replaying={replaying} />);
   act(() => live().step(5));
-  return { gyro: field('Gyro noise σ'), accel: field('Accel noise σ'), bias: field('Gyro bias x') };
+  return { gyro: field('Gyro noise σ'), accel: field('Accel noise σ'), bias: field('Gyro bias x'), accelBias: field('Accel bias y') };
 }
 
 it("shows the run's IMU in °/s and mg, with the units on the labels", async () => {
-  const { gyro, accel, bias } = await renderRunning();
-  expect([gyro.value, accel.value, bias.value]).toEqual(['0.5', '20', '1']);
+  const { gyro, accel, bias, accelBias } = await renderRunning();
+  expect([gyro.value, accel.value, bias.value, accelBias.value]).toEqual(['0.5', '20', '1', '20.3943']);
   expect(screen.getByLabelText('Gyro noise σ °/s')).toBe(gyro);
   expect(screen.getByLabelText('Accel noise σ mg')).toBe(accel);
   expect(screen.getByLabelText('Gyro bias x °/s')).toBe(bias);
+  expect(screen.getByLabelText('Accel bias y mg')).toBe(accelBias);
+  expect(screen.getByText(/^Enter or leaving a field sets the IMU/).textContent).toContain('whose estimate reads the gyro and the accelerometer');
 });
 
 it.each<[string, string, ImuParams]>([
   ['Gyro noise σ', '0.25', { ...noisy, gyroSigmaRadS: 0.25 * RAD }],
   ['Accel noise σ', '4', { ...noisy, accelSigmaMS2: 4e-3 * STANDARD_GRAVITY_MS2 }],
   ['Gyro bias x', '-2.5', { ...noisy, gyroBiasRadS: { ...noisy.gyroBiasRadS, x: -2.5 * RAD } }],
+  ['Accel bias y', '-12.5', { ...noisy, accelBiasMS2: { ...noisy.accelBiasMS2, y: -12.5 * MG } }],
 ])('applies %s on Enter in SI at the next controller tick, keeping everything else', async (label, text, params) => {
   await renderRunning();
   type(field(label), text);
@@ -84,6 +88,17 @@ it('reads the next sample with the IMU applied', async () => {
   const sample = live().samples[5];
   // The gyro noise stays on, so the reading sits within a few sigma of rate + bias.
   expect(Math.abs(Number(sample?.imu.gyroRadS.x) - Number(sample?.rollRateRadS) - 10 * RAD)).toBeLessThan(5 * noisy.gyroSigmaRadS);
+});
+
+it('reads the next sample with the accelerometer bias applied', async () => {
+  const { accelBias } = await renderRunning();
+  type(accelBias, '50');
+  fireEvent.blur(accelBias);
+  act(() => live().step(1));
+
+  const sample = live().samples[5];
+  const ideal = -STANDARD_GRAVITY_MS2 * Math.sin(Number(sample?.rollRad));
+  expect(Math.abs(Number(sample?.imu.accelMS2.y) - ideal - 50 * MG)).toBeLessThan(5 * noisy.accelSigmaMS2);
 });
 
 it('applies on leaving the field, on top of the IMU applied before', async () => {
@@ -112,8 +127,9 @@ describe('rejects', () => {
     expect(document.getElementById(gyro.getAttribute('aria-describedby') ?? '')?.textContent).toContain('Enter a number ≥ 0');
   });
 
-  it.each(bad)('a bias of %j and marks it invalid', async (text) => {
-    const { bias } = await renderRunning();
+  it.each(bad.flatMap((text) => [['Gyro bias x', text] as const, ['Accel bias y', text] as const]))('%s of %j and marks it invalid', async (label, text) => {
+    await renderRunning();
+    const bias = field(label);
     type(bias, text);
     press(bias, 'Enter');
 
@@ -176,14 +192,15 @@ it('restores the scenario IMU at the next tick, and offers it only once it diffe
 });
 
 it('disables the IMU once the run is done, applies nothing left over and says what Reset does', async () => {
-  const { gyro, accel, bias } = await renderRunning();
+  const { gyro, accel, bias, accelBias } = await renderRunning();
   // Applied first, so Scenario IMU and MPU6050 noise would both be on offer but for the end of the run.
   type(bias, '4');
   press(bias, 'Enter');
   type(bias, '5');
   act(() => live().step(Number.POSITIVE_INFINITY));
 
-  expect([gyro, accel, bias, button('Scenario IMU'), button('MPU6050 noise')].map((el) => el.disabled)).toEqual([
+  expect([gyro, accel, bias, accelBias, button('Scenario IMU'), button('MPU6050 noise')].map((el) => el.disabled)).toEqual([
+    true,
     true,
     true,
     true,
@@ -231,7 +248,7 @@ describe('keepTunedImu', () => {
 
   it.each<[string, ImuParams]>([
     ['the gyro y bias', { ...noisy, gyroBiasRadS: { ...noisy.gyroBiasRadS, y: 0 } }],
-    ['the accelerometer bias', { ...noisy, accelBiasMS2: idealImuParams.accelBiasMS2 }],
+    ['the accelerometer x bias', { ...noisy, accelBiasMS2: { ...noisy.accelBiasMS2, x: idealImuParams.accelBiasMS2.x } }],
   ])('keeps an IMU that differs from the scenario only in %s, which has no field', async (_, params) => {
     await renderRunning();
     act(() => live().apply({ kind: 'imu', params }));
