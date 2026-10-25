@@ -46,6 +46,7 @@ const zero = { x: 0, y: 0, z: 0 };
 // read.
 const fieldUt = dipoleField(origin.latitudeRad, origin.longitudeRad).fieldUt;
 const EVERY = { gps: 50, baro: 10, mag: 5 };
+const outage = <P>(params: P, on: boolean) => ({ ...params, outage: on });
 
 describe('the navigation sensors', () => {
   it('read at 10, 50 and 100 Hz, every 50, 10 and 5 ticks at 500 Hz', () => {
@@ -93,6 +94,15 @@ describe('the navigation sensors', () => {
     expect(values.every((v) => JSON.stringify(v) === JSON.stringify(none))).toBe(true);
   });
 
+  it.each(SENSORS)('with the %s in outage from the start, never marks it fresh and gives the core zeros for it', (sensor) => {
+    const { calls } = run({ ...scenario, [sensor]: { ...scenario[sensor]!, params: outage(scenario[sensor]!.params, true) } });
+    const bit = { gps: SENSOR_FRESH_GPS, baro: SENSOR_FRESH_BARO, mag: SENSOR_FRESH_MAG }[sensor];
+    expect(calls.every((c) => (c.sensors.fresh & bit) === 0)).toBe(true);
+    const values = calls.map(({ sensors }) => ({ gps: sensors.gps, baro: sensors.pressurePa, mag: sensors.magUt })[sensor]);
+    const none = { gps: { latitudeBam: 0, longitudeBam: 0, velocityMS: zero }, baro: 0, mag: zero }[sensor];
+    expect(values.every((v) => JSON.stringify(v) === JSON.stringify(none))).toBe(true);
+  });
+
   it('run without an origin when no sensor needs one, mission included', () => {
     expect(run(without(scenario, 'origin', ...SENSORS)).sim.samples).toHaveLength(201);
   });
@@ -106,8 +116,6 @@ describe('the navigation sensors', () => {
     }
   });
 });
-
-const outage = <P>(params: P, on: boolean) => ({ ...params, outage: on });
 
 describe('a sensor event', () => {
   const unbroken = run();
@@ -171,14 +179,17 @@ describe('a sensor event', () => {
     expect(() => createQuadSim(scenario, quadRecordingCore().core, [at(0, event)])).toThrow(new RegExp(message.source.replace('^event', '^schedule\\[0\\]\\.event')));
   });
 
-  it('is logged as a frozen copy, and so are the params the sim holds', () => {
+  it.each(SENSORS)('for the %s is logged as a frozen copy, and so are the params the sim holds', (sensor) => {
     const sim = createQuadSim(scenario, quadRecordingCore().core);
-    const params = structuredClone(hmc5883lMagParams);
-    sim.apply({ kind: 'mag', params });
-    params.offsetUt.x = 9;
-    expect(sim.magParams).toEqual(hmc5883lMagParams);
+    const original = { gps: neoM8GpsParams, baro: ms5611BaroParams, mag: hmc5883lMagParams }[sensor];
+    const params = structuredClone(original);
+    sim.apply({ kind: sensor, params } as QuadEvent);
+    params.outage = true;
+    if ('offsetUt' in params) params.offsetUt.x = 9;
     const [{ event }] = sim.events as [QuadEventAt];
-    const held = [sim.gpsParams, sim.baroParams, sim.magParams, sim.magParams?.offsetUt, event, event.kind === 'mag' && event.params];
+    expect(event).toEqual({ kind: sensor, params: original });
+    expect({ gps: sim.gpsParams, baro: sim.baroParams, mag: sim.magParams }[sensor]).toEqual(original);
+    const held = [sim.gpsParams, sim.baroParams, sim.magParams, sim.magParams?.offsetUt, event, 'params' in event && event.params];
     expect(held.every(Object.isFrozen)).toBe(true);
   });
 });
