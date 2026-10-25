@@ -96,6 +96,71 @@ it.each([
   expect(evaluateAxisRun(samples, rollRecovery.criteria).passed).toBe(passes);
 });
 
+// The integral term learns the bias, so the error it leaves decays as the estimate error does
+// (s^2 + kp s + ki, wn = 1 rad/s), halving about every second. Measured from 8 s with MPU6050 noise:
+// 0.04 deg with the bias from the start, 0.06 deg with it switched on at 2 s. The bound is well under
+// both M1's 0.28 deg and the 1.28 deg the same bias leaves with ki = 0.
+it.each<[string, AxisScenario, AxisEventAt[]]>([
+  ['present from the start', withImu({ ...mpu6050ImuParams, gyroBiasRadS: { x: 2 * DEG, y: 0, z: 0 } }), []],
+  [
+    'switched on at 2 s',
+    withImu(mpu6050ImuParams),
+    [{ tick: tickAt(2), event: { kind: 'imu', params: { ...mpu6050ImuParams, gyroBiasRadS: { x: 2 * DEG, y: 0, z: 0 } } } }],
+  ],
+])('pulls in a +2 deg/s gyro bias %s, to within 0.1 deg of the target from 8 s', async (_, scenario, schedule) => {
+  const samples = await run(scenario, schedule);
+  const late = samples.filter((s) => s.tS >= 8);
+  expect(Math.max(...late.map((s) => Math.abs(s.rollRad - s.targetRollRad)))).toBeLessThan(0.1 * DEG);
+  expect(samples.at(-1)!.output.gyroBiasRadS.x / (2 * DEG)).toBeCloseTo(1, 2);
+  expect(evaluateAxisRun(samples, rollRecovery.criteria)).toEqual({ passed: true, failures: [] });
+});
+
+// Measured 0.06 to 0.12 deg over these seeds, at its worst during the recovery from 20 deg.
+it('keeps the estimate within 0.2 deg of the true roll after alignment, with MPU6050 noise, for seeds 0 to 19', async () => {
+  const { alignSamples } = rollRecovery.flight.attitude;
+  for (let seed = 0; seed < 20; seed++) {
+    const samples = await run(withImu(mpu6050ImuParams, seed));
+    expect(alignedFromS(samples), `seed ${seed}`).toBe((alignSamples - 1) * rollRecovery.controlDtS);
+    const aligned = samples.filter((s) => (s.output.flags & FLIGHT_FLAG_UNALIGNED) === 0);
+    const worst = Math.max(...aligned.map((s) => Math.abs(attitudeRollRad(s.output.attitude) - s.rollRad)));
+    expect(worst, `seed ${seed}`).toBeLessThan(0.2 * DEG);
+  }
+});
+
+// One axis on a fixed pivot cannot tell an accelerometer y bias from tilt: the estimator takes the
+// tilt the accelerometer gives, the loop holds that estimate level, and so the drone settles where
+// g sin(roll) = b. Nothing is left for the gyro bias estimate to learn.
+it.each([
+  [10, true],
+  [20, false],
+])('settles a %s mg accelerometer y bias at roll = asin(b / g), the estimate level, passing: %s', async (mg, passes) => {
+  const b = mg * 1e-3 * STANDARD_GRAVITY_MS2;
+  const samples = await run(withImu({ ...idealImuParams, accelBiasMS2: { x: 0, y: b, z: 0 } }));
+  expect(settledMeanRollRad(samples) / Math.asin(b / STANDARD_GRAVITY_MS2)).toBeCloseTo(1, 2);
+  const settled = samples.filter((s) => s.tS >= rollRecovery.criteria.settledFromS);
+  expect(Math.max(...settled.map((s) => Math.abs(attitudeRollRad(s.output.attitude))))).toBeLessThan(0.01 * DEG);
+  expect(Math.abs(samples.at(-1)!.output.gyroBiasRadS.x)).toBeLessThan(0.01 * DEG);
+  expect(evaluateAxisRun(samples, rollRecovery.criteria).passed).toBe(passes);
+});
+
+// Past the limit the bias estimate stops at it, and the rest of the bias acts as in a ki = 0 core:
+// roll = -kd * r / kp - asin(r / kp_est) for the residual r.
+it('holds a 15 deg/s gyro bias estimate at the 10 deg/s limit, the 5 deg/s residual showing in the settled roll', async () => {
+  const { kp, kd } = rollRecovery.flight.roll;
+  const { biasLimitRadS } = rollRecovery.flight.attitude;
+  const bias = 15 * DEG;
+  const samples = await run(withImu(gyroBias(bias)));
+  const settled = samples.filter((s) => s.tS >= rollRecovery.criteria.settledFromS);
+  expect(settled.every((s) => s.output.gyroBiasRadS.x === Math.fround(biasLimitRadS))).toBe(true);
+  const residual = bias - biasLimitRadS;
+  const expected = (-kd * residual) / kp - Math.asin(residual / rollRecovery.flight.attitude.kp);
+  expect(settledMeanRollRad(samples) / expected).toBeCloseTo(1, 2);
+  expect(evaluateAxisRun(samples, rollRecovery.criteria)).toEqual({
+    passed: false,
+    failures: ['settled |roll - target| violated at t=5.000 s'],
+  });
+});
+
 it('fails a run whose accelerometer never gives it an attitude, though it sits at the target', async () => {
   const samples = await run({ ...atTarget, imu: { seed: 0, params: deadAccel } });
   expect(alignedFromS(samples)).toBeUndefined();
