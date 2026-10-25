@@ -1,8 +1,9 @@
 import type { FlightParams } from '@dronelab/flight-wasm';
 import type { AxisEventAt } from '@dronelab/scenarios';
-import { useId, useState, type KeyboardEvent } from 'react';
+import { useId, type KeyboardEvent } from 'react';
 
 import { formatSigned } from './chart';
+import { parseNonNegative, useDrafts } from './fields';
 import type { LiveAxisSim } from './useAxisSim';
 import './pid.css';
 
@@ -16,14 +17,6 @@ const GAINS = [
 ] as const;
 type Gain = (typeof GAINS)[number]['key'];
 
-// A negative gain turns the loop into positive feedback, so it is rejected as a typo rather than applied.
-// The core holds gains as float32, where a double past ~3.4e38 is already Infinity.
-export function parseGain(text: string): number | null {
-  if (!/^\s*\+?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i.test(text)) return null;
-  const value = Number(text);
-  return Number.isFinite(Math.fround(value)) ? value : null;
-}
-
 const sameParams = (a: FlightParams, b: FlightParams) =>
   a.baseThrottle === b.baseThrottle && (Object.keys(a.roll) as (keyof FlightParams['roll'])[]).every((k) => a.roll[k] === b.roll[k]);
 
@@ -32,38 +25,27 @@ export function keepTunedGains(live: LiveAxisSim, defaults: FlightParams): AxisE
   return sameParams(live.params, defaults) ? [] : [{ tick: 0, event: { kind: 'params', flight: live.params } }];
 }
 
-interface Drafts {
-  // The params the drafts were typed over. Once the run's params change (another gain applied, or a
-  // reset) the drafts are stale and the inputs show the run again.
-  over: FlightParams;
-  text: Partial<Record<Gain, string>>;
-}
-
 // replaying: Reset then plays the recording again rather than keeping the gains.
 export function TuningPanel({ live, defaults, replaying = false }: { live: LiveAxisSim; defaults: FlightParams; replaying?: boolean }) {
   const id = useId();
-  const [drafts, setDrafts] = useState<Drafts | null>(null);
   const { params, done } = live;
-  const text = drafts?.over === params ? drafts.text : {};
+  const { text, edit } = useDrafts<Gain>(params);
 
-  const edit = (gain: Gain, value: string | undefined) => {
-    const next = { ...text };
-    if (value === undefined) delete next[gain];
-    else next[gain] = value;
-    setDrafts({ over: params, text: next });
+  // apply() throws once the run is over, and a blur or a click can still land after the last tick.
+  const apply = (flight: FlightParams) => {
+    try {
+      live.apply({ kind: 'params', flight });
+    } catch {
+      // The run ended after the last render; the next one disables the controls and says so.
+    }
   };
 
-  // apply() throws once the run is over, and a field can still blur after the last tick.
   const commit = (gain: Gain) => {
     const draft = text[gain];
-    const value = draft === undefined ? null : parseGain(draft);
-    if (value === null || done) return;
+    const value = draft === undefined ? null : parseNonNegative(draft);
+    if (value === null) return;
     if (value === params.roll[gain]) return edit(gain, undefined);
-    try {
-      live.apply({ kind: 'params', flight: { ...params, roll: { ...params.roll, [gain]: value } } });
-    } catch {
-      // The run ended after the last render; the next one disables the field and says so.
-    }
+    apply({ ...params, roll: { ...params.roll, [gain]: value } });
   };
 
   const onKeyDown = (gain: Gain) => (e: KeyboardEvent<HTMLInputElement>) => {
@@ -83,7 +65,7 @@ export function TuningPanel({ live, defaults, replaying = false }: { live: LiveA
         <div className="gain-fields">
           {GAINS.map(({ key, unit }) => {
             const draft = text[key];
-            const invalid = draft !== undefined && parseGain(draft) === null;
+            const invalid = draft !== undefined && parseNonNegative(draft) === null;
             return (
               <div key={key} className="gain-field">
                 <label htmlFor={`${id}-${key}`}>
@@ -119,7 +101,7 @@ export function TuningPanel({ live, defaults, replaying = false }: { live: LiveA
           type="button"
           className="restore-gains"
           disabled={done || sameParams(params, defaults)}
-          onClick={() => live.apply({ kind: 'params', flight: defaults })}
+          onClick={() => apply(defaults)}
         >
           Scenario gains
         </button>

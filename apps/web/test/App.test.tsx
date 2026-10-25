@@ -44,7 +44,8 @@ afterEach(() => {
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
 const simTime = () => screen.getByText(/^t = /).textContent;
 const tableRows = (summary: string) => screen.getByText(summary).closest('details')?.querySelectorAll('tbody tr') ?? [];
-const readoutP = () => screen.getByText('P', { selector: 'dt' }).nextElementSibling?.textContent;
+const readout = (term: string) => screen.getByText(term, { selector: 'dt' }).nextElementSibling?.textContent;
+const readoutP = () => readout('P');
 
 it('says it is loading until the flight core is in, then shows the live run', async () => {
   serveWasm(200);
@@ -88,6 +89,37 @@ it('retunes the running loop from the gains panel and keeps the retune through R
   fireEvent.click(button('Reset'));
   fireEvent.click(button('Step 2 ms'));
   expect([kp.value, readoutP()]).toEqual(['0.52', '-0.182']);
+});
+
+it('feeds a gyro bias set in the IMU panel to the controller and keeps it through Reset', async () => {
+  serveWasm(200);
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
+  const bias = screen.getByLabelText<HTMLInputElement>(/^Gyro bias x /);
+  fireEvent.change(bias, { target: { value: '10' } });
+  fireEvent.keyDown(bias, { key: 'Enter' });
+  fireEvent.click(button('Step 2 ms'));
+  // At t = 0 the roll is still, so D = -kd * rate is all bias: -0.0365 * 10°/s in rad/s.
+  expect(readout('D')).toBe('-0.006');
+
+  fireEvent.click(button('Run to end'));
+  fireEvent.click(button('Reset'));
+  fireEvent.click(button('Step 2 ms'));
+  expect([bias.value, readout('D')]).toEqual(['10', '-0.006']);
+  fireEvent.click(button('Scenario IMU'));
+  fireEvent.click(button('Step 2 ms'));
+  expect(readout('D')).not.toBe('-0.006');
+});
+
+it('shows the IMU table under the IMU panel', async () => {
+  serveWasm(200);
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Run to end' }));
+
+  const rows = tableRows('IMU table (every 0.1 s)');
+  expect(rows).toHaveLength(rollRecovery.durationS / 0.1 + 1);
+  // The ideal IMU at a still 20° roll: -sin 20° g on y and -cos 20° g on z.
+  expect([...(rows[0]?.children ?? [])].map((td) => td.textContent)).toEqual(['0.0', '0.00', '0.00', '-0.342', '-0.940']);
 });
 
 it('shows the P, I, D table under the roll chart', async () => {

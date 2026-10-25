@@ -1,4 +1,5 @@
 import type { FlightCore, FlightParams } from '@dronelab/flight-wasm';
+import type { ImuParams } from '@dronelab/sim-sensors';
 import {
   createAxisSim,
   type AxisEvent,
@@ -13,6 +14,7 @@ interface Snapshot {
   samples: readonly AxisSample[];
   events: readonly AxisEventAt[];
   params: FlightParams;
+  imuParams: ImuParams;
   tick: number;
   done: boolean;
 }
@@ -40,7 +42,9 @@ export function useAxisSim(scenario: AxisScenario, core: FlightCore | null): Axi
 
   const publish = useCallback(() => {
     const s = sim.current;
-    setSnapshot(s && { samples: s.samples.slice(), events: s.events.slice(), params: s.params, tick: s.tick, done: s.done });
+    setSnapshot(
+      s && { samples: s.samples.slice(), events: s.events.slice(), params: s.params, imuParams: s.imuParams, tick: s.tick, done: s.done },
+    );
   }, []);
 
   const reset = useCallback(

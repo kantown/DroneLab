@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { formatSigned } from '../src/chart';
-import { keepTunedGains, parseGain, TuningPanel } from '../src/TuningPanel';
+import { keepTunedGains, TuningPanel } from '../src/TuningPanel';
 import { useAxisSim, type LiveAxisSim } from '../src/useAxisSim';
 
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
@@ -44,17 +44,6 @@ async function renderRunning() {
   act(() => live().step(5));
   return { kp: gain('kp'), ki: gain('ki'), kd: gain('kd') };
 }
-
-describe('parseGain', () => {
-  it('reads plain, leading-plus and exponent forms', () => {
-    expect(['0.3', '.5', '3.', '+1', '1e-3', ' 2 ', '0'].map(parseGain)).toEqual([0.3, 0.5, 3, 1, 0.001, 2, 0]);
-  });
-
-  it('rejects a value the core cannot hold as a finite float32', () => {
-    expect(parseGain('3e38')).toBe(3e38);
-    expect(parseGain('1e39')).toBeNull();
-  });
-});
 
 it("shows the run's gains, and the roll and P, I, D of the latest tick", async () => {
   const { kp, ki, kd } = await renderRunning();
@@ -244,11 +233,13 @@ it.each(['ki', 'kd'])('offers the scenario gains after a %s-only retune', async 
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Scenario gains' }).disabled).toBe(false);
 });
 
-it('drops a gain committed in the gap between the last tick and the render that disables the field', async () => {
+it('drops a gain or a restore committed in the gap between the last tick and the render that disables the controls', async () => {
   await renderRunning();
   // What the panel holds when the last playback frame has ended the sim but React has not rendered it.
   const stale: LiveAxisSim = {
     ...live(),
+    // Retuned, so Scenario gains is on offer.
+    params: { ...rollRecovery.flight, roll: { ...roll, kp: 0.4 } },
     apply: () => {
       throw new Error('the run ended at tick 5000');
     },
@@ -259,5 +250,6 @@ it('drops a gain committed in the gap between the last tick and the render that 
 
   type(gain('kp'), '0.5');
   expect(() => press(gain('kp'), 'Enter')).not.toThrow();
+  expect(() => fireEvent.click(screen.getByRole('button', { name: 'Scenario gains' }))).not.toThrow();
   expect(reported).not.toHaveBeenCalled();
 });

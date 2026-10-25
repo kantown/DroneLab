@@ -1,0 +1,86 @@
+/* Each plot is its own small multiple with its own legend, so both take categorical slots 1 and 2
+   of the dataviz reference palette, validated all-pairs against the light and dark surfaces. */
+:root {
+  --series-gyro: #2a78d6;
+  --series-rate: #eb6834;
+  --series-accel-y: #2a78d6;
+  --series-accel-z: #eb6834;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --series-gyro: #3987e5;
+    --series-rate: #d95926;
+    --series-accel-y: #3987e5;
+    --series-accel-z: #d95926;
+  }
+}
+
+.plot.imu-plot {
+  min-height: 180px;
+}
+
+.key.series-gyro {
+  background: var(--series-gyro);
+}
+
+.key.series-rate {
+  background: var(--series-rate);
+}
+
+.key.series-accel-y {
+  background: var(--series-accel-y);
+}
+
+.key.series-accel-z {
+  background: var(--series-accel-z);
+}
+
+.key.imu-change {
+  width: 1px;
+  height: 12px;
+  background: var(--text-muted);
+}
+
+.line.series-gyro {
+  stroke: var(--series-gyro);
+}
+
+.line.series-rate {
+  stroke: var(--series-rate);
+}
+
+.line.series-accel-y {
+  stroke: var(--series-accel-y);
+}
+
+.line.series-accel-z {
+  stroke: var(--series-accel-z);
+}
+
+.dot.series-gyro {
+  fill: var(--series-gyro);
+}
+
+.dot.series-rate {
+  fill: var(--series-rate);
+}
+
+.dot.series-accel-y {
+  fill: var(--series-accel-y);
+}
+
+.dot.series-accel-z {
+  fill: var(--series-accel-z);
+}
+
+.imu-change-marker {
+  stroke: var(--text-muted);
+  stroke-width: 1;
+}
+
+.imu-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
