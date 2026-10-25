@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
-import { createFlightCore, FLIGHT_FLAG_UNALIGNED, type ControlTarget } from '@dronelab/flight-wasm';
-import { idealImuParams, mpu6050ImuParams, type ImuParams } from '@dronelab/sim-sensors';
+import { createFlightCore, FLIGHT_FLAG_NO_HEADING, FLIGHT_FLAG_UNALIGNED, type ControlTarget, type EstimatorParams } from '@dronelab/flight-wasm';
+import { dipoleField, hmc5883lMagParams, idealImuParams, mpu6050ImuParams, type ImuParams } from '@dronelab/sim-sensors';
 import { expect, it } from 'vitest';
 
 import {
@@ -223,6 +223,46 @@ it('the pivot estimator gains on the quad: after a roll step the tilt never sett
   const quad = await run({ ...quadHover, durationS: 60, criteria }, step);
   expect(evaluateQuadRun(quad, criteria)).toEqual(passes);
   expect(maxTiltErrorRad(between(quad, 30))).toBeLessThan(0.3 * DEG);
+});
+
+// With a heading but no GPS acceleration, the accelerometer correction falls back to kp, whatever
+// compensatedKp is: the level hold through a GPS outage runs on it. Measured: the quad's gains
+// within 0.15 deg from 30 s, the pivot's still past 19 deg in every 5 s window.
+it('with a heading and no GPS acceleration the correction runs on kp: the quad gains settle, the pivot gains do not', async () => {
+  const origin = { latitudeRad: 0.9, longitudeRad: 0.3, altitudeM: 250 };
+  const criteria: QuadCriteria = { ...quadHover.criteria, settledFromS: 30 };
+  const step = [setpointAt(2, { rollRad: 10 * DEG })];
+  const withHeading = (attitude: Partial<EstimatorParams>): QuadScenario => ({
+    ...quadHover,
+    durationS: 60,
+    origin,
+    mag: { seed: 4, params: hmc5883lMagParams },
+    flight: {
+      ...quadHover.flight,
+      attitude: {
+        ...quadHover.flight.attitude,
+        magKp: 0.5,
+        magMinHorizontalUt: 5,
+        declinationRad: dipoleField(origin.latitudeRad, origin.longitudeRad).declinationRad,
+        magTimeoutS: 0.1,
+        ...attitude,
+      },
+    },
+    criteria,
+  });
+
+  const quad = await run(withHeading({ compensatedKp: 2 }), step);
+  expect(quad.filter(aligned).every((s) => (s.output.flags & FLIGHT_FLAG_NO_HEADING) === 0)).toBe(true);
+  expect(evaluateQuadRun(quad, criteria)).toEqual(passes);
+  expect(maxTiltErrorRad(between(quad, 30))).toBeLessThan(0.3 * DEG);
+
+  // Tilted that far off, the field's horizontal part as the estimate sees it now and then falls under
+  // the minimum, so the heading comes and goes; with or without it the correction runs on kp.
+  const pivot = await run(withHeading({ kp: 2, ki: 1, compensatedKp: 0.12 }), step);
+  for (let fromS = 10; fromS < 60; fromS += 5) {
+    expect(maxTiltErrorRad(between(pivot, fromS, fromS + 5)), `from ${fromS} s`).toBeGreaterThan(15 * DEG);
+  }
+  expect(evaluateQuadRun(pivot, criteria).passed).toBe(false);
 });
 
 it('reproduces a live session, given setpoints, retuned, kicked and given a gyro bias mid-run, from its event log', async () => {
