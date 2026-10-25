@@ -1,4 +1,4 @@
-import type { AxisControlTarget, AxisFlightCore, AxisFlightOutput, AxisFlightParams, SensorFrame } from '@dronelab/flight-wasm';
+import type { AxisControlTarget, AxisFlightCore, AxisFlightOutput, AxisFlightParams, EstimatorParams, SensorFrame } from '@dronelab/flight-wasm';
 
 import { idealImuParams, STANDARD_GRAVITY_MS2, type ImuReading } from '@dronelab/sim-sensors';
 
@@ -62,3 +62,18 @@ export function recordingCore() {
   };
   return { core, log, calls, params: () => params };
 }
+
+export const badEstimatorParams: [string, Partial<EstimatorParams>, RegExp][] = [
+  ['window of 0', { alignSamples: 0 }, /alignSamples must be a whole number in \[1, 4294967295\], got 0$/],
+  ['fractional window', { alignSamples: 2.5 }, /alignSamples must be a whole number in \[1, 4294967295\], got 2\.5$/],
+  ['window past uint32', { alignSamples: 2 ** 32 }, /alignSamples must be a whole number in \[1, 4294967295\], got 4294967296$/],
+  ['NaN window', { alignSamples: Number.NaN }, /alignSamples must be a whole number/],
+  ['negative kp', { kp: -1 }, /kp must be >= 0 and finite as float32, got -1$/],
+  ['negative ki', { ki: -0.5 }, /ki must be >= 0 and finite as float32, got -0\.5$/],
+  ['ki past float32', { ki: 1e39 }, /ki must be >= 0 and finite as float32, got 1e\+39$/],
+  ['negative bias limit', { biasLimitRadS: -0.1 }, /biasLimitRadS must be >= 0 and finite as float32/],
+  ['negative accel spread', { alignAccelSpreadMS2: -1 }, /alignAccelSpreadMS2 must be >= 0 and finite as float32/],
+  ['negative gyro spread', { alignGyroSpreadRadS: -1 }, /alignGyroSpreadRadS must be >= 0 and finite as float32/],
+  ['negative timeout', { alignTimeoutS: -1 }, /alignTimeoutS must be >= 0 and finite as float32/],
+  ['NaN timeout', { alignTimeoutS: Number.NaN }, /alignTimeoutS must be >= 0 and finite as float32, got NaN$/],
+];

@@ -1,5 +1,5 @@
-import type { EstimatorParams, AxisFlightCore, AxisFlightParams } from '@dronelab/flight-wasm';
-import { createImu, idealImuParams, type Imu, type ImuParams, type ImuReading } from '@dronelab/sim-sensors';
+import type { AxisFlightCore, AxisFlightParams } from '@dronelab/flight-wasm';
+import { createImu, idealImuParams, type Imu, type ImuParams } from '@dronelab/sim-sensors';
 
 import {
   createAxisSim,
@@ -10,6 +10,21 @@ import {
   type AxisSampleBase,
   type AxisScenario,
 } from './axis';
+import {
+  array,
+  describe,
+  ESTIMATOR_KEYS,
+  finite,
+  numbers,
+  object,
+  parseEvents,
+  parseFlags,
+  parseImu,
+  parseImuParams,
+  parseReading,
+  XYZ,
+  type Parse,
+} from './parse';
 import { rollRecovery } from './roll-recovery';
 
 export const AXIS_RECORDING_FORMAT = 'dronelab.axis-run';
@@ -226,8 +241,6 @@ function checkReplays(scenario: AxisScenario, events: readonly AxisEventAt[]) {
   }
 }
 
-type Parse<T> = (value: unknown, path: string) => T;
-
 function parseScenario<F>(value: unknown, path: string, flight: Parse<F>, imu: Parse<AxisImu>) {
   const scenario = object(value, path);
   if (typeof scenario.name !== 'string') throw new Error(`${path}.name must be a string, got ${describe(scenario.name)}`);
@@ -253,42 +266,6 @@ function parseLegacyFlight(value: unknown, path: string): LegacyAxisFlightParams
 function parseFlight(value: unknown, path: string): AxisFlightParams {
   const legacy = parseLegacyFlight(value, path);
   return { ...legacy, attitude: numbers(object(value, path).attitude, `${path}.attitude`, ESTIMATOR_KEYS) };
-}
-
-// Ranges, and a whole window, are left to the sim's own checks.
-const ESTIMATOR_KEYS = [
-  'kp',
-  'ki',
-  'biasLimitRadS',
-  'alignSamples',
-  'alignAccelSpreadMS2',
-  'alignGyroSpreadRadS',
-  'alignTimeoutS',
-] as const satisfies readonly (keyof EstimatorParams)[];
-
-function parseImu(value: unknown, path: string): AxisImu {
-  const imu = object(value, path);
-  return { seed: finite(imu.seed, `${path}.seed`), params: parseImuParams(imu.params, `${path}.params`) };
-}
-
-const XYZ = ['x', 'y', 'z'] as const;
-
-function parseImuParams(value: unknown, path: string): ImuParams {
-  const params = object(value, path);
-  return {
-    ...numbers(params, path, ['gyroSigmaRadS', 'accelSigmaMS2']),
-    gyroBiasRadS: numbers(params.gyroBiasRadS, `${path}.gyroBiasRadS`, XYZ),
-    accelBiasMS2: numbers(params.accelBiasMS2, `${path}.accelBiasMS2`, XYZ),
-  };
-}
-
-// Whole, ordered and in range is left to checkReplays, which runs the sim's own tick checks.
-function parseEvents<E>(value: unknown, path: string, parse: Parse<E>): { tick: number; event: E }[] {
-  return array(value, path).map((item, i) => {
-    const at = `${path}[${i}]`;
-    const { tick, event } = object(item, at);
-    return { tick: finite(tick, `${at}.tick`), event: parse(event, `${at}.event`) };
-  });
 }
 
 function parseEvent(value: unknown, path: string): AxisEvent {
@@ -329,17 +306,13 @@ function parseSampleBase(value: unknown, path: string, v1: Imu | null): AxisSamp
   const state = numbers(sample, path, ['tS', 'rollRad', 'rollRateRadS', 'targetRollRad']);
   const imu = v1 ? v1.read(state, idealImuParams) : parseReading(sample.imu, `${path}.imu`);
   const output = object(sample.output, `${path}.output`);
-  const flags = output.flags;
-  if (typeof flags !== 'number' || !Number.isInteger(flags) || flags < 0 || flags > 0xffffffff) {
-    throw new Error(`${path}.output.flags must be a whole number in [0, ${0xffffffff}], got ${describe(flags)}`);
-  }
   return {
     ...state,
     imu,
     output: {
       ...numbers(output, `${path}.output`, ['motorLeft', 'motorRight']),
       rollPid: numbers(output.rollPid, `${path}.output.rollPid`, ['p', 'i', 'd', 'out']),
-      flags,
+      flags: parseFlags(output.flags, `${path}.output.flags`),
     },
   };
 }
@@ -355,44 +328,4 @@ function parseSample(value: unknown, path: string): AxisSample {
       gyroBiasRadS: numbers(output.gyroBiasRadS, `${path}.output.gyroBiasRadS`, XYZ),
     },
   };
-}
-
-function parseReading(value: unknown, path: string): ImuReading {
-  const reading = object(value, path);
-  return {
-    gyroRadS: numbers(reading.gyroRadS, `${path}.gyroRadS`, XYZ),
-    accelMS2: numbers(reading.accelMS2, `${path}.accelMS2`, XYZ),
-  };
-}
-
-function object(value: unknown, path: string): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new Error(`${path} must be an object, got ${describe(value)}`);
-  }
-  return value as Record<string, unknown>;
-}
-
-function array(value: unknown, path: string): unknown[] {
-  if (!Array.isArray(value)) throw new Error(`${path} must be an array, got ${describe(value)}`);
-  return value;
-}
-
-function finite(value: unknown, path: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new Error(`${path} must be a finite number, got ${describe(value)}`);
-  }
-  return value;
-}
-
-function numbers<K extends string>(value: unknown, path: string, keys: readonly K[]): Record<K, number> {
-  const fields = object(value, path);
-  return Object.fromEntries(keys.map((key) => [key, finite(fields[key], `${path}.${key}`)])) as Record<K, number>;
-}
-
-function describe(value: unknown): string {
-  if (value === undefined) return 'nothing';
-  if (Array.isArray(value)) return 'an array';
-  if (typeof value === 'object' && value !== null) return 'an object';
-  if (typeof value === 'string') return JSON.stringify(value.length > 40 ? `${value.slice(0, 40)}…` : value);
-  return String(value);
 }
