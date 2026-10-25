@@ -2,6 +2,8 @@ import js from '@eslint/js';
 import { defineConfig, globalIgnores } from 'eslint/config';
 import tseslint from 'typescript-eslint';
 
+const UNSEEDED = 'Unseeded randomness breaks replay (CLAUDE.md MUST 5): take a generator seeded from the scenario.';
+
 export default defineConfig(
   globalIgnores(['firmware/', 'packages/*/wasm/', '**/dist/']),
   js.configs.recommended,
@@ -13,15 +15,16 @@ export default defineConfig(
     rules: {
       'no-restricted-properties': [
         'error',
-        {
-          object: 'Math',
-          property: 'random',
-          message: 'Unseeded randomness breaks replay (CLAUDE.md MUST 5): draw from createRng(seed) in @dronelab/sim-sensors.',
-        },
+        { object: 'Math', property: 'random', message: UNSEEDED },
       ],
+      'no-restricted-globals': ['error', { name: 'crypto', message: UNSEEDED }],
       'no-restricted-imports': [
         'error',
         {
+          paths: [
+            { name: 'node:crypto', message: UNSEEDED },
+            { name: 'crypto', message: UNSEEDED },
+          ],
           patterns: [
             'react',
             'react-*',

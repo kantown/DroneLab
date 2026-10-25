@@ -13,6 +13,8 @@ async function messages(path: string, code: string) {
   return result!.messages.map(({ ruleId, message }) => ({ ruleId, message }));
 }
 
+const UNSEEDED = 'Unseeded randomness breaks replay (CLAUDE.md MUST 5): take a generator seeded from the scenario.';
+
 it.each([
   ['packages/physics/src/probe.ts', 'export const x = Math.random();'],
   ['packages/sim-sensors/src/probe.ts', "export const x = Math['random']();"],
@@ -22,7 +24,16 @@ it.each([
     {
       ruleId: 'no-restricted-properties',
       message:
-        "'Math.random' is restricted from being used. Unseeded randomness breaks replay (CLAUDE.md MUST 5): draw from createRng(seed) in @dronelab/sim-sensors.",
+        `'Math.random' is restricted from being used. ${UNSEEDED}`,
     },
   ]);
+});
+
+it.each([
+  ['packages/physics/src/probe.ts', 'export const x = crypto.getRandomValues(new Uint32Array(1));', 'no-restricted-globals'],
+  ['packages/sim-sensors/src/probe.ts', 'export const x = crypto.randomUUID();', 'no-restricted-globals'],
+  ['packages/scenarios/src/probe.ts', "import { randomInt } from 'node:crypto';\nexport const x = randomInt(10);", 'no-restricted-imports'],
+  ['packages/scenarios/src/probe.ts', "import { randomBytes } from 'crypto';\nexport const x = randomBytes(4);", 'no-restricted-imports'],
+])('forbids Web and Node crypto randomness in %s', async (path, code, ruleId) => {
+  expect(await messages(path, code)).toEqual([{ ruleId, message: expect.stringContaining(UNSEEDED) }]);
 });
