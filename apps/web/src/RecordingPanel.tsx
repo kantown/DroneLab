@@ -1,9 +1,10 @@
 import {
   createAxisRecording,
+  isReplayable,
   parseAxisRecording,
-  type AxisRecording,
   type AxisReplayCheck,
   type AxisScenario,
+  type ImportedAxisRecording,
 } from '@dronelab/scenarios';
 import { useRef, useState, type ChangeEvent } from 'react';
 
@@ -14,18 +15,20 @@ import './run-tools.css';
 interface RecordingPanelProps {
   scenario: AxisScenario;
   live: Pick<LiveAxisSim, 'done' | 'events' | 'samples'>;
-  replay: AxisRecording | null;
+  imported: ImportedAxisRecording | null;
   // Null until the replayed run is done.
   check: AxisReplayCheck | null;
-  onImport(recording: AxisRecording): void;
-  onCloseReplay(): void;
+  onImport(recording: ImportedAxisRecording): void;
+  onClose(): void;
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function RecordingPanel({ scenario, live, replay, check, onImport, onCloseReplay }: RecordingPanelProps) {
+export function RecordingPanel({ scenario, live, imported, check, onImport, onClose }: RecordingPanelProps) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  // Export writes the live run, which the page does not show while a recording is viewed.
+  const viewing = imported !== null && !isReplayable(imported);
 
   const exportRun = () => {
     try {
@@ -56,20 +59,24 @@ export function RecordingPanel({ scenario, live, replay, check, onImport, onClos
         <p className="subtitle">Save the finished run as JSON, or load one to replay it on this flight core.</p>
       </header>
       <div className="recording-actions">
-        <button type="button" onClick={exportRun} disabled={!live.done}>
+        <button type="button" onClick={exportRun} disabled={!live.done || viewing}>
           Export run
         </button>
         <button type="button" onClick={() => fileInput.current?.click()}>
           Import recording…
         </button>
         <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={importFile} aria-label="Recording file" />
-        {replay && (
-          <button type="button" onClick={onCloseReplay}>
-            Close replay
+        {imported && (
+          <button type="button" onClick={onClose}>
+            {viewing ? 'Close recording' : 'Close replay'}
           </button>
         )}
       </div>
-      {!live.done && <p className="tool-hint">Export is available once the run has finished.</p>}
+      {viewing ? (
+        <p className="tool-hint">Close the recording to export the live run.</p>
+      ) : (
+        !live.done && <p className="tool-hint">Export is available once the run has finished.</p>
+      )}
       {problem && (
         <p className="verdict" role="alert">
           <span className="icon critical" aria-hidden="true">
@@ -78,7 +85,15 @@ export function RecordingPanel({ scenario, live, replay, check, onImport, onClos
           {problem}
         </p>
       )}
-      {replay && <ReplayStatus check={check} />}
+      {imported &&
+        (isReplayable(imported) ? (
+          <ReplayStatus check={check} />
+        ) : (
+          <p className="verdict" role="status">
+            Showing the recorded run: version {imported.version} was recorded by a controller that read the true roll, so it
+            cannot be replayed on this core.
+          </p>
+        ))}
     </section>
   );
 }

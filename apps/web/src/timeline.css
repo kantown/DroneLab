@@ -32,11 +32,12 @@
 }
 
 .timeline button:hover:not(:disabled),
-.timeline select:hover {
+.timeline select:hover:not(:disabled) {
   border-color: var(--axis);
 }
 
-.timeline button:disabled {
+.timeline button:disabled,
+.timeline select:disabled {
   color: var(--text-muted);
   cursor: default;
 }

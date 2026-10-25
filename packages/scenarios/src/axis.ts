@@ -33,12 +33,17 @@ export interface AxisScenario {
   criteria: AxisCriteria;
 }
 
-// The true state at tS, what the IMU read there (all the controller is given) and what the
-// controller commanded.
-export interface AxisSample extends AxisState {
+// A sample as every recording version holds it: the true state at tS, what the IMU read there and
+// what the controller commanded. Versions 1 and 2 predate the estimator and its output.
+export interface AxisSampleBase extends AxisState {
   tS: number;
   targetRollRad: number;
   imu: ImuReading;
+  output: Omit<FlightOutput, 'attitude' | 'gyroBiasRadS'>;
+}
+
+// From this core, whose controller is given the IMU reading and nothing else.
+export interface AxisSample extends AxisSampleBase {
   output: FlightOutput;
 }
 
@@ -168,9 +173,9 @@ export function runAxisScenario(scenario: AxisScenario, core: FlightCore, schedu
   return [...sim.samples];
 }
 
-export function evaluateAxisRun(samples: readonly AxisSample[], criteria: AxisCriteria): AxisVerdict {
+export function evaluateAxisRun(samples: readonly AxisSampleBase[], criteria: AxisCriteria): AxisVerdict {
   const inUnit = (x: number) => x >= 0 && x <= 1;
-  const checks: [string, (s: AxisSample) => boolean][] = [
+  const checks: [string, (s: AxisSampleBase) => boolean][] = [
     ['finite values', (s) => [s.rollRad, s.rollRateRadS, s.output.motorLeft, s.output.motorRight].every(Number.isFinite)],
     ['motors in [0, 1]', (s) => inUnit(s.output.motorLeft) && inUnit(s.output.motorRight)],
     ['no failsafe', (s) => (s.output.flags & FLIGHT_FLAG_FAILSAFE) === 0],

@@ -20,8 +20,10 @@ import { fakeFrames } from './frames';
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
 const DEG = Math.PI / 180;
 
+let frames: ReturnType<typeof fakeFrames>;
+
 beforeEach(() => {
-  fakeFrames();
+  frames = fakeFrames();
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => ({ ok: true, status: 200, arrayBuffer: async () => new Uint8Array(wasm).buffer })),
@@ -51,6 +53,23 @@ async function recordingFile(schedule: AxisEventAt[], scenario: AxisScenario = r
   const sim = createAxisSim(scenario, await createFlightCore(wasm), schedule);
   while (!sim.done) sim.step();
   return JSON.stringify(createAxisRecording(scenario, sim));
+}
+
+// The run as M1 wrote it, before the estimator: none of its params or output, and a kick that could
+// also step the roll.
+function asVersion2(file: string) {
+  const recording = JSON.parse(file);
+  recording.version = 2;
+  delete recording.scenario.flight.attitude;
+  for (const { event } of recording.events) {
+    if (event.kind === 'params') delete event.flight.attitude;
+    if (event.kind === 'disturb') event.deltaRollRad = 0;
+  }
+  for (const { output } of recording.samples) {
+    delete output.attitude;
+    delete output.gyroBiasRadS;
+  }
+  return recording;
 }
 
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
@@ -235,4 +254,83 @@ it('says Reset replays the recording, and goes back to the built-in scenario on 
   expect(screen.getByRole('heading', { name: 'Roll recovery' })).toBeTruthy();
   expect(screen.queryByRole('status')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Close replay' })).toBeNull();
+});
+
+it('shows a version 2 file as recorded, with the timeline off and why it cannot be replayed', async () => {
+  // Wide enough to draw the charts, so that their readouts show what they plot.
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private readonly resized: (entries: { contentRect: { width: number } }[]) => void) {}
+      observe() {
+        this.resized([{ contentRect: { width: 600 } }]);
+      }
+      disconnect() {}
+    },
+  );
+  await renderApp();
+  const retune: AxisEventAt = {
+    tick: 2000,
+    event: { kind: 'params', flight: { ...rollRecovery.flight, roll: { ...rollRecovery.flight.roll, kd: 0.04 } } },
+  };
+  const old = asVersion2(await recordingFile([kickAt(1000, 150), retune], { ...rollRecovery, name: 'old recovery' }));
+  const last = old.samples.at(-1);
+  last.rollRad = 12.34 * DEG;
+  last.output.rollPid.p = 0.777;
+  last.imu.gyroRadS.x = 56.78 * DEG;
+
+  importFile(JSON.stringify(old));
+  expect(
+    await screen.findByText(
+      'Showing the recorded run: version 2 was recorded by a controller that read the true roll, so it cannot be replayed on this core.',
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText(/^Replay/)).toBeNull();
+  expect(screen.getByRole('heading', { name: 'Old recovery' })).toBeTruthy();
+  expect(screen.getByText('Fail: settled |roll - target| violated at t=10.000 s')).toBeTruthy();
+  for (const name of ['Play', 'Step 2 ms', 'Reset', 'Run to end']) expect(button(name).disabled, name).toBe(true);
+  const tools = () => ['Kick', 'Roll PID gains', 'IMU'].map((name) => screen.queryByRole(name === 'Kick' ? 'button' : 'group', { name }));
+  expect(tools()).toEqual([null, null, null]);
+
+  const atEnd = (chart: RegExp, value: string) => {
+    fireEvent.keyDown(screen.getByRole('img', { name: chart }), { key: 'End' });
+    expect(screen.getByText(value, { selector: '.tooltip strong' })).toBeTruthy();
+  };
+  atEnd(/^Roll and target angle/, '12.34°');
+  atEnd(/^P, I and D terms .*, with 1 gain change marked\./, '+0.777');
+  atEnd(/^Gyro x and the true roll rate/, '+56.78°/s');
+
+  fireEvent.click(button('Close recording'));
+  expect(screen.getByRole('heading', { name: 'Roll recovery' })).toBeTruthy();
+  expect(screen.getByText('Pass')).toBeTruthy();
+  expect(button('Reset').disabled).toBe(false);
+  expect(tools().every(Boolean)).toBe(true);
+});
+
+it('holds the live run while a version 2 file is viewed, and goes on as it was once it is closed', async () => {
+  render(<App />);
+  await screen.findByRole('button', { name: 'Pause' });
+  frames.frame(0);
+  frames.frame(50);
+  const time = () => screen.getByText(/^t = /, { selector: '.timeline-time' }).textContent;
+  expect(time()).toBe('t = 0.050 s / 10 s');
+  const file = JSON.stringify(asVersion2(await recordingFile([])));
+  const view = async () => {
+    importFile(file);
+    await screen.findByText(/^Showing the recorded run/);
+    expect(time()).toBe('t = 10.000 s / 10 s');
+    expect(frames.pending).toBe(0);
+    fireEvent.click(button('Close recording'));
+  };
+
+  await view();
+  expect(time()).toBe('t = 0.050 s / 10 s');
+  frames.frame(0);
+  frames.frame(50);
+  expect(time()).toBe('t = 0.100 s / 10 s');
+
+  fireEvent.click(button('Pause'));
+  await view();
+  expect(button('Play')).toBeTruthy();
+  expect(frames.pending).toBe(0);
 });

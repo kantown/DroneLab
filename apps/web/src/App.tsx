@@ -1,6 +1,6 @@
 import { createFlightCore, type FlightCore } from '@dronelab/flight-wasm';
 import wasmUrl from '@dronelab/flight-wasm/wasm/flight_core.wasm?url';
-import { evaluateAxisRun, rollRecovery, type AxisRecording, type AxisScenario } from '@dronelab/scenarios';
+import { evaluateAxisRun, isReplayable, rollRecovery, type AxisScenario, type ImportedAxisRecording } from '@dronelab/scenarios';
 import { useEffect, useMemo, useState } from 'react';
 
 import { everyNth, formatDeg } from './chart';
@@ -28,7 +28,11 @@ async function loadFlightCore(): Promise<FlightCore> {
 export function App({ scenario: initialScenario = rollRecovery }: { scenario?: AxisScenario }) {
   const [core, setCore] = useState<FlightCore | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [replay, setReplay] = useState<AxisRecording | null>(null);
+  const [imported, setImported] = useState<ImportedAxisRecording | null>(null);
+  const replay = imported && isReplayable(imported) ? imported : null;
+  // A file this core cannot replay is only viewed: the page shows its recorded run, and the live one
+  // waits paused until the file is closed.
+  const viewed = imported && !isReplayable(imported) ? imported : null;
   const scenario = replay?.scenario ?? initialScenario;
 
   useEffect(() => {
@@ -38,15 +42,18 @@ export function App({ scenario: initialScenario = rollRecovery }: { scenario?: A
   const { live, error: simError } = useAxisSim(scenario, core);
   const replayCheck = useReplay(live, replay);
   const error = loadError ?? simError;
-  const s = scenario;
   // During a replay Reset plays the recording again; otherwise it keeps any retune and IMU change.
   const timeline = useTimeline(
-    live,
-    s.controlDtS,
-    (from) => replay?.events ?? [...keepTunedGains(from, s.flight), ...keepTunedImu(from, s.imu.params)],
+    viewed ? null : live,
+    scenario.controlDtS,
+    (from) => replay?.events ?? [...keepTunedGains(from, scenario.flight), ...keepTunedImu(from, scenario.imu.params)],
   );
 
-  const verdict = useMemo(() => (live?.done ? evaluateAxisRun(live.samples, s.criteria) : null), [live, s.criteria]);
+  const s = viewed?.scenario ?? scenario;
+  const samples = viewed?.samples ?? live?.samples ?? [];
+  const events = viewed?.events ?? live?.events ?? [];
+  const finished = viewed ?? (live?.done ? live : null);
+  const verdict = useMemo(() => finished && evaluateAxisRun(finished.samples, s.criteria), [finished, s.criteria]);
   const tableEvery = Math.round(TABLE_EVERY_S / s.controlDtS);
 
   return (
@@ -76,8 +83,15 @@ export function App({ scenario: initialScenario = rollRecovery }: { scenario?: A
             ) : (
               <RunProgress playing={timeline.playing} tick={live.tick} controlDtS={s.controlDtS} durationS={s.durationS} />
             )}
-            <Timeline controls={timeline} tick={live.tick} done={live.done} controlDtS={s.controlDtS} durationS={s.durationS} />
-            <DisturbControl live={live} />
+            <Timeline
+              controls={timeline}
+              tick={viewed?.samples.length ?? live.tick}
+              done={live.done}
+              controlDtS={s.controlDtS}
+              durationS={s.durationS}
+              disabled={viewed !== null}
+            />
+            {!viewed && <DisturbControl live={live} />}
             <ul className="legend">
               <li>
                 <span className="key series-roll" />
@@ -88,13 +102,13 @@ export function App({ scenario: initialScenario = rollRecovery }: { scenario?: A
                 Target
               </li>
             </ul>
-            <RollChart samples={live.samples} scenario={s} />
-            <PidChart samples={live.samples} events={live.events} durationS={s.durationS} controlDtS={s.controlDtS} />
-            <TuningPanel live={live} defaults={s.flight} replaying={replay !== null} />
-            <PidTable samples={live.samples} controlDtS={s.controlDtS} />
-            <ImuChart samples={live.samples} events={live.events} durationS={s.durationS} controlDtS={s.controlDtS} />
-            <ImuPanel live={live} defaults={s.imu.params} replaying={replay !== null} />
-            <ImuTable samples={live.samples} controlDtS={s.controlDtS} />
+            <RollChart samples={samples} scenario={s} />
+            <PidChart samples={samples} events={events} durationS={s.durationS} controlDtS={s.controlDtS} />
+            {!viewed && <TuningPanel live={live} defaults={scenario.flight} replaying={replay !== null} />}
+            <PidTable samples={samples} controlDtS={s.controlDtS} />
+            <ImuChart samples={samples} events={events} durationS={s.durationS} controlDtS={s.controlDtS} />
+            {!viewed && <ImuPanel live={live} defaults={scenario.imu.params} replaying={replay !== null} />}
+            <ImuTable samples={samples} controlDtS={s.controlDtS} />
             <details>
               <summary>Table (every {TABLE_EVERY_S} s)</summary>
               <table>
@@ -108,7 +122,7 @@ export function App({ scenario: initialScenario = rollRecovery }: { scenario?: A
                   </tr>
                 </thead>
                 <tbody>
-                  {everyNth(live.samples, tableEvery).map((row) => (
+                  {everyNth(samples, tableEvery).map((row) => (
                     <tr key={row.tS}>
                       <td>{row.tS.toFixed(1)}</td>
                       <td>{formatDeg(row.rollRad * DEG, 2)}</td>
@@ -127,13 +141,13 @@ export function App({ scenario: initialScenario = rollRecovery }: { scenario?: A
         <RecordingPanel
           scenario={scenario}
           live={live}
-          replay={replay}
+          imported={imported}
           check={replayCheck}
           onImport={(recording) => {
-            setReplay(recording);
-            timeline.play();
+            setImported(recording);
+            if (isReplayable(recording)) timeline.play();
           }}
-          onCloseReplay={() => setReplay(null)}
+          onClose={() => setImported(null)}
         />
       )}
     </main>

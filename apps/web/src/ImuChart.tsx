@@ -1,4 +1,4 @@
-import type { AxisEventAt, AxisSample } from '@dronelab/scenarios';
+import type { AxisEventAt, AxisSampleBase, LegacyAxisEventAt } from '@dronelab/scenarios';
 import { STANDARD_GRAVITY_MS2 } from '@dronelab/sim-sensors';
 import { useMemo, useState } from 'react';
 
@@ -35,8 +35,8 @@ const PANELS = {
 type Panel = keyof typeof PANELS;
 
 export interface ImuChartProps {
-  samples: readonly AxisSample[];
-  events: readonly AxisEventAt[];
+  samples: readonly AxisSampleBase[];
+  events: readonly (AxisEventAt | LegacyAxisEventAt)[];
   durationS: number;
   controlDtS: number;
 }
@@ -107,7 +107,7 @@ function Legend({ series }: { series: readonly TimeSeries[] }) {
   );
 }
 
-export function ImuTable({ samples, controlDtS }: { samples: readonly AxisSample[]; controlDtS: number }) {
+export function ImuTable({ samples, controlDtS }: { samples: readonly AxisSampleBase[]; controlDtS: number }) {
   return (
     <details>
       <summary>IMU table (every {TABLE_EVERY_S} s)</summary>
