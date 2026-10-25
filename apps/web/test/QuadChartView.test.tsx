@@ -1,9 +1,10 @@
 import { multiply } from '@dronelab/physics';
 import type { QuadCriteria, QuadEventAt, QuadSample } from '@dronelab/scenarios';
+import { idealImuParams, type ImuParams } from '@dronelab/sim-sensors';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
-import { quadMarks, QuadChartView, type QuadPanelName } from '../src/QuadCharts';
+import { panelContext, quadMarks, QuadChartView, type QuadPanelName } from '../src/QuadCharts';
 import { about, quadSample, unaligned } from './quad-samples';
 
 const RAD = Math.PI / 180;
@@ -48,14 +49,16 @@ interface Options {
   hoverS?: number | null;
   events?: QuadEventAt[];
   data?: QuadSample[];
+  imu?: ImuParams;
 }
 
-const render = ({ panel = 'roll', hoverS = null, events = [], data = samples }: Options = {}) =>
+const render = ({ panel = 'roll', hoverS = null, events = [], data = samples, imu = idealImuParams }: Options = {}) =>
   renderToStaticMarkup(
     <QuadChartView
       panel={panel}
       samples={data}
       marks={quadMarks(data, events)}
+      context={panelContext(imu, events, CONTROL_DT_S)}
       durationS={DURATION_S}
       controlDtS={CONTROL_DT_S}
       criteria={criteria}
@@ -147,6 +150,99 @@ describe('motors', () => {
   });
 });
 
+describe('altitude', () => {
+  it('draws the altitude up from the origin, in metres', () => {
+    const data = [0, 1, 2].map((k) => quadSample(k * CONTROL_DT_S, { positionM: { x: 5, y: 5, z: -0.25 * k } }));
+    const html = render({ panel: 'altitude', hoverS: 1, data });
+    expect(points(path(html, 'quad-true'))).toBe(3);
+    expect(readout(html)).toEqual({ Altitude: '+0.50 m' });
+    expect(html).toContain('aria-label="Altitude over 4 s, in metres, ');
+  });
+});
+
+const pidOf = (k: number) => ({ p: 0.01 * k, i: -0.002 * k, d: 0.0005 * k, out: 0 });
+
+describe('rate loops', () => {
+  // Each axis apart, so a loop reading another's axis shows.
+  const data = [0, 1].map((k) => {
+    const s = quadSample(k * CONTROL_DT_S, { imu: { gyroRadS: { x: 0.1 * k, y: 0.2 * k, z: 0.3 * k }, accelMS2: { x: 0, y: 0, z: -9.8 } } });
+    return {
+      ...s,
+      output: {
+        ...s.output,
+        rateSetpointRadS: { x: 0.05, y: 0.06, z: 0.07 },
+        gyroBiasRadS: { x: 0.01, y: 0.02, z: 0.04 },
+        rollRatePid: pidOf(1),
+        pitchRatePid: pidOf(2),
+        yawRatePid: pidOf(3),
+      },
+    };
+  });
+  const degS = (rad: number) => `${rad < 0 ? '-' : '+'}${(Math.abs(rad) * 180 / Math.PI).toFixed(2)}°/s`;
+
+  it.each<[QuadPanelName, string, number, number, number]>([
+    ['rollLoop', 'roll', 0.05, 0.1, 0.01],
+    ['pitchLoop', 'pitch', 0.06, 0.2, 0.02],
+    ['yawLoop', 'yaw', 0.07, 0.3, 0.04],
+  ])('draws the %s setpoint against the gyro less the bias estimate, in °/s', (panel, loop, setpoint, gyro, bias) => {
+    const html = render({ panel, hoverS: 0.5, data });
+    expect(points(path(html, 'quad-target'))).toBe(2);
+    expect(points(path(html, 'quad-measured'))).toBe(2);
+    expect(readout(html)).toEqual({ Setpoint: degS(setpoint), Measured: degS(gyro - bias) });
+    expect(html).toContain(`rate setpoint and measured ${loop} rate over 4 s, in degrees per second, `);
+  });
+
+  it.each<[QuadPanelName, string, number]>([
+    ['rollPid', 'roll', 1],
+    ['pitchPid', 'pitch', 2],
+    ['yawPid', 'yaw', 3],
+  ])('draws the %s terms in motor command units', (panel, loop, k) => {
+    const html = render({ panel, hoverS: 0.5, data });
+    for (const term of ['p', 'i', 'd']) expect(points(path(html, term))).toBe(2);
+    const { p, i, d } = pidOf(k);
+    expect(readout(html)).toEqual({ P: `+${p.toFixed(3)}`, I: `-${(-i).toFixed(3)}`, D: `+${d.toFixed(3)}` });
+    expect(html).toContain(`aria-label="P, I and D terms of the ${loop} rate loop over 4 s, in motor command units, `);
+    expect(html).not.toContain('°');
+  });
+});
+
+describe('IMU', () => {
+  const data = [quadSample(0, { imu: { gyroRadS: { x: 0.1, y: -0.2, z: 0.3 }, accelMS2: { x: 0.5, y: -1.25, z: -9.75 } } })];
+
+  it('draws the gyro on body x, y and z in °/s', () => {
+    const html = render({ panel: 'gyro', hoverS: 0, data });
+    expect(readout(html)).toEqual({
+      'x (forward)': `+${((0.1 * 180) / Math.PI).toFixed(2)}°/s`,
+      'y (right)': `-${((0.2 * 180) / Math.PI).toFixed(2)}°/s`,
+      'z (down)': `+${((0.3 * 180) / Math.PI).toFixed(2)}°/s`,
+    });
+    expect(html).toContain('aria-label="Gyro reading on three axes over 4 s, in degrees per second, ');
+  });
+
+  it('draws the accelerometer on body x, y and z in m/s²', () => {
+    const html = render({ panel: 'accel', hoverS: 0, data });
+    expect(readout(html)).toEqual({ 'x (forward)': '+0.50 m/s²', 'y (right)': '-1.25 m/s²', 'z (down)': '-9.75 m/s²' });
+    expect(html).toContain('aria-label="Accelerometer reading on three axes over 4 s, in metres per second squared, ');
+  });
+
+  it('draws the bias estimate against the true bias, which follows the IMU params in force at each tick', () => {
+    const imu = { ...idealImuParams, gyroBiasRadS: { x: 0.01, y: 0, z: 0 } };
+    const changed = { ...imu, gyroBiasRadS: { x: 0.03, y: -0.02, z: 0.005 } };
+    const events: QuadEventAt[] = [{ tick: 2, event: { kind: 'imu', params: changed } }];
+    const data = [0, 1, 2, 3].map((k) => {
+      const s = quadSample(k * CONTROL_DT_S);
+      return { ...s, output: { ...s.output, gyroBiasRadS: { x: 0.004 * k, y: 0, z: 0 } } };
+    });
+    const at = (hoverS: number) => readout(render({ panel: 'gyroBias', hoverS, data, imu, events }));
+    const deg = (rad: number) => `${rad < 0 ? '-' : '+'}${((Math.abs(rad) * 180) / Math.PI).toFixed(3)}°/s`;
+    expect(at(0.5)).toMatchObject({ 'Estimate x': deg(0.004), 'True x': deg(0.01), 'True y': '0.000°/s' });
+    expect(at(1)).toMatchObject({ 'Estimate x': deg(0.008), 'True x': deg(0.03), 'True y': deg(-0.02), 'True z': deg(0.005) });
+    const html = render({ panel: 'gyroBias', data, imu, events });
+    for (const key of ['quad-x', 'quad-true-x', 'quad-y', 'quad-true-y', 'quad-z', 'quad-true-z']) expect(points(path(html, key))).toBe(4);
+    expect(html).toContain('aria-label="Gyro bias estimate against the true bias on three axes over 4 s, in degrees per second, ');
+  });
+});
+
 describe('markers', () => {
   const lines = (html: string, className: string) =>
     [...html.matchAll(new RegExp(`class="${className}" x1="([\\d.]+)" x2="([\\d.]+)"`, 'g'))].map((m) => {
@@ -154,7 +250,7 @@ describe('markers', () => {
       return Number(m[1]);
     });
 
-  it.each<QuadPanelName>(['roll', 'pitch', 'yaw', 'tiltError', 'motors'])(
+  it.each<QuadPanelName>(['roll', 'pitch', 'yaw', 'tiltError', 'motors', 'altitude', 'rollLoop', 'yawPid', 'gyro', 'gyroBias'])(
     'marks the release, each setpoint change once and each kick that pushed on the %s plot',
     (panel) => {
       const events = [setpoint(1), setpoint(1), kick(1), kick(2), setpoint(4), kick(4)];

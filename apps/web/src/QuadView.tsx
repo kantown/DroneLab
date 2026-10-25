@@ -1,0 +1,234 @@
+import { rotate, type QuadParams } from '@dronelab/physics';
+import type { QuadInitial, QuadSample } from '@dronelab/scenarios';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { PerspectiveCamera, WebGLRenderer, type Camera, type Scene } from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+
+import { formatSigned, nearestIndex } from './chart';
+import { createQuadScene, type Pose, type Preset, type QuadScene, type SceneColors } from './scene';
+import { SeriesTable } from './QuadCharts';
+import './view.css';
+
+const DEG = 180 / Math.PI;
+const FOV_DEG = 50;
+
+// The part of WebGLRenderer the view uses, so a test can stand in for it without WebGL.
+export interface SceneRenderer {
+  setPixelRatio(ratio: number): void;
+  setSize(width: number, height: number): void;
+  render(scene: Scene, camera: Camera): void;
+  dispose(): void;
+}
+
+export type CreateRenderer = (canvas: HTMLCanvasElement) => SceneRenderer;
+
+function webGlRenderer(canvas: HTMLCanvasElement): SceneRenderer {
+  // Asked first, as three asks: without WebGL it logs an error of its own before it throws.
+  const context = canvas.getContext('webgl2', { antialias: true, alpha: true });
+  if (!context) throw new Error('WebGL 2 is not available');
+  return new WebGLRenderer({ canvas, context, antialias: true, alpha: true });
+}
+
+// Wide on a desktop, not too short on a phone.
+export const viewHeight = (width: number) => Math.min(440, Math.max(240, Math.round((width * 9) / 16)));
+
+const css = (el: Element, name: string, fallback: string) => getComputedStyle(el).getPropertyValue(name).trim() || fallback;
+
+function sceneColors(el: Element): SceneColors {
+  return {
+    clockwise: css(el, '--quad-slot-1', '#2a78d6'),
+    counterClockwise: css(el, '--quad-slot-2', '#eb6834'),
+    nose: css(el, '--text-primary', '#0b0b0b'),
+    hub: css(el, '--text-muted', '#898781'),
+    track: css(el, '--text-secondary', '#52514e'),
+    grid: css(el, '--axis', '#c3c2b7'),
+  };
+}
+
+// Where the nose points, clockwise from north, in whole degrees from 0 to 359.
+export function headingDeg(pose: Pose): number {
+  const nose = rotate(pose.attitude, { x: 1, y: 0, z: 0 });
+  return (Math.round(Math.atan2(nose.y, nose.x) * DEG) + 360) % 360;
+}
+
+const PRESETS: readonly { preset: Preset; label: string }[] = [
+  { preset: 'behind', label: 'Behind' },
+  { preset: 'above', label: 'Above' },
+  { preset: 'side', label: 'Side' },
+];
+
+interface Stage {
+  view: QuadScene;
+  camera: PerspectiveCamera;
+  controls: OrbitControls;
+  // Places the model and its track, and keeps the camera on the model as it moves.
+  show(pose: Pose, track: readonly QuadSample[]): void;
+  frame(preset: Preset): void;
+}
+
+export interface QuadViewProps {
+  samples: readonly QuadSample[];
+  hoverS: number | null;
+  controlDtS: number;
+  vehicle: QuadParams;
+  initial: QuadInitial;
+  createRenderer?: CreateRenderer;
+}
+
+export function QuadView({ samples, hoverS, controlDtS, vehicle, initial, createRenderer = webGlRenderer }: QuadViewProps) {
+  const container = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [stage, setStage] = useState<Stage | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const startAltitudeM = -initial.positionM.z;
+  const { armM } = vehicle;
+
+  const hovered = useMemo(() => {
+    if (hoverS === null || samples.length === 0) return undefined;
+    return samples[nearestIndex(samples.map((s) => s.tS), hoverS)];
+  }, [samples, hoverS]);
+  const shown: QuadSample | undefined = hovered ?? samples.at(-1);
+  const pose: Pose = shown ?? initial;
+
+  useEffect(() => {
+    const el = container.current;
+    if (!canvas.current || !el) return;
+    let renderer: SceneRenderer;
+    try {
+      renderer = createRenderer(canvas.current);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      return;
+    }
+    setError(null);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const view = createQuadScene(armM, startAltitudeM, sceneColors(el));
+    const camera = new PerspectiveCamera(FOV_DEG, 16 / 9, 0.1, 100);
+    const controls = new OrbitControls(camera, canvas.current);
+    let measured = false;
+    let framed = false;
+
+    const draw = () => {
+      if (!measured) return;
+      // Framed at the first draw that knows the view's shape, from behind as a pilot would see it.
+      if (!framed) {
+        controls.target.copy(view.frame(camera, 'behind'));
+        framed = true;
+      }
+      view.clip(camera, controls.target);
+      renderer.render(view.scene, camera);
+    };
+    controls.addEventListener('change', draw);
+
+    const observer = new ResizeObserver(([entry]) => {
+      const width = Math.round(entry?.contentRect.width ?? 0);
+      if (width <= 0) return;
+      const height = viewHeight(width);
+      renderer.setSize(width, height);
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+      measured = true;
+      draw();
+    });
+    observer.observe(el);
+
+    const scheme = window.matchMedia?.('(prefers-color-scheme: dark)');
+    const recolor = () => {
+      view.recolor(sceneColors(el));
+      draw();
+    };
+    scheme?.addEventListener('change', recolor);
+
+    setStage({
+      view,
+      camera,
+      controls,
+      show(next, track) {
+        const before = view.quad.position.clone();
+        view.show(next);
+        view.setTrack(track.map((s) => s.positionM));
+        const moved = view.quad.position.clone().sub(before);
+        camera.position.add(moved);
+        controls.target.add(moved);
+        draw();
+      },
+      frame(preset) {
+        controls.target.copy(view.frame(camera, preset));
+        draw();
+      },
+    });
+
+    return () => {
+      observer.disconnect();
+      scheme?.removeEventListener('change', recolor);
+      controls.dispose();
+      view.dispose();
+      renderer.dispose();
+      setStage(null);
+    };
+  }, [createRenderer, armM, startAltitudeM]);
+
+  useEffect(() => {
+    stage?.show(pose, samples);
+  }, [stage, pose, samples]);
+
+  const altitudeM = -pose.positionM.z;
+  const readout = shown
+    ? `${hovered ? 'Hovered' : 'Latest'}: t = ${shown.tS.toFixed(3)} s`
+    : 'Before the first tick';
+  const where = `north ${formatSigned(pose.positionM.x, 2)} m, east ${formatSigned(pose.positionM.y, 2)} m, altitude ${formatSigned(altitudeM, 2)} m, heading ${headingDeg(pose)}°`;
+
+  return (
+    <div className="quad-view">
+      <p className="pid-caption">
+        The quad at the latest sample, or at the time a chart is hovered, over a grid at its start altitude
+      </p>
+      <ul className="legend pid-legend">
+        <li>
+          <span className="key view-clockwise" />
+          Clockwise prop
+        </li>
+        <li>
+          <span className="key view-counter-clockwise" />
+          Counter-clockwise prop
+        </li>
+        <li>
+          <span className="key view-nose" />
+          Nose
+        </li>
+        <li>
+          <span className="key view-track" />
+          Track
+        </li>
+      </ul>
+      <div ref={container} className="view-stage">
+        <canvas ref={canvas} role="img" aria-label={`The quad in 3D. ${readout}: ${where}.`} hidden={error !== null} />
+        {error && <p className="subtitle">The 3D view needs WebGL: {error}.</p>}
+      </div>
+      <div className="view-tools">
+        {/* Not a live region: during a run it would announce every frame. */}
+        <p className="view-readout">
+          {readout} · {where}
+        </p>
+        <div className="presets" role="group" aria-label="Camera">
+          {PRESETS.map(({ preset, label }) => (
+            <button key={preset} type="button" disabled={!stage} onClick={() => stage?.frame(preset)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <PositionTable samples={samples} controlDtS={controlDtS} />
+    </div>
+  );
+}
+
+const POSITION = [
+  { key: 'north', label: 'North', value: (s: QuadSample) => s.positionM.x },
+  { key: 'east', label: 'East', value: (s: QuadSample) => s.positionM.y },
+  { key: 'down', label: 'Down', value: (s: QuadSample) => s.positionM.z },
+];
+
+export function PositionTable({ samples, controlDtS }: { samples: readonly QuadSample[]; controlDtS: number }) {
+  return <SeriesTable title="Position" series={POSITION} unit="m" cell={(v) => formatSigned(v, 2)} samples={samples} controlDtS={controlDtS} />;
+}

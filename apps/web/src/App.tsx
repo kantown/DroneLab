@@ -12,7 +12,7 @@ import {
   type QuadVerdict,
   type Tilt,
 } from '@dronelab/scenarios';
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 
 import { AxisRunCharts, AxisRunSubtitle } from './AxisRunView';
 import { formatDeg } from './chart';
@@ -29,6 +29,9 @@ import { useReplay } from './useReplay';
 import { useTimeline } from './useTimeline';
 
 const DEG = 180 / Math.PI;
+
+// three.js is most of the bundle; split off, the run and its charts do not wait for it.
+const QuadView = lazy(() => import('./QuadView').then((module) => ({ default: module.QuadView })));
 
 async function loadFlightCore(): Promise<FlightCore> {
   const response = await fetch(wasmUrl);
@@ -69,6 +72,7 @@ export function App({ scenario: initialScenario = quadRollRecovery }: { scenario
   // and the one underneath waits paused until the file is closed, its tools hidden but keeping what
   // was typed in them.
   const [viewed, setViewed] = useState<ImportedAxisRecording | null>(null);
+  const [hoverS, setHoverS] = useState<number | null>(null);
   const scenario = replay?.scenario ?? initialScenario;
 
   useEffect(() => {
@@ -127,12 +131,24 @@ export function App({ scenario: initialScenario = quadRollRecovery }: { scenario
                 hoverThrottle={hoverCommand(scenario.vehicle)}
                 replaying={replay !== null}
               />
+              <Suspense fallback={<p className="subtitle">Loading the 3D view…</p>}>
+                <QuadView
+                  samples={live.samples}
+                  hoverS={hoverS}
+                  controlDtS={scenario.controlDtS}
+                  vehicle={scenario.vehicle}
+                  initial={scenario.initial}
+                />
+              </Suspense>
               <QuadCharts
                 samples={live.samples}
                 events={live.events}
+                imu={scenario.imu.params}
                 durationS={scenario.durationS}
                 controlDtS={scenario.controlDtS}
                 criteria={scenario.criteria}
+                hoverS={hoverS}
+                onHover={setHoverS}
               />
               <TuningPanel live={live} defaults={scenario.flight} replaying={replay !== null} />
               <ImuPanel live={live} defaults={scenario.imu.params} replaying={replay !== null} />

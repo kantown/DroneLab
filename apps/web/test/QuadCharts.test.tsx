@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 import { multiply } from '@dronelab/physics';
 import type { QuadCriteria, QuadSample } from '@dronelab/scenarios';
+import { idealImuParams } from '@dronelab/sim-sensors';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { QuadCharts, QuadTable, type QuadPanelName } from '../src/QuadCharts';
+import { panelContext, QuadCharts, QuadTable, type QuadPanelName } from '../src/QuadCharts';
 import { about, quadSample, unaligned } from './quad-samples';
 
 const RAD = Math.PI / 180;
@@ -45,11 +47,49 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   disconnect.mockClear();
+  onHover.mockClear();
   resize = undefined;
 });
 
-const charts = <QuadCharts samples={samples} events={[]} durationS={1} controlDtS={CONTROL_DT_S} criteria={criteria} />;
-const PLOTS = [/^True roll, /, /^True pitch, /, /^True yaw rate /, /^Tilt error /, /^Commands of the four motors /];
+const onHover = vi.fn();
+
+function Charts() {
+  const [hoverS, setHoverS] = useState<number | null>(null);
+  return (
+    <QuadCharts
+      samples={samples}
+      events={[]}
+      imu={idealImuParams}
+      durationS={1}
+      controlDtS={CONTROL_DT_S}
+      criteria={criteria}
+      hoverS={hoverS}
+      onHover={(tS) => {
+        onHover(tS);
+        setHoverS(tS);
+      }}
+    />
+  );
+}
+
+const charts = <Charts />;
+const PLOTS = [
+  /^True roll, /,
+  /^True pitch, /,
+  /^True yaw rate /,
+  /^Tilt error /,
+  /^Roll rate setpoint /,
+  /^P, I and D terms of the roll /,
+  /^Pitch rate setpoint /,
+  /^P, I and D terms of the pitch /,
+  /^Yaw rate setpoint /,
+  /^P, I and D terms of the yaw /,
+  /^Commands of the four motors /,
+  /^Altitude /,
+  /^Gyro reading /,
+  /^Accelerometer reading /,
+  /^Gyro bias estimate /,
+];
 
 function renderCharts() {
   const view = render(charts);
@@ -60,16 +100,26 @@ function renderCharts() {
 it('shows the legends and captions at once and the plots only once the container has been measured', () => {
   const { container } = render(charts);
   const legends = [...container.querySelectorAll('ul.legend')].map((ul) => [...ul.querySelectorAll('li')].map((li) => li.textContent));
+  const axes = ['x (forward)', 'y (right)', 'z (down)'];
   expect(legends).toEqual([
     ['Released', 'Setpoint change', 'Kick'],
     ['Target', 'True roll', 'Estimate'],
     ['Target', 'True pitch', 'Estimate'],
     ['Target', 'True yaw rate'],
+    ...[1, 2, 3].flatMap(() => [
+      ['Setpoint', 'Measured'],
+      ['P', 'I', 'D'],
+    ]),
     ['Front left', 'Front right', 'Rear right', 'Rear left'],
+    axes,
+    axes,
+    ['Estimate x', 'True x', 'Estimate y', 'True y', 'Estimate z', 'True z'],
   ]);
+  expect([...container.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Attitude', 'Rate loops', 'Motors and altitude', 'IMU and estimator']);
   expect(container.querySelector('svg')).toBeNull();
 
   act(() => resize?.([{ contentRect: { width: 600 } }]));
+  expect(container.querySelectorAll('svg')).toHaveLength(PLOTS.length);
   for (const plot of PLOTS) expect(screen.getByRole('img', { name: plot }).getAttribute('width')).toBe('600');
 });
 
@@ -86,14 +136,16 @@ it('reads every plot at the time one is hovered, and hides them all on leave', (
 
   // The plot spans x = 48..584 for t = 0..1 s, so t = 0.5 s is 316 px into the svg.
   fireEvent.pointerMove(pitch, { clientX: 100 + 316 });
+  expect(onHover).toHaveBeenLastCalledWith(0.5);
   const times = [...container.querySelectorAll('.tooltip-time')].map((el) => el.textContent);
-  expect(times).toEqual(Array(5).fill('t = 0.500 s'));
+  expect(times).toEqual(Array(PLOTS.length).fill('t = 0.500 s'));
   const value = (label: string) => screen.getAllByText(label, { selector: '.tooltip-row' }).map((row) => row.querySelector('strong')?.textContent);
   expect(value('True pitch')).toEqual(['+10.00°']);
   expect(value('Estimate')).toEqual(['0.00°', '+9.00°']);
   expect(value('Rear left')).toEqual(['0.200']);
 
   fireEvent.pointerLeave(pitch);
+  expect(onHover).toHaveBeenLastCalledWith(null);
   expect(container.querySelector('.tooltip')).toBeNull();
 });
 
@@ -131,10 +183,33 @@ it('lists a table under each plot, every 0.1 s, with the units in the headers', 
   expect(rows('Yaw rate table (every 0.1 s)').body[10]).toEqual(['1.0', '0.00', (-0.2 / RAD).toFixed(2)]);
   expect(rows('Tilt error table (every 0.1 s)').body[10]).toEqual(['1.0', '15.000']);
   expect(rows('Motor table (every 0.1 s)').body[10]).toEqual(['1.0', '0.500', '0.500', '0.500', '0.400']);
+
+  const more: [string, string[]][] = [
+    ['Roll rate loop table (every 0.1 s)', ['t (s)', 'Setpoint (°/s)', 'Measured (°/s)']],
+    ['Roll rate PID table (every 0.1 s)', ['t (s)', 'P', 'I', 'D']],
+    ['Pitch rate loop table (every 0.1 s)', ['t (s)', 'Setpoint (°/s)', 'Measured (°/s)']],
+    ['Pitch rate PID table (every 0.1 s)', ['t (s)', 'P', 'I', 'D']],
+    ['Yaw rate loop table (every 0.1 s)', ['t (s)', 'Setpoint (°/s)', 'Measured (°/s)']],
+    ['Yaw rate PID table (every 0.1 s)', ['t (s)', 'P', 'I', 'D']],
+    ['Altitude table (every 0.1 s)', ['t (s)', 'Altitude (m)']],
+    ['Gyro table (every 0.1 s)', ['t (s)', 'x (forward) (°/s)', 'y (right) (°/s)', 'z (down) (°/s)']],
+    ['Accelerometer table (every 0.1 s)', ['t (s)', 'x (forward) (m/s²)', 'y (right) (m/s²)', 'z (down) (m/s²)']],
+    [
+      'Gyro bias table (every 0.1 s)',
+      ['t (s)', 'Estimate x (°/s)', 'True x (°/s)', 'Estimate y (°/s)', 'True y (°/s)', 'Estimate z (°/s)', 'True z (°/s)'],
+    ],
+  ];
+  for (const [summary, head] of more) {
+    const table = rows(summary);
+    expect(table.head).toEqual(head);
+    expect(table.body).toHaveLength(11);
+  }
+  expect(rows('Accelerometer table (every 0.1 s)').body[0]).toEqual(['0.0', '0.00', '0.00', '-9.81']);
 });
 
-it.each<QuadPanelName>(['roll', 'pitch', 'yaw', 'tiltError', 'motors'])('keeps every sample of the %s table when the controller is slower than 0.1 s', (panel) => {
+it.each<QuadPanelName>(['roll', 'yawLoop', 'gyroBias', 'altitude'])('keeps every sample of the %s table when the controller is slower than 0.1 s', (panel) => {
   const coarse = samples.slice(0, 3).map((s, k) => ({ ...s, tS: k * 0.5 }));
-  const { container } = render(<QuadTable panel={panel} samples={coarse} controlDtS={0.5} />);
+  const context = panelContext(idealImuParams, [], 0.5);
+  const { container } = render(<QuadTable panel={panel} samples={coarse} context={context} controlDtS={0.5} />);
   expect(container.querySelectorAll('tbody tr')).toHaveLength(3);
 });
