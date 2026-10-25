@@ -13,13 +13,15 @@ typedef struct {
     /* The waypoint flown next; 0 while the mission is empty. */
     uint32_t index;
     /* Where the quad was when MISSION started, or the mission last loaded: the first leg's start and
-       an empty mission's hold point. World NED from home. Until the position is known it follows the
-       estimate, so it is fixed only once there is a position to fix it at. */
+       an empty mission's hold point. World NED from home. Each axis follows the estimate until it is
+       known, and is held from then on. */
     Vec3 start_m;
-    bool started;
+    bool horizontal_known;
+    bool vertical_known;
     /* From true north, clockwise seen from above: the bearing of the last leg long enough to have one,
-       or the quad's own heading at the start. */
+       or the quad's own heading from when it was first known after the start. */
     float heading_rad;
+    bool heading_known;
 } MissionState;
 
 /* What MISSION flies to this tick. */
@@ -41,9 +43,10 @@ bool mission_load(MissionState *mission, const Waypoint *items, uint32_t count, 
 /* One MISSION tick. With the position known, a waypoint reached within the radius in three
    dimensions moves the index on, unless it is the last, which is then held. The heading follows the
    bearing of the leg into the waypoint flown, from the one before or, for the first, from the start;
-   a leg no longer than the radius horizontally keeps the heading held. `restart` starts again from
-   where the quad is, as a load does; heading_rad is the quad's. */
+   a leg no longer than the radius horizontally keeps the heading held, and so does any leg until the
+   start is known horizontally. `restart` starts again from where the quad is, as a load does;
+   heading_rad is the quad's, known when has_heading. */
 MissionGoal mission_update(MissionState *mission, const PositionEstimate *estimate, float heading_rad,
-                           float acceptance_radius_m, bool restart);
+                           bool has_heading, float acceptance_radius_m, bool restart);
 
 #endif

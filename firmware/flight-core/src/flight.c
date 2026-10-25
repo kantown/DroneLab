@@ -201,7 +201,8 @@ static NavigationCommand navigate(FlightState *state, const FlightParams *params
     if (target->mode == FLIGHT_MODE_MISSION) {
         bool entering = state->navigation.mode != FLIGHT_MODE_MISSION;
         MissionGoal leg = mission_update(&state->mission, estimate, navigation_heading(&state->attitude.attitude),
-                                         params->navigation.acceptance_radius_m, entering);
+                                         state->attitude.has_heading, params->navigation.acceptance_radius_m,
+                                         entering);
         goal.position_m = leg.position_m;
         goal.heading_rad = leg.heading_rad;
     }

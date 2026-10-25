@@ -1003,22 +1003,60 @@ static void test_a_mission_reload_continues_from_the_index_it_carries(void) {
     TEST_ASSERT_TRUE(out.velocity_setpoint_m_s.x < -0.1f);
 }
 
-static void test_without_position_or_altitude_mission_holds_level_and_keeps_its_index(void) {
+static void test_without_position_mission_holds_level_with_altitude_and_heading_held(void) {
+    /* Empty without a horizontal estimate, then a mission without home. */
     for (int i = 0; i < 2; i++) {
         setUp();
         navigable();
-        if (i == 0) state.position.estimate.horizontal_valid = false;
-        if (i == 1) state.position.estimate.vertical_valid = false;
-        const Waypoint route[2] = {{HOME_LAT, HOME_LON, 0.0f}, {HOME_LAT + 300, HOME_LON, 1.0f}};
-        TEST_ASSERT_TRUE(flight_load_mission(&state, route, 2, 0));
+        PositionEstimate *estimate = &state.position.estimate;
+        if (i == 0) estimate->horizontal_valid = false;
+        if (i == 1) {
+            estimate->has_home = false;
+            const Waypoint route[2] = {{HOME_LAT + 300, HOME_LON - 400, 5.0f}, {HOME_LAT, HOME_LON, 5.0f}};
+            TEST_ASSERT_TRUE(flight_load_mission(&state, route, 2, 0));
+        }
+        hold_estimate(heading(0.6f));
+        estimate->position_m = vec(0.0f, 0.0f, -5.0f);
+        still(mission_target(1.0f));
+        /* Sunk a metre and yawed right. */
+        hold_estimate(heading(0.9f));
+        estimate->position_m = vec(0.0f, 0.0f, -4.0f);
         FlightOutput out = still(mission_target(1.0f));
         TEST_ASSERT_EQUAL_UINT32(0, out.flags);
         TEST_ASSERT_EQUAL_UINT32(0, out.mission_index);
         TEST_ASSERT_EQUAL_FLOAT(0.0f, out.tilt_target_roll_rad);
         TEST_ASSERT_EQUAL_FLOAT(0.0f, out.tilt_target_pitch_rad);
         TEST_ASSERT_EQUAL_FLOAT(0.0f, out.velocity_setpoint_m_s.x);
-        assert_motors(0.5f, 0.5f, 0.5f, 0.5f, out);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, -0.75f, out.velocity_setpoint_m_s.z);
+        TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.6f, out.heading_target_rad);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, -0.6f, out.rate_setpoint_rad_s.z);
     }
+}
+
+static void test_without_altitude_mission_levels_at_the_hover_throttle_and_keeps_its_index(void) {
+    navigable();
+    state.position.estimate.vertical_valid = false;
+    const Waypoint route[2] = {{HOME_LAT, HOME_LON, 0.0f}, {HOME_LAT + 300, HOME_LON, 1.0f}};
+    TEST_ASSERT_TRUE(flight_load_mission(&state, route, 2, 0));
+    FlightOutput out = still(mission_target(1.0f));
+    TEST_ASSERT_EQUAL_UINT32(0, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(0, out.mission_index);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, out.tilt_target_pitch_rad);
+    assert_motors(0.5f, 0.5f, 0.5f, 0.5f, out);
+}
+
+static void test_mission_holds_the_heading_the_quad_has_when_its_heading_becomes_known(void) {
+    navigable();
+    state.attitude.has_heading = false;
+    hold_estimate(heading(0.3f));
+    still(mission_target(1.0f));
+    state.attitude.has_heading = true;
+    hold_estimate(heading(1.0f));
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 1.0f, still(mission_target(1.0f)).heading_target_rad);
+    hold_estimate(heading(1.2f));
+    FlightOutput out = still(mission_target(1.0f));
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 1.0f, out.heading_target_rad);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, -0.4f, out.rate_setpoint_rad_s.z);
 }
 
 static void test_angle_ignores_the_target_fields_it_does_not_read(void) {
@@ -1255,7 +1293,9 @@ int main(void) {
     RUN_TEST(test_mission_reads_no_target_field_but_the_throttle);
     RUN_TEST(test_entering_mission_again_starts_from_where_the_quad_is);
     RUN_TEST(test_a_mission_reload_continues_from_the_index_it_carries);
-    RUN_TEST(test_without_position_or_altitude_mission_holds_level_and_keeps_its_index);
+    RUN_TEST(test_without_position_mission_holds_level_with_altitude_and_heading_held);
+    RUN_TEST(test_without_altitude_mission_levels_at_the_hover_throttle_and_keeps_its_index);
+    RUN_TEST(test_mission_holds_the_heading_the_quad_has_when_its_heading_becomes_known);
     RUN_TEST(test_angle_ignores_the_target_fields_it_does_not_read);
     RUN_TEST(test_fresh_navigation_sensors_are_ignored_for_now);
     RUN_TEST(test_the_collective_is_what_the_mixer_gets);

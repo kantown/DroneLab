@@ -125,7 +125,7 @@ static float bearing(Vec3 from, Vec3 to) {
 }
 
 static MissionGoal fly(float heading_rad) {
-    return mission_update(&mission, &estimate, heading_rad, RADIUS, false);
+    return mission_update(&mission, &estimate, heading_rad, true, RADIUS, false);
 }
 
 static void test_the_goal_is_the_waypoint_flown_through_the_conversion_from_home(void) {
@@ -186,7 +186,7 @@ static void test_without_a_known_position_the_index_stays(void) {
 static void test_an_empty_mission_entered_holds_where_the_quad_was_then(void) {
     known();
     estimate.position_m = vec(3.0f, -4.0f, -5.0f);
-    MissionGoal goal = mission_update(&mission, &estimate, 0.7f, RADIUS, true);
+    MissionGoal goal = mission_update(&mission, &estimate, 0.7f, true, RADIUS, true);
     assert_vec(vec(3.0f, -4.0f, -5.0f), goal.position_m);
     TEST_ASSERT_EQUAL_FLOAT(0.7f, goal.heading_rad);
     estimate.position_m = vec(10.0f, 10.0f, -1.0f);
@@ -199,7 +199,7 @@ static void test_a_mission_emptied_in_flight_holds_where_the_quad_was_then(void)
     known();
     const Waypoint route[2] = {from_home(0, 1000, 2.0f), from_home(1000, 0, 2.0f)};
     TEST_ASSERT_TRUE(mission_load(&mission, route, 2, 0));
-    mission_update(&mission, &estimate, 0.0f, RADIUS, true);
+    mission_update(&mission, &estimate, 0.0f, true, RADIUS, true);
     estimate.position_m = vec(6.0f, 7.0f, -8.0f);
     TEST_ASSERT_TRUE(mission_load(&mission, NULL, 0, 0));
     MissionGoal goal = fly(-0.4f);
@@ -211,31 +211,72 @@ static void test_a_mission_emptied_in_flight_holds_where_the_quad_was_then(void)
     TEST_ASSERT_EQUAL_FLOAT(-0.4f, goal.heading_rad);
 }
 
-static void test_until_the_position_is_known_the_start_follows_the_estimate(void) {
+static void test_the_horizontal_start_is_held_from_when_it_is_first_known(void) {
+    for (int i = 0; i < 2; i++) {
+        setUp();
+        known();
+        if (i == 0) estimate.horizontal_valid = false;
+        if (i == 1) estimate.has_home = false;
+        estimate.position_m = vec(1.0f, 2.0f, -5.0f);
+        mission_update(&mission, &estimate, 0.1f, true, RADIUS, true);
+        estimate.position_m = vec(3.0f, 4.0f, -6.0f);
+        assert_vec(vec(3.0f, 4.0f, -5.0f), fly(0.2f).position_m);
+        estimate.horizontal_valid = true;
+        estimate.has_home = true;
+        estimate.position_m = vec(5.0f, 6.0f, -7.0f);
+        assert_vec(vec(5.0f, 6.0f, -5.0f), fly(0.3f).position_m);
+        estimate.position_m = vec(7.0f, 8.0f, -9.0f);
+        MissionGoal goal = fly(0.4f);
+        assert_vec(vec(5.0f, 6.0f, -5.0f), goal.position_m);
+        TEST_ASSERT_EQUAL_FLOAT(0.1f, goal.heading_rad);
+    }
+}
+
+static void test_the_altitude_start_is_held_from_when_it_is_first_known(void) {
     known();
-    estimate.horizontal_valid = false;
-    estimate.position_m = vec(1.0f, 0.0f, 0.0f);
-    assert_vec(estimate.position_m, mission_update(&mission, &estimate, 0.1f, RADIUS, true).position_m);
-    estimate.position_m = vec(2.0f, 0.0f, 0.0f);
-    MissionGoal goal = fly(0.2f);
-    assert_vec(vec(2.0f, 0.0f, 0.0f), goal.position_m);
-    TEST_ASSERT_EQUAL_FLOAT(0.2f, goal.heading_rad);
-    estimate.horizontal_valid = true;
-    estimate.position_m = vec(3.0f, 0.0f, 0.0f);
-    assert_vec(vec(3.0f, 0.0f, 0.0f), fly(0.3f).position_m);
-    estimate.position_m = vec(4.0f, 0.0f, 0.0f);
-    goal = fly(0.4f);
-    assert_vec(vec(3.0f, 0.0f, 0.0f), goal.position_m);
-    TEST_ASSERT_EQUAL_FLOAT(0.3f, goal.heading_rad);
+    estimate.vertical_valid = false;
+    estimate.position_m = vec(1.0f, 2.0f, -5.0f);
+    mission_update(&mission, &estimate, 0.1f, true, RADIUS, true);
+    estimate.position_m = vec(3.0f, 4.0f, -6.0f);
+    assert_vec(vec(1.0f, 2.0f, -6.0f), fly(0.2f).position_m);
+    estimate.vertical_valid = true;
+    estimate.position_m = vec(5.0f, 6.0f, -7.0f);
+    assert_vec(vec(1.0f, 2.0f, -7.0f), fly(0.3f).position_m);
+    estimate.position_m = vec(7.0f, 8.0f, -9.0f);
+    assert_vec(vec(1.0f, 2.0f, -7.0f), fly(0.4f).position_m);
+}
+
+static void test_the_heading_is_held_from_when_it_is_first_known(void) {
+    known();
+    TEST_ASSERT_EQUAL_FLOAT(0.3f, mission_update(&mission, &estimate, 0.3f, false, RADIUS, true).heading_rad);
+    TEST_ASSERT_EQUAL_FLOAT(0.5f, mission_update(&mission, &estimate, 0.5f, false, RADIUS, false).heading_rad);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, fly(1.0f).heading_rad);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, fly(1.5f).heading_rad);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, mission_update(&mission, &estimate, 2.0f, false, RADIUS, false).heading_rad);
+}
+
+static void test_no_leg_turns_the_quad_until_the_start_is_known_horizontally(void) {
+    /* East, then north. */
+    const Waypoint route[2] = {from_home(0, 1000, 2.0f), from_home(1000, 1000, 2.0f)};
+    const float bearings[2] = {0.5f * PI_F, 0.0f};
+    for (uint32_t i = 0; i < 2; i++) {
+        setUp();
+        known();
+        estimate.horizontal_valid = false;
+        TEST_ASSERT_TRUE(mission_load(&mission, route, 2, i));
+        TEST_ASSERT_EQUAL_FLOAT(0.3f, fly(0.3f).heading_rad);
+        estimate.horizontal_valid = true;
+        TEST_ASSERT_FLOAT_WITHIN(1e-6f, bearings[i], fly(0.3f).heading_rad);
+    }
 }
 
 static void test_a_restart_starts_again_from_where_the_quad_is(void) {
     known();
     estimate.position_m = vec(1.0f, 2.0f, -3.0f);
-    mission_update(&mission, &estimate, 0.5f, RADIUS, true);
+    mission_update(&mission, &estimate, 0.5f, true, RADIUS, true);
     estimate.position_m = vec(-4.0f, 5.0f, -6.0f);
     assert_vec(vec(1.0f, 2.0f, -3.0f), fly(0.6f).position_m);
-    MissionGoal goal = mission_update(&mission, &estimate, 0.6f, RADIUS, true);
+    MissionGoal goal = mission_update(&mission, &estimate, 0.6f, true, RADIUS, true);
     assert_vec(vec(-4.0f, 5.0f, -6.0f), goal.position_m);
     TEST_ASSERT_EQUAL_FLOAT(0.6f, goal.heading_rad);
 }
@@ -284,9 +325,9 @@ static void test_a_leg_no_longer_than_the_radius_keeps_the_heading_held(void) {
     float radius = sqrtf(north * north + east * east);
     TEST_ASSERT_TRUE(radius > 0.5f && radius < 2.0f);
     TEST_ASSERT_TRUE(mission_load(&mission, step, 2, 0));
-    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.5f * PI_F, mission_update(&mission, &estimate, 0.0f, radius, false).heading_rad);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.5f * PI_F, mission_update(&mission, &estimate, 0.0f, true, radius, false).heading_rad);
     estimate.position_m = ned(step[0]);
-    goal = mission_update(&mission, &estimate, 0.0f, radius, false);
+    goal = mission_update(&mission, &estimate, 0.0f, true, radius, false);
     TEST_ASSERT_EQUAL_UINT32(1, mission.index);
     TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.5f * PI_F, goal.heading_rad);
 }
@@ -310,11 +351,13 @@ static void test_reset_clears_the_mission(void) {
     known();
     TEST_ASSERT_TRUE(mission_load(&mission, items, 3, 2));
     estimate.position_m = vec(1.0f, 2.0f, 3.0f);
-    mission_update(&mission, &estimate, 0.5f, RADIUS, true);
+    mission_update(&mission, &estimate, 0.5f, true, RADIUS, true);
     mission_reset(&mission);
     TEST_ASSERT_EQUAL_UINT32(0, mission.count);
     TEST_ASSERT_EQUAL_UINT32(0, mission.index);
-    TEST_ASSERT_FALSE(mission.started);
+    TEST_ASSERT_FALSE(mission.horizontal_known);
+    TEST_ASSERT_FALSE(mission.vertical_known);
+    TEST_ASSERT_FALSE(mission.heading_known);
     assert_vec(vec(0.0f, 0.0f, 0.0f), mission.start_m);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, mission.heading_rad);
 }
@@ -334,7 +377,10 @@ int main(void) {
     RUN_TEST(test_without_a_known_position_the_index_stays);
     RUN_TEST(test_an_empty_mission_entered_holds_where_the_quad_was_then);
     RUN_TEST(test_a_mission_emptied_in_flight_holds_where_the_quad_was_then);
-    RUN_TEST(test_until_the_position_is_known_the_start_follows_the_estimate);
+    RUN_TEST(test_the_horizontal_start_is_held_from_when_it_is_first_known);
+    RUN_TEST(test_the_altitude_start_is_held_from_when_it_is_first_known);
+    RUN_TEST(test_the_heading_is_held_from_when_it_is_first_known);
+    RUN_TEST(test_no_leg_turns_the_quad_until_the_start_is_known_horizontally);
     RUN_TEST(test_a_restart_starts_again_from_where_the_quad_is);
     RUN_TEST(test_the_heading_follows_each_legs_bearing);
     RUN_TEST(test_a_leg_no_longer_than_the_radius_keeps_the_heading_held);

@@ -37,7 +37,7 @@ typedef uint32_t FlightMode;
 #define FLIGHT_MODE_ALTITUDE 1u
 /* Flies to and holds the target latitude, longitude, altitude and heading. */
 #define FLIGHT_MODE_POSITION 2u
-/* Flies the loaded waypoints in order and holds the last, facing along each leg; reads no target field but the throttle. Empty, it holds the position and heading the quad had when MISSION was entered or the mission emptied. */
+/* Flies the loaded waypoints in order and holds the last, facing along each leg; reads no target field but the throttle. Empty, it holds the position and heading the quad had when MISSION was entered or the mission emptied, each of horizontal position, altitude and heading from the first tick it is known. */
 #define FLIGHT_MODE_MISSION 3u
 
 /* Waypoints a mission holds. */

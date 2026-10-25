@@ -31,7 +31,7 @@ export const FLIGHT_MODE_ANGLE = 0;
 export const FLIGHT_MODE_ALTITUDE = 1;
 // Flies to and holds the target latitude, longitude, altitude and heading.
 export const FLIGHT_MODE_POSITION = 2;
-// Flies the loaded waypoints in order and holds the last, facing along each leg; reads no target field but the throttle. Empty, it holds the position and heading the quad had when MISSION was entered or the mission emptied.
+// Flies the loaded waypoints in order and holds the last, facing along each leg; reads no target field but the throttle. Empty, it holds the position and heading the quad had when MISSION was entered or the mission emptied, each of horizontal position, altitude and heading from the first tick it is known.
 export const FLIGHT_MODE_MISSION = 3;
 export type FlightMode = typeof FLIGHT_MODE_ANGLE | typeof FLIGHT_MODE_ALTITUDE | typeof FLIGHT_MODE_POSITION | typeof FLIGHT_MODE_MISSION;
 

@@ -48,7 +48,7 @@
         {
           "name": "FLIGHT_MODE_MISSION",
           "value": 3,
-          "doc": "Flies the loaded waypoints in order and holds the last, facing along each leg; reads no target field but the throttle. Empty, it holds the position and heading the quad had when MISSION was entered or the mission emptied."
+          "doc": "Flies the loaded waypoints in order and holds the last, facing along each leg; reads no target field but the throttle. Empty, it holds the position and heading the quad had when MISSION was entered or the mission emptied, each of horizontal position, altitude and heading from the first tick it is known."
         }
       ]
     }
