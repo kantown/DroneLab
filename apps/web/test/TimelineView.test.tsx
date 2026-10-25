@@ -46,6 +46,13 @@ it('disables Play, Step and Run to end once the run is done, but not Reset', () 
   expect(button(html, 'Reset').disabled).toBe(false);
 });
 
+it('disables every control, Reset and speed too, mid-run', () => {
+  const html = render({ disabled: true, tick: 2500 }, { playing: false });
+  for (const name of ['Play', 'Step 2 ms', 'Reset', 'Run to end']) expect(button(html, name).disabled, name).toBe(true);
+  expect(html).toMatch(/<select[^>]* disabled=""/);
+  expect(render()).not.toMatch(/<select[^>]* disabled=""/);
+});
+
 it('offers the speeds from the spec with the current one selected', () => {
   const html = render({}, { speed: 0.5 });
   expect([...html.matchAll(/<option[^>]*>([^<]+)<\/option>/g)].map((m) => m[1])).toEqual(['0.1×', '0.5×', '1×', '2×', '10×']);

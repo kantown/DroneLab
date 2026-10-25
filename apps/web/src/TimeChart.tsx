@@ -1,4 +1,4 @@
-import type { AxisSample } from '@dronelab/scenarios';
+import type { AxisSampleBase } from '@dronelab/scenarios';
 import { useCallback, useMemo, useState, type KeyboardEvent, type PointerEvent } from 'react';
 
 import { crosshairKey, linePath, linearScale, nearestIndex, niceTicks } from './chart';
@@ -24,11 +24,11 @@ export interface TimeSeries {
   key: string;
   label: string;
   // In the unit the chart shows.
-  value(sample: AxisSample): number;
+  value(sample: AxisSampleBase): number;
 }
 
 export interface TimeChartViewProps {
-  samples: readonly AxisSample[];
+  samples: readonly AxisSampleBase[];
   // Stable across renders (a module constant), or the paths are rebuilt every render.
   series: readonly TimeSeries[];
   // Ticks marked with a vertical line of class markerClass.

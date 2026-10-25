@@ -6,6 +6,7 @@ import { createFlightCore } from '@dronelab/flight-wasm';
 import {
   createAxisRecording,
   createAxisSim,
+  isReplayable,
   parseAxisRecording,
   rollRecovery,
   type AxisEventAt,
@@ -24,10 +25,16 @@ const DEG = Math.PI / 180;
 afterEach(cleanup);
 
 // As read from a file: every parse returns fresh objects with the same content.
+function reread(recording: AxisRecording): AxisRecording {
+  const copy = parseAxisRecording(JSON.parse(JSON.stringify(recording)));
+  if (!isReplayable(copy)) throw new Error(`version ${copy.version} is not replayable`);
+  return copy;
+}
+
 async function recordingOf(schedule: AxisEventAt[]): Promise<AxisRecording> {
   const sim = createAxisSim(rollRecovery, await createFlightCore(wasm), schedule);
   while (!sim.done) sim.step();
-  return parseAxisRecording(JSON.parse(JSON.stringify(createAxisRecording(rollRecovery, sim))));
+  return reread(createAxisRecording(rollRecovery, sim));
 }
 
 const kickAt = (tick: number, degS: number): AxisEventAt => ({
@@ -99,7 +106,7 @@ it('replays every import of an identical scenario with that import’s events', 
   expect(live().events).toEqual(kickedLate.events);
   expect(result.current.check).toEqual({ matches: true });
 
-  const again = parseAxisRecording(JSON.parse(JSON.stringify(kickedEarly)));
+  const again = reread(kickedEarly);
   rerender({ replay: again });
   expect(live().tick).toBe(0);
   finish();

@@ -1,4 +1,4 @@
-import type { AxisSample, AxisScenario } from '@dronelab/scenarios';
+import type { AxisSampleBase, AxisScenario } from '@dronelab/scenarios';
 import { useCallback, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 
 import {
@@ -21,7 +21,7 @@ const KEY_STEP_S = 0.1;
 export interface RollChartProps {
   // Grows while the run plays. The axes are sized from the scenario rather than from the samples so
   // far, so they do not rescale every frame.
-  samples: readonly AxisSample[];
+  samples: readonly AxisSampleBase[];
   scenario: Pick<AxisScenario, 'durationS' | 'initial' | 'targetRollRad' | 'criteria'>;
 }
 
@@ -46,8 +46,8 @@ export function RollChart(props: RollChartProps) {
 interface LineCache {
   x: Scale;
   y: Scale;
-  roll: GrowingPath<AxisSample> | null;
-  target: GrowingPath<AxisSample> | null;
+  roll: GrowingPath<AxisSampleBase> | null;
+  target: GrowingPath<AxisSampleBase> | null;
 }
 
 export interface RollChartViewProps extends RollChartProps {

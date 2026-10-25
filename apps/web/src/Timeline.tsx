@@ -10,6 +10,8 @@ export interface TimelineProps {
   done: boolean;
   controlDtS: number;
   durationS: number;
+  // Every control off, e.g. while the page shows a recorded run that the sim does not run.
+  disabled?: boolean;
 }
 
 const ICONS = {
@@ -26,8 +28,9 @@ const Icon = ({ d }: { d: string }) => (
   </svg>
 );
 
-export function Timeline({ controls, tick, done, controlDtS, durationS }: TimelineProps) {
+export function Timeline({ controls, tick, done, controlDtS, durationS, disabled = false }: TimelineProps) {
   const { playing, speed } = controls;
+  const ended = done || disabled;
   const group = useRef<HTMLDivElement>(null);
   const reset = useRef<HTMLButtonElement>(null);
 
@@ -44,26 +47,26 @@ export function Timeline({ controls, tick, done, controlDtS, durationS }: Timeli
   return (
     <div ref={group} className="timeline" role="group" aria-label="Timeline">
       <div className="timeline-buttons">
-        <button type="button" className="timeline-play" disabled={done} onClick={controls.togglePlay}>
+        <button type="button" className="timeline-play" disabled={ended} onClick={controls.togglePlay}>
           <Icon d={playing ? ICONS.pause : ICONS.play} />
           {playing ? 'Pause' : 'Play'}
         </button>
-        <button type="button" disabled={done} onClick={controls.step}>
+        <button type="button" disabled={ended} onClick={controls.step}>
           <Icon d={ICONS.step} />
           Step <span className="timeline-dt">{Number((controlDtS * 1000).toFixed(3))} ms</span>
         </button>
-        <button ref={reset} type="button" onClick={controls.reset}>
+        <button ref={reset} type="button" disabled={disabled} onClick={controls.reset}>
           <Icon d={ICONS.reset} />
           Reset
         </button>
-        <button type="button" disabled={done} onClick={controls.runToEnd}>
+        <button type="button" disabled={ended} onClick={controls.runToEnd}>
           <Icon d={ICONS.end} />
           Run to end
         </button>
       </div>
       <label className="timeline-speed">
         Speed
-        <select value={speed} onChange={(e) => controls.setSpeed(Number(e.currentTarget.value))}>
+        <select value={speed} disabled={disabled} onChange={(e) => controls.setSpeed(Number(e.currentTarget.value))}>
           {SPEEDS.map((s) => (
             <option key={s} value={s}>
               {s}×

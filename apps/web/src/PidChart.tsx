@@ -1,5 +1,5 @@
 import type { PidOutput } from '@dronelab/flight-wasm';
-import type { AxisEventAt, AxisSample } from '@dronelab/scenarios';
+import type { AxisEventAt, AxisSampleBase, LegacyAxisEventAt } from '@dronelab/scenarios';
 import { useMemo, useState } from 'react';
 
 import { everyNth, formatSigned } from './chart';
@@ -14,11 +14,11 @@ const TERMS: readonly { key: keyof Omit<PidOutput, 'out'>; label: string }[] = [
   { key: 'i', label: 'I' },
   { key: 'd', label: 'D' },
 ];
-const SERIES: readonly TimeSeries[] = TERMS.map((t) => ({ ...t, value: (s: AxisSample) => s.output.rollPid[t.key] }));
+const SERIES: readonly TimeSeries[] = TERMS.map((t) => ({ ...t, value: (s: AxisSampleBase) => s.output.rollPid[t.key] }));
 
 export interface PidChartProps {
-  samples: readonly AxisSample[];
-  events: readonly AxisEventAt[];
+  samples: readonly AxisSampleBase[];
+  events: readonly (AxisEventAt | LegacyAxisEventAt)[];
   durationS: number;
   controlDtS: number;
 }
@@ -77,7 +77,7 @@ export function PidChartView({ events, durationS, ...rest }: PidChartViewProps) 
   );
 }
 
-export function PidTable({ samples, controlDtS }: { samples: readonly AxisSample[]; controlDtS: number }) {
+export function PidTable({ samples, controlDtS }: { samples: readonly AxisSampleBase[]; controlDtS: number }) {
   return (
     <details>
       <summary>P, I, D table (every {TABLE_EVERY_S} s)</summary>

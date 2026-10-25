@@ -3,7 +3,13 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
 import { createFlightCore } from '@dronelab/flight-wasm';
-import { createAxisRecording, rollRecovery, type AxisRecording, type AxisSample } from '@dronelab/scenarios';
+import {
+  createAxisRecording,
+  rollRecovery,
+  type AxisSample,
+  type ImportedAxisRecording,
+  type LegacyAxisRecording,
+} from '@dronelab/scenarios';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -37,13 +43,13 @@ afterEach(() => {
 });
 
 // A live run that nothing steps unless the test does.
-async function renderPanel(onImport: (recording: AxisRecording) => void = () => {}) {
+async function renderPanel(onImport: (recording: ImportedAxisRecording) => void = () => {}) {
   const core = await createFlightCore(wasm);
   let current: LiveAxisSim | null = null;
   function Harness() {
     const { live } = useAxisSim(rollRecovery, core);
     current = live;
-    return live && <RecordingPanel scenario={rollRecovery} live={live} replay={null} check={null} onImport={onImport} onCloseReplay={() => {}} />;
+    return live && <RecordingPanel scenario={rollRecovery} live={live} imported={null} check={null} onImport={onImport} onClose={() => {}} />;
   }
   render(<Harness />);
   return () => {
@@ -91,10 +97,10 @@ it('says why a run cannot be exported and downloads nothing', () => {
     <RecordingPanel
       scenario={rollRecovery}
       live={{ done: true, events: [], samples: [sample] }}
-      replay={null}
+      imported={null}
       check={null}
       onImport={() => {}}
-      onCloseReplay={() => {}}
+      onClose={() => {}}
     />,
   );
 
@@ -124,12 +130,8 @@ it('hands a valid file to onImport as a parsed recording', async () => {
 
 it.each([
   ['a file that is not JSON', 'roll recovery', /^✗Import failed: .*JSON/],
-  ['a newer version', JSON.stringify({ format: 'dronelab.axis-run', version: 4 }), /^✗Import failed: version must be 3, got 4$/],
-  [
-    'a version 2 file',
-    JSON.stringify({ format: 'dronelab.axis-run', version: 2 }),
-    /^✗Import failed: version 2 was recorded by a controller that read the true roll, so this core cannot replay it$/,
-  ],
+  ['a newer version', JSON.stringify({ format: 'dronelab.axis-run', version: 4 }), /^✗Import failed: version must be 1, 2 or 3, got 4$/],
+  ['a version 2 file without a scenario', JSON.stringify({ format: 'dronelab.axis-run', version: 2 }), /^✗Import failed: scenario must be an object, got nothing$/],
   [
     'a scenario the sim refuses',
     JSON.stringify({ format: 'dronelab.axis-run', version: 3, scenario: { ...rollRecovery, durationS: 10.0005 }, events: [], samples: [] }),
@@ -185,4 +187,49 @@ it('clears the import error once a file imports', async () => {
   await screen.findByRole('alert');
   pick(JSON.stringify(createAxisRecording(rollRecovery, live())));
   await vi.waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+});
+
+// As M1 wrote a run, before the estimator.
+const v2: LegacyAxisRecording = {
+  format: 'dronelab.axis-run',
+  version: 2,
+  scenario: { ...rollRecovery, flight: { roll: rollRecovery.flight.roll, baseThrottle: rollRecovery.flight.baseThrottle } },
+  events: [],
+  samples: [],
+};
+
+it('says in its one live region that a viewed version 2 file cannot be replayed, and keeps the live run from export until it is closed', () => {
+  const onClose = vi.fn();
+  const panel = (imported: ImportedAxisRecording | null) => (
+    <RecordingPanel
+      scenario={rollRecovery}
+      live={{ done: true, events: [], samples: [] }}
+      imported={imported}
+      check={null}
+      onImport={() => {}}
+      onClose={onClose}
+    />
+  );
+  const view = render(panel(null));
+  const region = screen.getByRole('status');
+  expect(region.textContent).toBe('');
+
+  view.rerender(panel(v2));
+  expect(screen.getByRole('status')).toBe(region);
+  expect(region.textContent).toBe(
+    'Showing the recorded run: version 2 was recorded by a controller that read the true roll, so it cannot be replayed on this core.',
+  );
+  expect(exportButton().disabled).toBe(true);
+  expect(screen.getByText('Close the recording to export the live run.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Close replay' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Close recording' }));
+  expect(onClose).toHaveBeenCalledOnce();
+
+  view.rerender(panel({ ...v2, version: 1 }));
+  expect(region.textContent).toMatch(/^Showing the recorded run: version 1 was recorded/);
+
+  view.rerender(panel(null));
+  expect(exportButton().disabled).toBe(false);
+  expect(region.textContent).toBe('');
+  expect(screen.queryByText(/Close the recording/)).toBeNull();
 });
