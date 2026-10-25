@@ -252,7 +252,7 @@ it('says Reset replays the recording, and goes back to the built-in scenario on 
 
   fireEvent.click(button('Close replay'));
   expect(screen.getByRole('heading', { name: 'Roll recovery' })).toBeTruthy();
-  expect(screen.queryByRole('status')).toBeNull();
+  expect(screen.getByRole('status').textContent).toBe('');
   expect(screen.queryByRole('button', { name: 'Close replay' })).toBeNull();
 });
 
@@ -269,11 +269,25 @@ it('shows a version 2 file as recorded, with the timeline off and why it cannot 
     },
   );
   await renderApp();
+  const kick = () => screen.getByLabelText<HTMLInputElement>('Roll rate kick (°/s)');
+  fireEvent.change(kick(), { target: { value: '500' } });
+  // Unlike the live scenario in every number the page shows, at 250 Hz.
+  const recorded: AxisScenario = {
+    ...rollRecovery,
+    name: 'old recovery',
+    durationS: 8,
+    controlDtS: 0.004,
+    initial: { rollRad: 15 * DEG, rollRateRadS: 0 },
+    criteria: { settledFromS: 4, maxSettledErrorRad: 2 * DEG },
+  };
   const retune: AxisEventAt = {
-    tick: 2000,
+    tick: 1500,
     event: { kind: 'params', flight: { ...rollRecovery.flight, roll: { ...rollRecovery.flight.roll, kd: 0.04 } } },
   };
-  const old = asVersion2(await recordingFile([kickAt(1000, 150), retune], { ...rollRecovery, name: 'old recovery' }));
+  const old = asVersion2(await recordingFile([kickAt(250, 150), retune], recorded));
+  // Off target at 4.2 s, which only the recorded criteria judge, and with values at the end that no
+  // sim run gives.
+  old.samples[1050].rollRad = 3 * DEG;
   const last = old.samples.at(-1);
   last.rollRad = 12.34 * DEG;
   last.output.rollPid.p = 0.777;
@@ -287,8 +301,10 @@ it('shows a version 2 file as recorded, with the timeline off and why it cannot 
   ).toBeTruthy();
   expect(screen.queryByText(/^Replay/)).toBeNull();
   expect(screen.getByRole('heading', { name: 'Old recovery' })).toBeTruthy();
-  expect(screen.getByText('Fail: settled |roll - target| violated at t=10.000 s')).toBeTruthy();
-  for (const name of ['Play', 'Step 2 ms', 'Reset', 'Run to end']) expect(button(name).disabled, name).toBe(true);
+  expect(screen.getByText(/^15° → 0°/).textContent).toBe('15° → 0°, pass when |roll − target| < 2° for t ∈ [4, 8] s');
+  expect(screen.getByText('Fail: settled |roll - target| violated at t=4.200 s')).toBeTruthy();
+  expect(screen.getByText(/^t = /, { selector: '.timeline-time' }).textContent).toBe('t = 8.000 s / 8 s');
+  for (const name of ['Play', 'Step 4 ms', 'Reset', 'Run to end']) expect(button(name).disabled, name).toBe(true);
   const tools = () => ['Kick', 'Roll PID gains', 'IMU'].map((name) => screen.queryByRole(name === 'Kick' ? 'button' : 'group', { name }));
   expect(tools()).toEqual([null, null, null]);
 
@@ -296,15 +312,27 @@ it('shows a version 2 file as recorded, with the timeline off and why it cannot 
     fireEvent.keyDown(screen.getByRole('img', { name: chart }), { key: 'End' });
     expect(screen.getByText(value, { selector: '.tooltip strong' })).toBeTruthy();
   };
-  atEnd(/^Roll and target angle/, '12.34°');
-  atEnd(/^P, I and D terms .*, with 1 gain change marked\./, '+0.777');
-  atEnd(/^Gyro x and the true roll rate/, '+56.78°/s');
+  atEnd(/^Roll and target angle over 8 s\./, '12.34°');
+  expect(screen.getByText('pass band ±2° from 4 s')).toBeTruthy();
+  atEnd(/^P, I and D terms .* over 8 s, .*, with 1 gain change marked\./, '+0.777');
+  atEnd(/^Gyro x and the true roll rate over 8 s, /, '+56.78°/s');
+
+  // Every 0.1 s, so 81 rows over the 8 s at 250 Hz.
+  const lastRow = (summary: string, rows = 81) => {
+    const all = screen.getByText(summary, { selector: 'summary' }).closest('details')?.querySelectorAll('tbody tr') ?? [];
+    expect(all).toHaveLength(rows);
+    return [...(all[all.length - 1]?.querySelectorAll('td') ?? [])].map((td) => td.textContent);
+  };
+  expect(lastRow('Table (every 0.1 s)').slice(0, 2)).toEqual(['8.0', '12.34°']);
+  expect(lastRow('P, I, D table (every 0.1 s)').slice(0, 2)).toEqual(['8.0', '+0.777']);
+  expect(lastRow('IMU table (every 0.1 s)').slice(0, 2)).toEqual(['8.0', '+56.78']);
 
   fireEvent.click(button('Close recording'));
   expect(screen.getByRole('heading', { name: 'Roll recovery' })).toBeTruthy();
   expect(screen.getByText('Pass')).toBeTruthy();
   expect(button('Reset').disabled).toBe(false);
   expect(tools().every(Boolean)).toBe(true);
+  expect(kick().value).toBe('500');
 });
 
 it('holds the live run while a version 2 file is viewed, and goes on as it was once it is closed', async () => {
@@ -319,7 +347,8 @@ it('holds the live run while a version 2 file is viewed, and goes on as it was o
     importFile(file);
     await screen.findByText(/^Showing the recorded run/);
     expect(time()).toBe('t = 10.000 s / 10 s');
-    expect(frames.pending).toBe(0);
+    // The import lands outside act, so the effect that cancels the pending frame may run later.
+    await waitFor(() => expect(frames.pending).toBe(0));
     fireEvent.click(button('Close recording'));
   };
 

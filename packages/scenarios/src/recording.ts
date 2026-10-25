@@ -106,12 +106,13 @@ function parseCurrent(recording: Record<string, unknown>): AxisRecording {
 }
 
 // Held to the sim's own checks as a version 3 file is, with an estimator added that is never run,
-// so that a file which parses shows a run the sim could have run.
+// so that a file which parses shows a run the sim could have run. Without a replay to check its
+// samples, they must also be one per controller tick, each at its tick's time.
 function parseLegacy(recording: Record<string, unknown>, version: 1 | 2): LegacyAxisRecording {
   // An ideal IMU reads the same whatever its seed, so version 1 samples, which predate the IMU, get
   // theirs from their state.
   const v1 = version === 1 ? createImu(0) : null;
-  const scenario = parseScenario(recording.scenario, 'scenario', parseLegacyFlight, v1 ? () => IDEAL_IMU : parseImu);
+  const scenario = parseScenario(recording.scenario, 'scenario', parseLegacyFlight, v1 ? () => ({ seed: 0, params: idealImuParams }) : parseImu);
   const checkable = { ...scenario, flight: withEstimator(scenario.flight) };
   checkScenario(checkable);
   const events = parseEvents(recording.events, 'events', (event, path) => parseLegacyEvent(event, path, v1 !== null));
@@ -119,16 +120,16 @@ function parseLegacy(recording: Record<string, unknown>, version: 1 | 2): Legacy
     checkable,
     events.map(({ tick, event }) => ({ tick, event: event.kind === 'params' ? { kind: 'params', flight: withEstimator(event.flight) } : event })),
   );
-  return {
-    format: AXIS_RECORDING_FORMAT,
-    version,
-    scenario,
-    events,
-    samples: array(recording.samples, 'samples').map((sample, i) => parseSampleBase(sample, `samples[${i}]`, v1)),
-  };
+  const samples = array(recording.samples, 'samples').map((sample, i) => parseSampleBase(sample, `samples[${i}]`, v1));
+  const ticks = Math.round(scenario.durationS / scenario.controlDtS) + 1;
+  if (samples.length !== ticks) throw new Error(`samples must hold one sample per controller tick, ${ticks}, got ${samples.length}`);
+  for (const [tick, sample] of samples.entries()) {
+    // Computed as the sim computes it, so a file it wrote matches exactly.
+    const tS = tick * scenario.controlDtS;
+    if (sample.tS !== tS) throw new Error(`samples[${tick}].tS must be ${tS}, got ${sample.tS}`);
+  }
+  return { format: AXIS_RECORDING_FORMAT, version, scenario, events, samples };
 }
-
-const IDEAL_IMU: AxisImu = { seed: 0, params: idealImuParams };
 
 const withEstimator = (flight: LegacyFlightParams): FlightParams => ({ ...flight, attitude: rollRecovery.flight.attitude });
 

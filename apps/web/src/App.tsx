@@ -31,7 +31,7 @@ export function App({ scenario: initialScenario = rollRecovery }: { scenario?: A
   const [imported, setImported] = useState<ImportedAxisRecording | null>(null);
   const replay = imported && isReplayable(imported) ? imported : null;
   // A file this core cannot replay is only viewed: the page shows its recorded run, and the live one
-  // waits paused until the file is closed.
+  // waits paused until the file is closed, its tools hidden but keeping what was typed in them.
   const viewed = imported && !isReplayable(imported) ? imported : null;
   const scenario = replay?.scenario ?? initialScenario;
 
@@ -91,7 +91,9 @@ export function App({ scenario: initialScenario = rollRecovery }: { scenario?: A
               durationS={s.durationS}
               disabled={viewed !== null}
             />
-            {!viewed && <DisturbControl live={live} />}
+            <div hidden={viewed !== null}>
+              <DisturbControl live={live} />
+            </div>
             <ul className="legend">
               <li>
                 <span className="key series-roll" />
@@ -104,10 +106,14 @@ export function App({ scenario: initialScenario = rollRecovery }: { scenario?: A
             </ul>
             <RollChart samples={samples} scenario={s} />
             <PidChart samples={samples} events={events} durationS={s.durationS} controlDtS={s.controlDtS} />
-            {!viewed && <TuningPanel live={live} defaults={scenario.flight} replaying={replay !== null} />}
+            <div hidden={viewed !== null}>
+              <TuningPanel live={live} defaults={scenario.flight} replaying={replay !== null} />
+            </div>
             <PidTable samples={samples} controlDtS={s.controlDtS} />
             <ImuChart samples={samples} events={events} durationS={s.durationS} controlDtS={s.controlDtS} />
-            {!viewed && <ImuPanel live={live} defaults={scenario.imu.params} replaying={replay !== null} />}
+            <div hidden={viewed !== null}>
+              <ImuPanel live={live} defaults={scenario.imu.params} replaying={replay !== null} />
+            </div>
             <ImuTable samples={samples} controlDtS={s.controlDtS} />
             <details>
               <summary>Table (every {TABLE_EVERY_S} s)</summary>

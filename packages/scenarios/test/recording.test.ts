@@ -409,6 +409,10 @@ describe('a version 1 or 2 recording', () => {
     expect(isReplayable(parsed)).toBe(false);
   });
 
+  it('gives every version 1 parse a scenario IMU of its own', () => {
+    expect(parseAxisRecording(v1).scenario.imu).not.toBe(parseAxisRecording(v1).scenario.imu);
+  });
+
   it('holds nothing of the estimator, even from a file that has it', () => {
     const parsed = parseAxisRecording(
       [
@@ -457,6 +461,27 @@ describe('a version 1 or 2 recording', () => {
     ['events[1].event.flight.roll.kp', 1e39, 'events[1].flight must be finite as float32'],
   ])('rejects what the sim would refuse: %s = %s', (path, value, message) => {
     expect(() => parseAxisRecording(edit(v2, path, value))).toThrow(typeof message === 'string' ? new Error(message) : message);
+  });
+
+  it.each([
+    ['cut short', recording.samples.length - 1],
+    ['with one sample too many', recording.samples.length + 1],
+  ])('rejects samples %s, which no replay would catch', (_, count) => {
+    const samples = (v2 as { samples: unknown[] }).samples;
+    const resized = Array.from({ length: count }, (_, i) => samples[Math.min(i, samples.length - 1)]);
+    for (const file of [v2, v1]) {
+      expect(() => parseAxisRecording(edit(file, 'samples', resized))).toThrow(
+        new Error(`samples must hold one sample per controller tick, 6, got ${count}`),
+      );
+    }
+  });
+
+  it('rejects a sample away from its tick', () => {
+    for (const file of [v2, v1]) {
+      expect(() => parseAxisRecording(edit(file, 'samples[3].tS', 0.0061))).toThrow(
+        new Error(`samples[3].tS must be ${3 * scenario.controlDtS}, got 0.0061`),
+      );
+    }
   });
 
   it('rejects an imu event in version 1, which had no IMU', () => {

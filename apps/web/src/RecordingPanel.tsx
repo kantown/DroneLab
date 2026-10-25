@@ -85,24 +85,32 @@ export function RecordingPanel({ scenario, live, imported, check, onImport, onCl
           {problem}
         </p>
       )}
-      {imported &&
-        (isReplayable(imported) ? (
-          <ReplayStatus check={check} />
-        ) : (
-          <p className="verdict" role="status">
-            Showing the recorded run: version {imported.version} was recorded by a controller that read the true roll, so it
-            cannot be replayed on this core.
-          </p>
-        ))}
+      <ImportStatus imported={imported} check={check} />
     </section>
   );
 }
 
-// One live region from the import on: a region inserted already holding its text is not reliably
-// announced, so the verdict replaces the placeholder inside it.
+// One live region for the panel's whole life: a region inserted already holding its text is not
+// reliably announced, so what an import says, and then a replay's verdict, fill this one.
+function ImportStatus({ imported, check }: Pick<RecordingPanelProps, 'imported' | 'check'>) {
+  return (
+    <div role="status">
+      {imported &&
+        (isReplayable(imported) ? (
+          <ReplayStatus check={check} />
+        ) : (
+          <p className="verdict">
+            Showing the recorded run: version {imported.version} was recorded by a controller that read the true roll, so it
+            cannot be replayed on this core.
+          </p>
+        ))}
+    </div>
+  );
+}
+
 export function ReplayStatus({ check }: { check: AxisReplayCheck | null }) {
   return (
-    <p className={check ? 'verdict' : 'tool-hint'} role="status">
+    <p className={check ? 'verdict' : 'tool-hint'}>
       {check ? (
         <>
           <span className={check.matches ? 'icon good' : 'icon critical'} aria-hidden="true">

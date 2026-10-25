@@ -198,7 +198,7 @@ const v2: LegacyAxisRecording = {
   samples: [],
 };
 
-it('says a viewed version 2 file cannot be replayed, and keeps the live run from export until it is closed', () => {
+it('says in its one live region that a viewed version 2 file cannot be replayed, and keeps the live run from export until it is closed', () => {
   const onClose = vi.fn();
   const panel = (imported: ImportedAxisRecording | null) => (
     <RecordingPanel
@@ -210,8 +210,13 @@ it('says a viewed version 2 file cannot be replayed, and keeps the live run from
       onClose={onClose}
     />
   );
-  const view = render(panel(v2));
-  expect(screen.getByRole('status').textContent).toBe(
+  const view = render(panel(null));
+  const region = screen.getByRole('status');
+  expect(region.textContent).toBe('');
+
+  view.rerender(panel(v2));
+  expect(screen.getByRole('status')).toBe(region);
+  expect(region.textContent).toBe(
     'Showing the recorded run: version 2 was recorded by a controller that read the true roll, so it cannot be replayed on this core.',
   );
   expect(exportButton().disabled).toBe(true);
@@ -221,10 +226,10 @@ it('says a viewed version 2 file cannot be replayed, and keeps the live run from
   expect(onClose).toHaveBeenCalledOnce();
 
   view.rerender(panel({ ...v2, version: 1 }));
-  expect(screen.getByRole('status').textContent).toMatch(/^Showing the recorded run: version 1 was recorded/);
+  expect(region.textContent).toMatch(/^Showing the recorded run: version 1 was recorded/);
 
   view.rerender(panel(null));
   expect(exportButton().disabled).toBe(false);
-  expect(screen.queryByRole('status')).toBeNull();
+  expect(region.textContent).toBe('');
   expect(screen.queryByText(/Close the recording/)).toBeNull();
 });
