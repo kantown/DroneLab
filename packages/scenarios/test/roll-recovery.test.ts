@@ -97,23 +97,30 @@ it.each([
 });
 
 // The integral term learns the bias, so the error it leaves decays as the estimate error does
-// (s^2 + kp s + ki, wn = 1 rad/s), halving about every second. Measured from 8 s with MPU6050 noise:
-// 0.04 deg with the bias from the start, 0.06 deg with it switched on at 2 s. The bound is well under
-// both M1's 0.28 deg and the 1.28 deg the same bias leaves with ki = 0.
-it.each<[string, AxisScenario, AxisEventAt[]]>([
-  ['present from the start', withImu({ ...mpu6050ImuParams, gyroBiasRadS: { x: 2 * DEG, y: 0, z: 0 } }), []],
+// (s^2 + kp s + ki, wn = 1 rad/s), halving about every second: a bias takes about 6 s to pull in.
+// Measured with MPU6050 noise, from the start and switched on at 2 s: a settled mean error of 0.04
+// and 0.11 deg, against M1's 0.28 deg and the 1.28 deg the same bias leaves with ki = 0, though the
+// switch-on's transient still peaks at 0.39 deg at 5 s; from 6 s after the bias appears, at most
+// 0.05 and 0.06 deg.
+it.each<[string, number, AxisScenario, AxisEventAt[]]>([
+  ['present from the start', 0, withImu({ ...mpu6050ImuParams, gyroBiasRadS: { x: 2 * DEG, y: 0, z: 0 } }), []],
   [
     'switched on at 2 s',
+    2,
     withImu(mpu6050ImuParams),
     [{ tick: tickAt(2), event: { kind: 'imu', params: { ...mpu6050ImuParams, gyroBiasRadS: { x: 2 * DEG, y: 0, z: 0 } } } }],
   ],
-])('pulls in a +2 deg/s gyro bias %s, to within 0.1 deg of the target from 8 s', async (_, scenario, schedule) => {
-  const samples = await run(scenario, schedule);
-  const late = samples.filter((s) => s.tS >= 8);
-  expect(Math.max(...late.map((s) => Math.abs(s.rollRad - s.targetRollRad)))).toBeLessThan(0.1 * DEG);
-  expect(samples.at(-1)!.output.gyroBiasRadS.x / (2 * DEG)).toBeCloseTo(1, 2);
-  expect(evaluateAxisRun(samples, rollRecovery.criteria)).toEqual({ passed: true, failures: [] });
-});
+])(
+  'pulls in a +2 deg/s gyro bias %s: settled mean error under 0.2 deg, and under 0.1 deg from 6 s after the bias appears',
+  async (_, appearsS, scenario, schedule) => {
+    const samples = await run(scenario, schedule);
+    expect(Math.abs(settledMeanRollRad(samples) - rollRecovery.targetRollRad)).toBeLessThan(0.2 * DEG);
+    const pulledIn = samples.filter((s) => s.tS >= appearsS + 6);
+    expect(Math.max(...pulledIn.map((s) => Math.abs(s.rollRad - s.targetRollRad)))).toBeLessThan(0.1 * DEG);
+    expect(samples.at(-1)!.output.gyroBiasRadS.x / (2 * DEG)).toBeCloseTo(1, 2);
+    expect(evaluateAxisRun(samples, rollRecovery.criteria)).toEqual({ passed: true, failures: [] });
+  },
+);
 
 // Measured 0.06 to 0.12 deg over these seeds, at its worst during the recovery from 20 deg.
 it('keeps the estimate within 0.2 deg of the true roll after alignment, with MPU6050 noise, for seeds 0 to 19', async () => {
