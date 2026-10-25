@@ -250,6 +250,7 @@ describe('createQuadSim', () => {
     source.flight.rollRate.kp = 9;
     source.vehicle.inertiaKgM2.x = 1;
     source.initial.positionM.x = 9;
+    source.initial.attitude.w = -source.initial.attitude.w;
     source.imu.params.gyroBiasRadS.x = 1;
     finish(sim);
     expect(sim.samples).toEqual(run(0).samples);

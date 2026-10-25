@@ -67,6 +67,19 @@ it('releases the quad releaseS after its first aligned sample, held still until 
   }
 });
 
+// Held but shaken, so that no window is still: the first full window past the timeout aligns to its
+// latest sample and seeds nothing.
+it('aligns at the timeout on a window that is never still, seeding no bias', async () => {
+  const shaken = withImu(quadHover, { ...idealImuParams, accelSigmaMS2: 0.3, gyroBiasRadS: twoDegS }, 5);
+  const { alignSamples, alignTimeoutS } = shaken.flight.attitude;
+  const samples = await run(shaken);
+  const firstAligned = samples.findIndex(aligned);
+  expect(firstAligned).toBe(2 * alignSamples - 1);
+  expect(samples[firstAligned]!.tS).toBeGreaterThan(alignTimeoutS);
+  expect(samples[firstAligned]!.output.gyroBiasRadS).toEqual({ x: 0, y: 0, z: 0 });
+  expect(samples.findIndex((s) => !s.held)).toBe(firstAligned + tickAt(shaken.releaseS));
+});
+
 // Measured: within 0.23 deg from 2 s, and the estimate within 0.28 deg of the true tilt while the
 // quad accelerates sideways and back.
 it('roll recovery: held at 20 deg roll and released, it levels within the criteria', async () => {

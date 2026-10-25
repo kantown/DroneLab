@@ -26,7 +26,8 @@ export const quadFlight: FlightParams = Object.freeze({
   // In free flight the tilt error follows tau_d s^3 + s^2 + kp s + ki with tau_d = m / c = 3 s (M3
   // Decisions): poles at -0.15 +- 0.087j (zeta 0.87) and -0.033 1/s. Held still for the 0.5 s window,
   // an MPU6050 spreads accelerometer readings by up to 0.46 m/s^2 and the gyro by 0.01 rad/s (100
-  // seeds).
+  // seeds). The timeout ends between two windows, so float rounding in the elapsed time cannot move
+  // the alignment by a whole window.
   attitude: Object.freeze({
     kp: 0.12,
     ki: 0.003,
@@ -34,7 +35,7 @@ export const quadFlight: FlightParams = Object.freeze({
     alignSamples: 250,
     alignAccelSpreadMS2: 0.6,
     alignGyroSpreadRadS: 0.05,
-    alignTimeoutS: 1,
+    alignTimeoutS: 0.9,
   }),
 });
 
