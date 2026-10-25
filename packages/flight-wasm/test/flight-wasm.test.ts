@@ -19,7 +19,7 @@ beforeEach(async () => {
   core = await createFlightCore(wasm);
 });
 
-it('C struct layout matches the TS mirror', () => {
+it('C struct layout matches the generated TS layout', () => {
   expect(core.layout()).toEqual(layoutTable());
 });
 

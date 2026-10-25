@@ -16,11 +16,13 @@
     "isolatedModules": true,
     "skipLibCheck": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "jsx": "react-jsx"
   },
   "include": [
     "packages/*/src",
     "packages/*/test",
+    "packages/protocol/codegen",
     "apps/*/src",
     "apps/*/test"
   ],
