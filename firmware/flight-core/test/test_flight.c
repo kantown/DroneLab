@@ -1,0 +1,577 @@
+#include <math.h>
+#include <string.h>
+
+#include "flight_core/flight.h"
+#include "unity.h"
+
+#define PI_F 3.14159265f
+#define DEG (PI_F / 180.0f)
+#define G_M_S2 9.80665f
+#define DT 0.002f
+
+static const FlightParams defaults = {
+    .angle_kp = 4.0f,
+    .tilt_rate_limit_rad_s = 3.0f,
+    .roll_rate = {.kp = 0.1f, .ki = 0.5f, .kd = 0.002f, .i_limit = 0.2f, .out_limit = 0.4f},
+    .pitch_rate = {.kp = 0.12f, .ki = 0.6f, .kd = 0.003f, .i_limit = 0.2f, .out_limit = 0.4f},
+    .yaw_rate = {.kp = 0.2f, .ki = 0.1f, .kd = 0.001f, .i_limit = 0.1f, .out_limit = 0.3f},
+    .d_cutoff_hz = 0.0f,
+    /* A one-sample window aligns on the first frame; kp = ki = 0 holds an estimate a test sets. */
+    .attitude = {.kp = 0.0f, .ki = 0.0f, .bias_limit_rad_s = 1.0f, .align_samples = 1,
+                 .align_accel_spread_m_s2 = 0.5f, .align_gyro_spread_rad_s = 0.05f,
+                 .align_timeout_s = 1.0f},
+};
+
+static FlightParams params;
+static FlightState state;
+
+void setUp(void) {
+    params = defaults;
+    flight_reset(&state);
+}
+
+void tearDown(void) {}
+
+static Vec3 vec(float x, float y, float z) {
+    Vec3 v = {x, y, z};
+    return v;
+}
+
+static Quat mul(Quat a, Quat b) {
+    Quat q = {
+        a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+        a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+    };
+    return q;
+}
+
+/* A turn about world down. */
+static Quat heading(float rad) {
+    Quat q = {cosf(0.5f * rad), 0.0f, 0.0f, sinf(0.5f * rad)};
+    return q;
+}
+
+/* A tilt with rotation vector (roll, pitch, 0) on the heading's forward and right axes. */
+static Quat tilt(float roll, float pitch) {
+    float angle = sqrtf(roll * roll + pitch * pitch);
+    if (angle == 0.0f) return heading(0.0f);
+    float s = sinf(0.5f * angle) / angle;
+    Quat q = {cosf(0.5f * angle), roll * s, pitch * s, 0.0f};
+    return q;
+}
+
+static ControlTarget target(float roll, float pitch, float yaw_rate, float throttle) {
+    ControlTarget t = {.roll_rad = roll, .pitch_rad = pitch, .yaw_rate_rad_s = yaw_rate, .throttle = throttle};
+    return t;
+}
+
+static const ControlTarget hover = {.roll_rad = 0.0f, .pitch_rad = 0.0f, .yaw_rate_rad_s = 0.0f, .throttle = 0.5f};
+
+/* What an ideal IMU reads level and turning at these body rates. */
+static SensorFrame level_frame(Vec3 gyro) {
+    SensorFrame frame = {.gyro_rad_s = gyro, .accel_m_s2 = {0.0f, 0.0f, -G_M_S2}};
+    return frame;
+}
+
+static FlightOutput tick_at(SensorFrame frame, ControlTarget t, float dt) {
+    return flight_update(&state, &params, &frame, &t, dt);
+}
+
+static FlightOutput tick(SensorFrame frame, ControlTarget t) {
+    return tick_at(frame, t, DT);
+}
+
+static FlightOutput still(ControlTarget t) {
+    return tick(level_frame(vec(0.0f, 0.0f, 0.0f)), t);
+}
+
+static void align_level(void) {
+    still(hover);
+    TEST_ASSERT_TRUE(state.attitude.aligned);
+}
+
+/* Sets the estimate, which the zero estimator gains then hold. */
+static void hold_estimate(Quat q) {
+    state.attitude.attitude = q;
+    state.attitude.aligned = true;
+}
+
+static Vec3 setpoint(Quat estimate, ControlTarget t) {
+    return flight_rate_setpoint(&estimate, &t, &params);
+}
+
+static FlightOutput mix(float throttle, Vec3 command) {
+    FlightOutput out = {0};
+    flight_mix(throttle, &command, &out);
+    return out;
+}
+
+static void assert_motors(float fl, float fr, float rr, float rl, FlightOutput out) {
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, fl, out.motor_front_left);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, fr, out.motor_front_right);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, rr, out.motor_rear_right);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, rl, out.motor_rear_left);
+}
+
+static void assert_motors_in_range(FlightOutput out) {
+    const float m[4] = {out.motor_front_left, out.motor_front_right, out.motor_rear_right, out.motor_rear_left};
+    for (int i = 0; i < 4; i++) {
+        TEST_ASSERT_TRUE(isfinite(m[i]));
+        TEST_ASSERT_TRUE(m[i] >= 0.0f && m[i] <= 1.0f);
+    }
+}
+
+static void test_throttle_alone_moves_all_four_motors_equally(void) {
+    assert_motors(0.4f, 0.4f, 0.4f, 0.4f, mix(0.4f, vec(0.0f, 0.0f, 0.0f)));
+    assert_motors(0.7f, 0.7f, 0.7f, 0.7f, mix(0.7f, vec(0.0f, 0.0f, 0.0f)));
+}
+
+static void test_each_command_moves_the_motors_its_sign_says(void) {
+    /* Roll raises the left pair, pitch the front pair, yaw the counter-clockwise front-right and
+       rear-left pair. */
+    assert_motors(0.6f, 0.4f, 0.4f, 0.6f, mix(0.5f, vec(0.1f, 0.0f, 0.0f)));
+    assert_motors(0.6f, 0.6f, 0.4f, 0.4f, mix(0.5f, vec(0.0f, 0.1f, 0.0f)));
+    assert_motors(0.4f, 0.6f, 0.4f, 0.6f, mix(0.5f, vec(0.0f, 0.0f, 0.1f)));
+    assert_motors(0.4f, 0.6f, 0.6f, 0.4f, mix(0.5f, vec(-0.1f, 0.0f, 0.0f)));
+}
+
+static void test_a_command_past_the_range_keeps_its_difference_by_shifting_all_four(void) {
+    assert_motors(1.0f, 0.8f, 0.8f, 1.0f, mix(0.95f, vec(0.1f, 0.0f, 0.0f)));
+    assert_motors(0.2f, 0.2f, 0.0f, 0.0f, mix(0.05f, vec(0.0f, 0.1f, 0.0f)));
+    /* Wider than the range: centred, so both ends clip alike and rear-left, 0.6 above the middle,
+       still clips to 1 rather than landing at 0.6 below a top pinned at 1. */
+    assert_motors(1.0f, 0.0f, 0.0f, 1.0f, mix(0.9f, vec(0.8f, 0.2f, 0.0f)));
+    assert_motors(1.0f, 0.0f, 0.0f, 1.0f, mix(0.1f, vec(0.8f, 0.2f, 0.0f)));
+}
+
+static void test_a_throttle_at_or_below_zero_stops_all_four_whatever_the_commands(void) {
+    const float throttles[] = {0.0f, -0.0f, -0.5f, -INFINITY, NAN};
+    const Vec3 commands[] = {{1.0f, 1.0f, 1.0f}, {-1.0f, 0.5f, -0.3f}, {0.0f, 0.0f, 0.0f}};
+    for (int i = 0; i < 5; i++) {
+        for (int j = 0; j < 3; j++) assert_motors(0.0f, 0.0f, 0.0f, 0.0f, mix(throttles[i], commands[j]));
+    }
+}
+
+static void test_a_throttle_past_one_is_full_throttle_however_large(void) {
+    assert_motors(1.0f, 1.0f, 1.0f, 1.0f, mix(1e30f, vec(0.0f, 0.0f, 0.0f)));
+    assert_motors(1.0f, 0.8f, 0.8f, 1.0f, mix(1e30f, vec(0.1f, 0.0f, 0.0f)));
+    assert_motors(1.0f, 1.0f, 1.0f, 1.0f, mix(INFINITY, vec(0.0f, 0.0f, 0.0f)));
+}
+
+static void test_the_mixer_is_finite_and_in_range_for_any_input(void) {
+    const float values[] = {0.0f, 0.5f, 1.0f, -1.0f, 2.0f, 1e30f, -1e30f, INFINITY, -INFINITY, NAN};
+    for (int t = 0; t < 10; t++) {
+        for (int x = 0; x < 10; x++) {
+            for (int y = 0; y < 10; y++) {
+                for (int z = 0; z < 10; z++) {
+                    assert_motors_in_range(mix(values[t], vec(values[x], values[y], values[z])));
+                }
+            }
+        }
+    }
+}
+
+static void test_a_roll_or_pitch_error_gives_angle_kp_times_it_as_rate_setpoint(void) {
+    Vec3 sp = setpoint(heading(0.0f), target(0.1f, 0.0f, 0.0f, 0.5f));
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.4f, sp.x);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.0f, sp.y);
+
+    sp = setpoint(heading(0.0f), target(0.0f, -0.2f, 0.0f, 0.5f));
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.0f, sp.x);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, -0.8f, sp.y);
+
+    sp = setpoint(tilt(0.3f, 0.0f), target(0.0f, 0.0f, 0.0f, 0.5f));
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, -1.2f, sp.x);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.0f, sp.y);
+}
+
+static void test_the_error_takes_the_short_way_round(void) {
+    /* From 170 degrees of roll to -170 is 20 degrees more roll through upside down. */
+    Vec3 sp = setpoint(tilt(170.0f * DEG, 0.0f), target(-170.0f * DEG, 0.0f, 0.0f, 0.5f));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 4.0f * 20.0f * DEG, sp.x);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, sp.y);
+}
+
+static void test_the_tilt_rate_setpoint_is_limited_in_magnitude_keeping_its_direction(void) {
+    Vec3 sp = setpoint(heading(0.0f), target(1.0f, 0.0f, 0.0f, 0.5f));
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 3.0f, sp.x);
+
+    sp = setpoint(heading(0.0f), target(1.0f, 1.0f, 0.0f, 0.5f));
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 3.0f, sqrtf(sp.x * sp.x + sp.y * sp.y));
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, sp.x, sp.y);
+}
+
+static void test_a_non_positive_or_nan_tilt_rate_limit_allows_no_tilt_rate(void) {
+    const float limits[] = {0.0f, -1.0f, NAN};
+    for (int i = 0; i < 3; i++) {
+        params.tilt_rate_limit_rad_s = limits[i];
+        Vec3 sp = setpoint(tilt(0.2f, -0.1f), target(0.0f, 0.0f, 0.5f, 0.5f));
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, sp.x);
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, sp.y);
+        TEST_ASSERT_EQUAL_FLOAT(0.5f, sp.z);
+    }
+}
+
+static void test_an_estimate_at_the_target_tilt_gives_no_roll_or_pitch_setpoint(void) {
+    const float headings[] = {0.0f, 1.0f, 2.5f, -3.0f};
+    for (int i = 0; i < 4; i++) {
+        Vec3 sp = setpoint(mul(heading(headings[i]), tilt(0.3f, -0.2f)), target(0.3f, -0.2f, 0.0f, 0.5f));
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.0f, sp.x);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.0f, sp.y);
+    }
+}
+
+static void test_the_same_tilt_under_any_heading_gives_the_same_setpoint(void) {
+    ControlTarget t = target(-0.1f, 0.3f, 0.0f, 0.5f);
+    Vec3 level_heading = setpoint(tilt(0.2f, 0.1f), t);
+    const float headings[] = {1.0f, 2.5f, -3.0f, PI_F};
+    for (int i = 0; i < 4; i++) {
+        Vec3 sp = setpoint(mul(heading(headings[i]), tilt(0.2f, 0.1f)), t);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, level_heading.x, sp.x);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, level_heading.y, sp.y);
+    }
+}
+
+static void test_a_nose_up_pitch_past_vertical_stays_a_pitch(void) {
+    /* A ZYX yaw relabels a pitch past 90 degrees as a half roll and a half yaw, which would jump the
+       setpoint; the swing keeps it a pitch. */
+    params.tilt_rate_limit_rad_s = 100.0f;
+    const float headings[] = {0.0f, 0.7f};
+    for (int i = 0; i < 2; i++) {
+        Vec3 below = setpoint(mul(heading(headings[i]), tilt(0.0f, 89.9f * DEG)), hover);
+        Vec3 above = setpoint(mul(heading(headings[i]), tilt(0.0f, 90.1f * DEG)), hover);
+        Vec3 far = setpoint(mul(heading(headings[i]), tilt(0.0f, 120.0f * DEG)), hover);
+        TEST_ASSERT_FLOAT_WITHIN(1e-4f, -4.0f * 89.9f * DEG, below.y);
+        TEST_ASSERT_FLOAT_WITHIN(1e-4f, -4.0f * 90.1f * DEG, above.y);
+        TEST_ASSERT_FLOAT_WITHIN(1e-4f, -4.0f * 120.0f * DEG, far.y);
+        TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, below.x);
+        TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, above.x);
+        TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, far.x);
+    }
+}
+
+static void test_an_upside_down_estimate_gives_a_finite_limited_setpoint(void) {
+    const Quat upside_down[] = {
+        {0.0f, 1.0f, 0.0f, 0.0f},
+        {0.0f, 0.0f, 1.0f, 0.0f},
+        {0.0f, 0.6f, 0.8f, 0.0f},
+        {1e-8f, 0.6f, 0.8f, 1e-8f},
+    };
+    for (int i = 0; i < 4; i++) {
+        Vec3 sp = setpoint(upside_down[i], target(0.1f, -0.1f, 0.2f, 0.5f));
+        TEST_ASSERT_TRUE(isfinite(sp.x) && isfinite(sp.y));
+        TEST_ASSERT_TRUE(sqrtf(sp.x * sp.x + sp.y * sp.y) <= 3.0f + 1e-5f);
+        TEST_ASSERT_EQUAL_FLOAT(0.2f, sp.z);
+    }
+}
+
+static void test_the_yaw_rate_setpoint_is_the_targets(void) {
+    Vec3 sp = setpoint(mul(heading(1.0f), tilt(0.4f, 0.2f)), target(0.0f, 0.0f, -0.7f, 0.5f));
+    TEST_ASSERT_EQUAL_FLOAT(-0.7f, sp.z);
+}
+
+static void test_until_aligned_every_motor_is_zero_even_on_failsafe(void) {
+    params.attitude.align_samples = 3;
+    FlightOutput out = still(hover);
+    assert_motors(0.0f, 0.0f, 0.0f, 0.0f, out);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_UNALIGNED, out.flags);
+
+    out = still(target(NAN, 0.0f, 0.0f, 0.5f));
+    assert_motors(0.0f, 0.0f, 0.0f, 0.0f, out);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_UNALIGNED | FLIGHT_FLAG_FAILSAFE, out.flags);
+
+    out = still(hover);
+    TEST_ASSERT_EQUAL_UINT32(0, out.flags);
+    assert_motors(0.5f, 0.5f, 0.5f, 0.5f, out);
+}
+
+static void test_level_and_still_runs_all_four_at_the_throttle(void) {
+    FlightOutput out = still(hover);
+    TEST_ASSERT_EQUAL_UINT32(0, out.flags);
+    assert_motors(0.5f, 0.5f, 0.5f, 0.5f, out);
+}
+
+static void test_a_right_roll_lowers_the_left_pair_to_roll_back(void) {
+    align_level();
+    hold_estimate(tilt(0.1f, 0.0f));
+    FlightOutput out = still(hover);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, -0.4f, out.rate_setpoint_rad_s.x);
+    TEST_ASSERT_TRUE(out.roll_rate_pid.out < 0.0f);
+    TEST_ASSERT_TRUE(out.motor_front_left < out.motor_front_right);
+    TEST_ASSERT_TRUE(out.motor_rear_left < out.motor_rear_right);
+}
+
+static void test_the_rate_error_is_the_setpoint_less_the_bias_corrected_gyro(void) {
+    align_level();
+    state.attitude.gyro_bias_rad_s = vec(0.05f, -0.02f, 0.01f);
+    FlightOutput out = tick(level_frame(vec(0.1f, 0.2f, -0.3f)), target(0.0f, 0.0f, 0.5f, 0.5f));
+    /* The estimate turned with the gyro over the tick, so the tilt setpoint is small but not 0. */
+    Vec3 sp = out.rate_setpoint_rad_s;
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, params.roll_rate.kp * (sp.x - 0.05f), out.roll_rate_pid.p);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, params.pitch_rate.kp * (sp.y - 0.22f), out.pitch_rate_pid.p);
+    TEST_ASSERT_EQUAL_FLOAT(0.5f, sp.z);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, params.yaw_rate.kp * (0.5f + 0.31f), out.yaw_rate_pid.p);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, params.yaw_rate.ki * (0.5f + 0.31f) * DT, out.yaw_rate_pid.i);
+}
+
+static void test_d_acts_on_the_measured_rates_derivative_so_a_setpoint_step_does_not_move_it(void) {
+    align_level();
+    FlightOutput out = tick(level_frame(vec(0.1f, -0.2f, 0.3f)), hover);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, -params.roll_rate.kd * 0.1f / DT, out.roll_rate_pid.d);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, -params.pitch_rate.kd * -0.2f / DT, out.pitch_rate_pid.d);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, -params.yaw_rate.kd * 0.3f / DT, out.yaw_rate_pid.d);
+
+    FlightOutput same_rate = tick(level_frame(vec(0.1f, -0.2f, 0.3f)), target(0.2f, 0.1f, 1.0f, 0.5f));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, same_rate.roll_rate_pid.d);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, same_rate.pitch_rate_pid.d);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, same_rate.yaw_rate_pid.d);
+    TEST_ASSERT_TRUE(same_rate.roll_rate_pid.p != out.roll_rate_pid.p);
+    TEST_ASSERT_TRUE(same_rate.yaw_rate_pid.i != out.yaw_rate_pid.i);
+}
+
+static void test_the_derivative_low_pass_has_its_cutoff(void) {
+    /* RC = 1 / (2 pi fc) of ten ticks: a rate ramp's derivative reaches 1 - 1/e of itself in ten. */
+    params.d_cutoff_hz = 1.0f / (2.0f * PI_F * 10.0f * DT);
+    const float slope = 5.0f;
+    align_level();
+    FlightOutput out = {0};
+    for (int i = 1; i <= 10; i++) out = tick(level_frame(vec(slope * DT * (float)i, 0.0f, 0.0f)), hover);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, -params.roll_rate.kd * slope * (1.0f - expf(-1.0f)), out.roll_rate_pid.d);
+    for (int i = 11; i <= 200; i++) out = tick(level_frame(vec(slope * DT * (float)i, 0.0f, 0.0f)), hover);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, -params.roll_rate.kd * slope, out.roll_rate_pid.d);
+}
+
+static void test_a_nan_cutoff_leaves_the_derivative_unfiltered(void) {
+    params.d_cutoff_hz = NAN;
+    align_level();
+    FlightOutput out = tick(level_frame(vec(0.1f, 0.0f, 0.0f)), hover);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, -params.roll_rate.kd * 0.1f / DT, out.roll_rate_pid.d);
+}
+
+/* After the event, a rate unlike the last one measured: the first rate-loop tick gives D = 0, the
+   next one D again. */
+static void assert_d_primes_afresh(void) {
+    FlightOutput first = tick(level_frame(vec(0.3f, 0.3f, 0.3f)), hover);
+    TEST_ASSERT_EQUAL_UINT32(0, first.flags);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, first.roll_rate_pid.d);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, first.pitch_rate_pid.d);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, first.yaw_rate_pid.d);
+    FlightOutput next = tick(level_frame(vec(0.4f, 0.4f, 0.4f)), hover);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, -params.roll_rate.kd * 0.1f / DT, next.roll_rate_pid.d);
+}
+
+static void test_the_first_rate_loop_tick_after_alignment_gives_no_d(void) {
+    /* Seeded with a bias by a still window that moved, so the first rate differs from zero. */
+    params.attitude.align_samples = 2;
+    params.attitude.align_gyro_spread_rad_s = 1.0f;
+    tick(level_frame(vec(0.2f, 0.0f, 0.0f)), hover);
+    FlightOutput aligned = tick(level_frame(vec(0.0f, 0.1f, 0.0f)), hover);
+    TEST_ASSERT_EQUAL_UINT32(0, aligned.flags);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.1f, aligned.gyro_bias_rad_s.x);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, aligned.roll_rate_pid.d);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, aligned.pitch_rate_pid.d);
+}
+
+static void test_the_first_rate_loop_tick_after_a_reset_gives_no_d(void) {
+    align_level();
+    tick(level_frame(vec(0.1f, 0.1f, 0.1f)), hover);
+    flight_reset(&state);
+    align_level();
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, state.rate_derivative_rad_s2.x);
+    flight_reset(&state);
+    hold_estimate(heading(0.0f));
+    assert_d_primes_afresh();
+}
+
+static void test_the_first_rate_loop_tick_after_failsafe_gives_no_d(void) {
+    align_level();
+    tick(level_frame(vec(0.0f, 0.0f, 0.0f)), hover);
+    SensorFrame bad = level_frame(vec(NAN, 0.0f, 0.0f));
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE, tick(bad, hover).flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE, tick(bad, hover).flags);
+    assert_d_primes_afresh();
+}
+
+static void test_the_first_rate_loop_tick_after_zero_throttle_gives_no_d(void) {
+    align_level();
+    tick(level_frame(vec(0.0f, 0.0f, 0.0f)), hover);
+    tick(level_frame(vec(0.0f, 0.0f, 0.0f)), target(0.0f, 0.0f, 0.0f, 0.0f));
+    assert_d_primes_afresh();
+}
+
+static void test_a_dt_small_enough_to_overflow_the_derivative_primes_again(void) {
+    align_level();
+    tick(level_frame(vec(0.0f, 0.0f, 0.0f)), hover);
+    FlightOutput out = tick_at(level_frame(vec(1.0f, 0.0f, 0.0f)), hover, 1e-40f);
+    TEST_ASSERT_EQUAL_UINT32(0, out.flags);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, out.roll_rate_pid.d);
+    TEST_ASSERT_TRUE(isfinite(state.rate_derivative_rad_s2.x));
+    FlightOutput next = tick(level_frame(vec(1.1f, 0.0f, 0.0f)), hover);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, -params.roll_rate.kd * 0.1f / DT, next.roll_rate_pid.d);
+}
+
+/* Ticks with a constant roll rate error until the roll integrator holds something. */
+static void wind_up(void) {
+    align_level();
+    for (int i = 0; i < 20; i++) tick(level_frame(vec(-0.5f, 0.5f, -0.5f)), hover);
+    TEST_ASSERT_TRUE(state.roll_rate.i_term > 0.0f);
+    TEST_ASSERT_TRUE(state.yaw_rate.i_term > 0.0f);
+}
+
+static void test_zero_throttle_stops_the_motors_skips_the_rate_loop_and_clears_its_integrators(void) {
+    wind_up();
+    const float throttles[] = {0.0f, -0.5f};
+    for (int i = 0; i < 2; i++) {
+        FlightOutput off = tick(level_frame(vec(-0.5f, 0.5f, -0.5f)), target(0.3f, 0.3f, 1.0f, throttles[i]));
+        TEST_ASSERT_EQUAL_UINT32(0, off.flags);
+        assert_motors(0.0f, 0.0f, 0.0f, 0.0f, off);
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, off.roll_rate_pid.out);
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, off.rate_setpoint_rad_s.x);
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, state.roll_rate.i_term);
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, state.pitch_rate.i_term);
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, state.yaw_rate.i_term);
+    }
+    FlightOutput back = tick(level_frame(vec(-0.5f, 0.0f, 0.0f)), hover);
+    float error = back.rate_setpoint_rad_s.x + 0.5f;
+    TEST_ASSERT_FLOAT_WITHIN(1e-7f, params.roll_rate.ki * error * DT, back.roll_rate_pid.i);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, back.roll_rate_pid.d);
+}
+
+static void test_failsafe_runs_all_four_at_the_target_throttle_and_leaves_the_pids_untouched(void) {
+    wind_up();
+    float i_term = state.roll_rate.i_term;
+    FlightOutput out = tick(level_frame(vec(NAN, 0.0f, 0.0f)), target(0.0f, 0.0f, 0.0f, 0.6f));
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE, out.flags);
+    assert_motors(0.6f, 0.6f, 0.6f, 0.6f, out);
+    TEST_ASSERT_EQUAL_FLOAT(i_term, state.roll_rate.i_term);
+
+    out = tick(level_frame(vec(0.0f, 0.0f, 0.0f)), target(NAN, 0.0f, 0.0f, 1.5f));
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE, out.flags);
+    assert_motors(1.0f, 1.0f, 1.0f, 1.0f, out);
+    TEST_ASSERT_EQUAL_FLOAT(i_term, state.roll_rate.i_term);
+
+    FlightOutput back = tick(level_frame(vec(-0.5f, 0.0f, 0.0f)), hover);
+    float error = back.rate_setpoint_rad_s.x + 0.5f;
+    TEST_ASSERT_FLOAT_WITHIN(1e-7f, i_term + params.roll_rate.ki * error * DT, back.roll_rate_pid.i);
+}
+
+static void test_failsafe_with_a_throttle_that_is_not_finite_stops_the_motors(void) {
+    align_level();
+    const float throttles[] = {NAN, INFINITY, -INFINITY};
+    for (int i = 0; i < 3; i++) {
+        FlightOutput out = still(target(0.0f, 0.0f, 0.0f, throttles[i]));
+        TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE, out.flags);
+        assert_motors(0.0f, 0.0f, 0.0f, 0.0f, out);
+    }
+}
+
+static void test_failsafe_at_zero_throttle_still_leaves_the_pids_untouched(void) {
+    wind_up();
+    float i_term = state.roll_rate.i_term;
+    FlightOutput out = tick(level_frame(vec(NAN, 0.0f, 0.0f)), target(0.0f, 0.0f, 0.0f, 0.0f));
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE, out.flags);
+    assert_motors(0.0f, 0.0f, 0.0f, 0.0f, out);
+    TEST_ASSERT_EQUAL_FLOAT(i_term, state.roll_rate.i_term);
+}
+
+static void test_a_bad_target_still_lets_the_estimator_take_the_frame(void) {
+    align_level();
+    const ControlTarget bad[] = {
+        target(NAN, 0.0f, 0.0f, 0.5f),
+        target(0.0f, INFINITY, 0.0f, 0.5f),
+        target(0.0f, 0.0f, NAN, 0.5f),
+        target(0.0f, 0.0f, 0.0f, NAN),
+    };
+    for (int i = 0; i < 4; i++) {
+        float before = state.attitude.attitude.x;
+        FlightOutput out = tick(level_frame(vec(1.0f, 0.0f, 0.0f)), bad[i]);
+        TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE, out.flags);
+        TEST_ASSERT_TRUE(state.attitude.attitude.x > before);
+        TEST_ASSERT_EQUAL_FLOAT(state.attitude.attitude.x, out.attitude.x);
+    }
+}
+
+static void test_the_quad_seeds_the_gyro_bias_from_a_still_window(void) {
+    params.attitude.align_samples = 10;
+    for (int i = 0; i < 10; i++) tick(level_frame(vec(0.01f, -0.02f, 0.03f)), hover);
+    FlightOutput out = tick(level_frame(vec(0.01f, -0.02f, 0.03f)), hover);
+    TEST_ASSERT_FLOAT_WITHIN(1e-7f, 0.01f, out.gyro_bias_rad_s.x);
+    TEST_ASSERT_FLOAT_WITHIN(1e-7f, -0.02f, out.gyro_bias_rad_s.y);
+    TEST_ASSERT_FLOAT_WITHIN(1e-7f, 0.03f, out.gyro_bias_rad_s.z);
+    /* Seeded, a gyro reading only its bias leaves no rate error. */
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.0f, out.roll_rate_pid.p);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.0f, out.yaw_rate_pid.p);
+}
+
+static void test_reset_clears_the_pids_the_rate_loop_and_the_estimator(void) {
+    wind_up();
+    flight_reset(&state);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, state.roll_rate.i_term);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, state.pitch_rate.i_term);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, state.yaw_rate.i_term);
+    TEST_ASSERT_FALSE(state.rate_primed);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, state.last_rate_rad_s.x);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, state.rate_derivative_rad_s2.x);
+    TEST_ASSERT_FALSE(state.attitude.aligned);
+}
+
+static void test_outputs_are_finite_and_in_range_for_any_input(void) {
+    const float values[] = {0.0f, 0.5f, -2.0f, 3e38f, -3e38f, INFINITY, NAN};
+    for (int a = 0; a < 7; a++) {
+        for (int b = 0; b < 7; b++) {
+            flight_reset(&state);
+            params = defaults;
+            params.angle_kp = values[a];
+            params.roll_rate.kd = values[b];
+            params.roll_rate.out_limit = values[a];
+            params.d_cutoff_hz = values[b];
+            align_level();
+            for (int c = 0; c < 7; c++) {
+                assert_motors_in_range(tick(level_frame(vec(values[c], 0.1f, values[b])), target(values[a], 0.1f, values[c], 0.5f)));
+                assert_motors_in_range(tick(level_frame(vec(0.1f, values[a], 0.0f)), target(0.2f, values[b], 0.0f, values[c])));
+            }
+        }
+    }
+}
+
+int main(void) {
+    UNITY_BEGIN();
+    RUN_TEST(test_throttle_alone_moves_all_four_motors_equally);
+    RUN_TEST(test_each_command_moves_the_motors_its_sign_says);
+    RUN_TEST(test_a_command_past_the_range_keeps_its_difference_by_shifting_all_four);
+    RUN_TEST(test_a_throttle_at_or_below_zero_stops_all_four_whatever_the_commands);
+    RUN_TEST(test_a_throttle_past_one_is_full_throttle_however_large);
+    RUN_TEST(test_the_mixer_is_finite_and_in_range_for_any_input);
+    RUN_TEST(test_a_roll_or_pitch_error_gives_angle_kp_times_it_as_rate_setpoint);
+    RUN_TEST(test_the_error_takes_the_short_way_round);
+    RUN_TEST(test_the_tilt_rate_setpoint_is_limited_in_magnitude_keeping_its_direction);
+    RUN_TEST(test_a_non_positive_or_nan_tilt_rate_limit_allows_no_tilt_rate);
+    RUN_TEST(test_an_estimate_at_the_target_tilt_gives_no_roll_or_pitch_setpoint);
+    RUN_TEST(test_the_same_tilt_under_any_heading_gives_the_same_setpoint);
+    RUN_TEST(test_a_nose_up_pitch_past_vertical_stays_a_pitch);
+    RUN_TEST(test_an_upside_down_estimate_gives_a_finite_limited_setpoint);
+    RUN_TEST(test_the_yaw_rate_setpoint_is_the_targets);
+    RUN_TEST(test_until_aligned_every_motor_is_zero_even_on_failsafe);
+    RUN_TEST(test_level_and_still_runs_all_four_at_the_throttle);
+    RUN_TEST(test_a_right_roll_lowers_the_left_pair_to_roll_back);
+    RUN_TEST(test_the_rate_error_is_the_setpoint_less_the_bias_corrected_gyro);
+    RUN_TEST(test_d_acts_on_the_measured_rates_derivative_so_a_setpoint_step_does_not_move_it);
+    RUN_TEST(test_the_derivative_low_pass_has_its_cutoff);
+    RUN_TEST(test_a_nan_cutoff_leaves_the_derivative_unfiltered);
+    RUN_TEST(test_the_first_rate_loop_tick_after_alignment_gives_no_d);
+    RUN_TEST(test_the_first_rate_loop_tick_after_a_reset_gives_no_d);
+    RUN_TEST(test_the_first_rate_loop_tick_after_failsafe_gives_no_d);
+    RUN_TEST(test_the_first_rate_loop_tick_after_zero_throttle_gives_no_d);
+    RUN_TEST(test_a_dt_small_enough_to_overflow_the_derivative_primes_again);
+    RUN_TEST(test_zero_throttle_stops_the_motors_skips_the_rate_loop_and_clears_its_integrators);
+    RUN_TEST(test_failsafe_runs_all_four_at_the_target_throttle_and_leaves_the_pids_untouched);
+    RUN_TEST(test_failsafe_with_a_throttle_that_is_not_finite_stops_the_motors);
+    RUN_TEST(test_failsafe_at_zero_throttle_still_leaves_the_pids_untouched);
+    RUN_TEST(test_a_bad_target_still_lets_the_estimator_take_the_frame);
+    RUN_TEST(test_the_quad_seeds_the_gyro_bias_from_a_still_window);
+    RUN_TEST(test_reset_clears_the_pids_the_rate_loop_and_the_estimator);
+    RUN_TEST(test_outputs_are_finite_and_in_range_for_any_input);
+    return UNITY_END();
+}

@@ -14,6 +14,11 @@ static float clampf(float x, float limit) {
     return x;
 }
 
+/* A NaN or negative limit holds the bias estimate at zero rather than letting it run free. */
+static float bias_limit(const EstimatorParams *params) {
+    return params->bias_limit_rad_s > 0.0f ? params->bias_limit_rad_s : 0.0f;
+}
+
 static Vec3 cross(Vec3 a, Vec3 b) {
     Vec3 c = {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
     return c;
@@ -63,6 +68,7 @@ static Quat attitude_from_down(Vec3 down) {
 static void start_window(EstimatorState *state) {
     state->window_count = 0;
     state->accel_sum_m_s2 = (Vec3){0.0f, 0.0f, 0.0f};
+    state->gyro_sum_rad_s = (Vec3){0.0f, 0.0f, 0.0f};
     state->accel_min_m_s2 = (Vec3){0.0f, 0.0f, 0.0f};
     state->accel_max_m_s2 = (Vec3){0.0f, 0.0f, 0.0f};
     state->gyro_min_rad_s = (Vec3){0.0f, 0.0f, 0.0f};
@@ -97,7 +103,8 @@ void estimator_reset(EstimatorState *state) {
 }
 
 static EstimatorStatus align(EstimatorState *state, const EstimatorParams *params,
-                             const Vec3 *gyro_rad_s, const Vec3 *accel_m_s2, float dt) {
+                             const Vec3 *gyro_rad_s, const Vec3 *accel_m_s2, float dt,
+                             EstimatorBiasSeeding seeding) {
     state->unaligned_s += dt;
     if (!usable_accel(accel_m_s2)) return ESTIMATOR_UNALIGNED;
 
@@ -107,6 +114,9 @@ static EstimatorStatus align(EstimatorState *state, const EstimatorParams *param
     state->accel_sum_m_s2.x += accel_m_s2->x;
     state->accel_sum_m_s2.y += accel_m_s2->y;
     state->accel_sum_m_s2.z += accel_m_s2->z;
+    state->gyro_sum_rad_s.x += gyro_rad_s->x;
+    state->gyro_sum_rad_s.y += gyro_rad_s->y;
+    state->gyro_sum_rad_s.z += gyro_rad_s->z;
     state->window_count++;
 
     /* Counted before the comparison, so a window of 0 aligns on its first sample like a window of 1. */
@@ -127,6 +137,13 @@ static EstimatorStatus align(EstimatorState *state, const EstimatorParams *param
     Vec3 tilt;
     if (still && usable_accel(&mean)) {
         tilt = mean;
+        Vec3 gyro = {state->gyro_sum_rad_s.x / n, state->gyro_sum_rad_s.y / n, state->gyro_sum_rad_s.z / n};
+        /* A sum that overflowed seeds nothing rather than a bias of NaN. */
+        if (seeding == ESTIMATOR_SEED_BIAS && finite3(&gyro)) {
+            float limit = bias_limit(params);
+            state->gyro_bias_rad_s = (Vec3){clampf(gyro.x, limit), clampf(gyro.y, limit),
+                                            clampf(gyro.z, limit)};
+        }
     } else if (timed_out) {
         tilt = *accel_m_s2;
     } else {
@@ -139,11 +156,12 @@ static EstimatorStatus align(EstimatorState *state, const EstimatorParams *param
 }
 
 EstimatorStatus estimator_update(EstimatorState *state, const EstimatorParams *params,
-                                 const Vec3 *gyro_rad_s, const Vec3 *accel_m_s2, float dt) {
+                                 const Vec3 *gyro_rad_s, const Vec3 *accel_m_s2, float dt,
+                                 EstimatorBiasSeeding seeding) {
     if (!finite3(gyro_rad_s) || !finite3(accel_m_s2) || !(dt > 0.0f) || !isfinite(dt)) {
         return ESTIMATOR_REJECTED;
     }
-    if (!state->aligned) return align(state, params, gyro_rad_s, accel_m_s2, dt);
+    if (!state->aligned) return align(state, params, gyro_rad_s, accel_m_s2, dt, seeding);
 
     const Quat *q = &state->attitude;
     Vec3 bias = state->gyro_bias_rad_s;
@@ -151,7 +169,7 @@ EstimatorStatus estimator_update(EstimatorState *state, const EstimatorParams *p
     if (usable_accel(accel_m_s2)) {
         /* Rotating at kp * (measured x estimated) turns the estimated down towards the measured one. */
         Vec3 error = cross(measured_down(accel_m_s2), estimated_down(q));
-        float limit = params->bias_limit_rad_s > 0.0f ? params->bias_limit_rad_s : 0.0f;
+        float limit = bias_limit(params);
         bias.x = clampf(bias.x - params->ki * error.x * dt, limit);
         bias.y = clampf(bias.y - params->ki * error.y * dt, limit);
         bias.z = clampf(bias.z - params->ki * error.z * dt, limit);

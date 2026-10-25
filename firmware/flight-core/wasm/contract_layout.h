@@ -75,6 +75,65 @@
     offsetof(AxisFlightOutput, attitude.z), \
     offsetof(AxisFlightOutput, gyro_bias_rad_s.x), \
     offsetof(AxisFlightOutput, gyro_bias_rad_s.y), \
-    offsetof(AxisFlightOutput, gyro_bias_rad_s.z)
+    offsetof(AxisFlightOutput, gyro_bias_rad_s.z), \
+    sizeof(ControlTarget), \
+    offsetof(ControlTarget, roll_rad), \
+    offsetof(ControlTarget, pitch_rad), \
+    offsetof(ControlTarget, yaw_rate_rad_s), \
+    offsetof(ControlTarget, throttle), \
+    sizeof(FlightParams), \
+    offsetof(FlightParams, angle_kp), \
+    offsetof(FlightParams, tilt_rate_limit_rad_s), \
+    offsetof(FlightParams, roll_rate.kp), \
+    offsetof(FlightParams, roll_rate.ki), \
+    offsetof(FlightParams, roll_rate.kd), \
+    offsetof(FlightParams, roll_rate.i_limit), \
+    offsetof(FlightParams, roll_rate.out_limit), \
+    offsetof(FlightParams, pitch_rate.kp), \
+    offsetof(FlightParams, pitch_rate.ki), \
+    offsetof(FlightParams, pitch_rate.kd), \
+    offsetof(FlightParams, pitch_rate.i_limit), \
+    offsetof(FlightParams, pitch_rate.out_limit), \
+    offsetof(FlightParams, yaw_rate.kp), \
+    offsetof(FlightParams, yaw_rate.ki), \
+    offsetof(FlightParams, yaw_rate.kd), \
+    offsetof(FlightParams, yaw_rate.i_limit), \
+    offsetof(FlightParams, yaw_rate.out_limit), \
+    offsetof(FlightParams, d_cutoff_hz), \
+    offsetof(FlightParams, attitude.kp), \
+    offsetof(FlightParams, attitude.ki), \
+    offsetof(FlightParams, attitude.bias_limit_rad_s), \
+    offsetof(FlightParams, attitude.align_samples), \
+    offsetof(FlightParams, attitude.align_accel_spread_m_s2), \
+    offsetof(FlightParams, attitude.align_gyro_spread_rad_s), \
+    offsetof(FlightParams, attitude.align_timeout_s), \
+    sizeof(FlightOutput), \
+    offsetof(FlightOutput, motor_front_left), \
+    offsetof(FlightOutput, motor_front_right), \
+    offsetof(FlightOutput, motor_rear_right), \
+    offsetof(FlightOutput, motor_rear_left), \
+    offsetof(FlightOutput, rate_setpoint_rad_s.x), \
+    offsetof(FlightOutput, rate_setpoint_rad_s.y), \
+    offsetof(FlightOutput, rate_setpoint_rad_s.z), \
+    offsetof(FlightOutput, roll_rate_pid.p), \
+    offsetof(FlightOutput, roll_rate_pid.i), \
+    offsetof(FlightOutput, roll_rate_pid.d), \
+    offsetof(FlightOutput, roll_rate_pid.out), \
+    offsetof(FlightOutput, pitch_rate_pid.p), \
+    offsetof(FlightOutput, pitch_rate_pid.i), \
+    offsetof(FlightOutput, pitch_rate_pid.d), \
+    offsetof(FlightOutput, pitch_rate_pid.out), \
+    offsetof(FlightOutput, yaw_rate_pid.p), \
+    offsetof(FlightOutput, yaw_rate_pid.i), \
+    offsetof(FlightOutput, yaw_rate_pid.d), \
+    offsetof(FlightOutput, yaw_rate_pid.out), \
+    offsetof(FlightOutput, flags), \
+    offsetof(FlightOutput, attitude.w), \
+    offsetof(FlightOutput, attitude.x), \
+    offsetof(FlightOutput, attitude.y), \
+    offsetof(FlightOutput, attitude.z), \
+    offsetof(FlightOutput, gyro_bias_rad_s.x), \
+    offsetof(FlightOutput, gyro_bias_rad_s.y), \
+    offsetof(FlightOutput, gyro_bias_rad_s.z)
 
 #endif

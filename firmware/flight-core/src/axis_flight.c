@@ -27,7 +27,8 @@ AxisFlightOutput axis_flight_update(AxisFlightState *state, const AxisFlightPara
     AxisFlightOutput out = {0};
 
     EstimatorStatus status = estimator_update(&state->attitude, &params->attitude,
-                                              &sensors->gyro_rad_s, &sensors->accel_m_s2, dt);
+                                              &sensors->gyro_rad_s, &sensors->accel_m_s2, dt,
+                                              ESTIMATOR_NO_BIAS_SEED);
     out.attitude = state->attitude.attitude;
     out.gyro_bias_rad_s = state->attitude.gyro_bias_rad_s;
 
