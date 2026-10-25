@@ -2,12 +2,32 @@ import { stepAxis } from '@dronelab/physics';
 import { createImu, idealImuParams, type ImuParams } from '@dronelab/sim-sensors';
 import { describe, expect, it } from 'vitest';
 
+import type { EstimatorParams } from '@dronelab/flight-wasm';
+
 import { createAxisSim, type AxisEvent, type AxisEventAt, type AxisSim } from '../src/index';
 import { fixedOutput, recordingCore, scenario } from './fixtures';
 
 // The fixture runs ticks 0..5: 0.01 s at 0.002 s per tick, including t = durationS.
-const kick = (deltaRollRad: number): AxisEvent => ({ kind: 'disturb', deltaRollRad, deltaRollRateRadS: 0 });
+const kick = (deltaRollRateRadS: number): AxisEvent => ({ kind: 'disturb', deltaRollRateRadS });
 const withKp = (kp: number): AxisEvent => ({ kind: 'params', flight: { ...scenario.flight, roll: { ...scenario.flight.roll, kp } } });
+const withAttitude = (attitude: Partial<EstimatorParams>): AxisEvent => ({
+  kind: 'params',
+  flight: { ...scenario.flight, attitude: { ...scenario.flight.attitude, ...attitude } },
+});
+const badEstimatorParams: [string, Partial<EstimatorParams>, RegExp][] = [
+  ['window of 0', { alignSamples: 0 }, /alignSamples must be a whole number in \[1, 4294967295\], got 0$/],
+  ['fractional window', { alignSamples: 2.5 }, /alignSamples must be a whole number in \[1, 4294967295\], got 2\.5$/],
+  ['window past uint32', { alignSamples: 2 ** 32 }, /alignSamples must be a whole number in \[1, 4294967295\], got 4294967296$/],
+  ['NaN window', { alignSamples: Number.NaN }, /alignSamples must be a whole number/],
+  ['negative kp', { kp: -1 }, /kp must be >= 0 and finite as float32, got -1$/],
+  ['negative ki', { ki: -0.5 }, /ki must be >= 0 and finite as float32, got -0\.5$/],
+  ['ki past float32', { ki: 1e39 }, /ki must be >= 0 and finite as float32, got 1e\+39$/],
+  ['negative bias limit', { biasLimitRadS: -0.1 }, /biasLimitRadS must be >= 0 and finite as float32/],
+  ['negative accel spread', { alignAccelSpreadMS2: -1 }, /alignAccelSpreadMS2 must be >= 0 and finite as float32/],
+  ['negative gyro spread', { alignGyroSpreadRadS: -1 }, /alignGyroSpreadRadS must be >= 0 and finite as float32/],
+  ['negative timeout', { alignTimeoutS: -1 }, /alignTimeoutS must be >= 0 and finite as float32/],
+  ['NaN timeout', { alignTimeoutS: Number.NaN }, /alignTimeoutS must be >= 0 and finite as float32, got NaN$/],
+];
 const noisy: ImuParams = { ...idealImuParams, gyroSigmaRadS: 0.1, accelSigmaMS2: 0.2 };
 const toNoisy: AxisEvent = { kind: 'imu', params: noisy };
 const finish = (sim: AxisSim) => {
@@ -37,28 +57,28 @@ describe('createAxisSim', () => {
     expect(sim.events).toEqual([]);
   });
 
-  it('adds a disturbance to the state the controller reads at the next tick', () => {
+  it('kicks the roll rate, which the gyro reads at the next tick, and leaves the angle', () => {
     const rec = recordingCore();
     const sim = createAxisSim(scenario, rec.core);
     sim.step();
-    sim.apply({ kind: 'disturb', deltaRollRad: 0.2, deltaRollRateRadS: -1 });
+    sim.apply(kick(-1));
     const sample = sim.step();
 
     let held = scenario.initial;
     for (let i = 0; i < 4; i++) held = stepAxis(held, fixedOutput, scenario.axis, scenario.physicsDtS);
-    const disturbed = { rollRad: held.rollRad + 0.2, rollRateRadS: held.rollRateRadS - 1 };
-    expect(rec.calls[1]?.sensors).toEqual(disturbed);
-    expect(sample).toMatchObject(disturbed);
+    const kicked = { rollRad: held.rollRad, rollRateRadS: held.rollRateRadS - 1 };
+    expect(sample).toMatchObject(kicked);
+    expect(rec.calls[1]?.sensors.gyroRadS.x).toBe(kicked.rollRateRadS);
   });
 
-  it('gives the controller the true angle and the gyro rate, and keeps each reading in its sample', () => {
+  it('gives the controller the IMU reading and nothing else, and keeps it in its sample', () => {
     const params = { ...idealImuParams, gyroBiasRadS: { x: 0.25, y: 0, z: 0 } };
     const rec = recordingCore();
     const sample = createAxisSim({ ...scenario, imu: { seed: 0, params } }, rec.core).step();
 
-    expect(rec.calls[0]?.sensors).toEqual({ rollRad: scenario.initial.rollRad, rollRateRadS: scenario.initial.rollRateRadS + 0.25 });
-    expect(sample).toMatchObject(scenario.initial);
     expect(sample.imu).toEqual(createImu(0).read(scenario.initial, params));
+    expect(rec.calls[0]?.sensors).toEqual(sample.imu);
+    expect(sample).toMatchObject(scenario.initial);
   });
 
   it('switches IMU params from the tick of an imu event, drawing on from the same stream', () => {
@@ -96,7 +116,7 @@ describe('createAxisSim', () => {
 
   it('logs each applied event with its tick, as a copy the caller cannot change afterwards', () => {
     const sim = createAxisSim(scenario, recordingCore().core);
-    const disturbance = { kind: 'disturb' as const, deltaRollRad: 0.1, deltaRollRateRadS: 0 };
+    const disturbance = { kind: 'disturb' as const, deltaRollRateRadS: 0.1 };
     const flight = structuredClone(scenario.flight);
     flight.roll.kp = 9;
 
@@ -104,7 +124,7 @@ describe('createAxisSim', () => {
     sim.step();
     sim.step();
     sim.apply({ kind: 'params', flight });
-    disturbance.deltaRollRad = 5;
+    disturbance.deltaRollRateRadS = 5;
     flight.roll.kp = 1;
 
     expect(sim.events).toEqual([
@@ -118,6 +138,9 @@ describe('createAxisSim', () => {
     const sim = createAxisSim(scenario, recordingCore().core);
     expect(() => {
       sim.params.roll.kp = 2;
+    }).toThrow(TypeError);
+    expect(() => {
+      sim.params.attitude.kp = 9;
     }).toThrow(TypeError);
     expect(scenario.flight.roll.kp).toBe(1);
 
@@ -214,8 +237,8 @@ describe('createAxisSim', () => {
   });
 
   it.each<[string, AxisEvent, RegExp]>([
-    ['a non-finite disturbance angle', { kind: 'disturb', deltaRollRad: Number.NaN, deltaRollRateRadS: 0 }, /disturbance must be finite/],
-    ['a non-finite disturbance rate', { kind: 'disturb', deltaRollRad: 0, deltaRollRateRadS: Number.POSITIVE_INFINITY }, /disturbance must be finite/],
+    ['a NaN kick', kick(Number.NaN), /disturbance must be finite/],
+    ['an infinite kick', kick(Number.POSITIVE_INFINITY), /disturbance must be finite/],
     ...(['kp', 'ki', 'kd', 'iLimit', 'outLimit'] as const).map((field): [string, AxisEvent, RegExp] => [
       `a non-finite ${field}`,
       { kind: 'params', flight: { ...scenario.flight, roll: { ...scenario.flight.roll, [field]: Number.NaN } } },
@@ -223,6 +246,11 @@ describe('createAxisSim', () => {
     ]),
     ['a non-finite base throttle', { kind: 'params', flight: { ...scenario.flight, baseThrottle: Number.POSITIVE_INFINITY } }, /flight must be finite/],
     ['a kp that overflows float32', { kind: 'params', flight: { ...scenario.flight, roll: { ...scenario.flight.roll, kp: 1e39 } } }, /flight must be finite as float32/],
+    ...badEstimatorParams.map(([what, attitude, message]): [string, AxisEvent, RegExp] => [
+      `an estimator ${what}`,
+      withAttitude(attitude),
+      new RegExp(`flight\\.attitude\\.${message.source}`),
+    ]),
     ['a negative gyro noise', { kind: 'imu', params: { ...noisy, gyroSigmaRadS: -1 } }, /params\.gyroSigmaRadS must be >= 0 and finite as float32/],
     ['an accel bias past float32', { kind: 'imu', params: { ...noisy, accelBiasMS2: { x: 0, y: 1e39, z: 0 } } }, /params\.accelBiasMS2\.y must be finite as float32/],
     ['an unknown kind', { kind: 'gust' } as unknown as AxisEvent, /unknown kind gust/],
@@ -253,5 +281,26 @@ describe('createAxisSim', () => {
     const broken = { ...scenario, flight: { ...scenario.flight, roll: { ...scenario.flight.roll, iLimit: Number.NaN } } };
     expect(() => createAxisSim(broken, rec.core)).toThrow(/scenario\.flight must be finite/);
     expect(rec.log).toEqual([]);
+  });
+
+  it.each(badEstimatorParams)('rejects a scenario estimator %s before touching the core', (_, attitude, message) => {
+    const rec = recordingCore();
+    const broken = { ...scenario, flight: { ...scenario.flight, attitude: { ...scenario.flight.attitude, ...attitude } } };
+    expect(() => createAxisSim(broken, rec.core)).toThrow(new RegExp(`^scenario\\.flight\\.attitude\\.${message.source}`));
+    expect(rec.log).toEqual([]);
+  });
+
+  it('accepts estimator params at their bounds', () => {
+    const edge: EstimatorParams = {
+      kp: 0,
+      ki: 0,
+      biasLimitRadS: 0,
+      alignSamples: 1,
+      alignAccelSpreadMS2: 0,
+      alignGyroSpreadRadS: 0,
+      alignTimeoutS: 0,
+    };
+    expect(() => createAxisSim({ ...scenario, flight: { ...scenario.flight, attitude: edge } }, recordingCore().core)).not.toThrow();
+    expect(() => createAxisSim(scenario, recordingCore().core).apply(withAttitude({ alignSamples: 2 ** 32 - 1 }))).not.toThrow();
   });
 });

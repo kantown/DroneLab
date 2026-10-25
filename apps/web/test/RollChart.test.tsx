@@ -4,10 +4,10 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { RollChart, type RollChartProps } from '../src/RollChart';
-import { levelImu } from './samples';
+import { levelEstimate, levelImu } from './samples';
 
 const DEG = Math.PI / 180;
-const output = { motorLeft: 0.5, motorRight: 0.5, rollPid: { p: 0, i: 0, d: 0, out: 0 }, flags: 0 };
+const output = { motorLeft: 0.5, motorRight: 0.5, rollPid: { p: 0, i: 0, d: 0, out: 0 }, flags: 0, ...levelEstimate };
 // 0.01 s apart, so one 0.1 s key step is 10 samples.
 const samples: AxisSample[] = Array.from({ length: 101 }, (_, k) => ({
   tS: k * 0.01,

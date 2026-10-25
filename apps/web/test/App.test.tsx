@@ -16,6 +16,12 @@ const uncontrolled: AxisScenario = {
   flight: { ...rollRecovery.flight, roll: { ...rollRecovery.flight.roll, kp: 0, kd: 0 } },
 };
 
+// Aligned on its first tick, so the PID runs from t = 0.
+const quickAlign: AxisScenario = {
+  ...rollRecovery,
+  flight: { ...rollRecovery.flight, attitude: { ...rollRecovery.flight.attitude, alignSamples: 1 } },
+};
+
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
 
 function serveWasm(status: number) {
@@ -70,7 +76,7 @@ it('runs the scenario to the end and shows Pass with a table row every 0.1 s', a
 
 it('retunes the running loop from the gains panel and keeps the retune through Reset', async () => {
   serveWasm(200);
-  render(<App />);
+  render(<App scenario={quickAlign} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
   fireEvent.click(button('Step 2 ms'));
   // At t = 0 the roll is 20° and still: P = -0.26 * 20° in rad.
@@ -93,7 +99,7 @@ it('retunes the running loop from the gains panel and keeps the retune through R
 
 it('feeds a gyro bias set in the IMU panel to the controller and keeps it through Reset', async () => {
   serveWasm(200);
-  render(<App />);
+  render(<App scenario={quickAlign} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
   const bias = screen.getByLabelText<HTMLInputElement>(/^Gyro bias x /);
   fireEvent.change(bias, { target: { value: '10' } });
@@ -124,7 +130,7 @@ it('shows the IMU table under the IMU panel', async () => {
 
 it('shows the P, I, D table under the roll chart', async () => {
   serveWasm(200);
-  render(<App />);
+  render(<App scenario={quickAlign} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Run to end' }));
 
   const rows = tableRows('P, I, D table (every 0.1 s)');

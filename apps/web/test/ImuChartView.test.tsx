@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import { ImuChartView, ImuTable } from '../src/ImuChart';
+import { levelEstimate } from './samples';
 
 const DURATION_S = 4;
 const CONTROL_DT_S = 0.5;
@@ -18,7 +19,7 @@ const sample = (k: number, tS = k * CONTROL_DT_S): AxisSample => ({
   rollRateRadS: 10 * k * RAD,
   targetRollRad: 0,
   imu: { gyroRadS: { x: (10 * k + 2) * RAD, y: 0, z: 0 }, accelMS2: { x: 0, y: -0.1 * k * g, z: -g } },
-  output: { motorLeft: 0.5, motorRight: 0.5, rollPid: { p: 0, i: 0, d: 0, out: 0 }, flags: 0 },
+  output: { motorLeft: 0.5, motorRight: 0.5, rollPid: { p: 0, i: 0, d: 0, out: 0 }, flags: 0, ...levelEstimate },
 });
 const samples = [0, 1, 2, 3, 4].map((k) => sample(k));
 const imuAt = (tick: number): AxisEventAt => ({ tick, event: { kind: 'imu', params: mpu6050ImuParams } });
@@ -87,7 +88,7 @@ it('marks each tick with an imu event once, at tick * controlDtS, and ignores ga
     imuAt(1),
     { tick: 1, event: { kind: 'imu', params: idealImuParams } },
     { tick: 2, event: { kind: 'params', flight: rollRecovery.flight } },
-    { tick: 3, event: { kind: 'disturb', deltaRollRad: 0.1, deltaRollRateRadS: 0 } },
+    { tick: 3, event: { kind: 'disturb', deltaRollRateRadS: 0.1 } },
     imuAt(4),
   ];
   for (const panel of ['gyro', 'accel'] as const) {

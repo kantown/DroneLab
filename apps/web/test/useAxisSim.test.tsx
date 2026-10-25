@@ -10,7 +10,7 @@ import { afterEach, expect, it } from 'vitest';
 import { useAxisSim } from '../src/useAxisSim';
 
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
-const kick: AxisEvent = { kind: 'disturb', deltaRollRad: 0.1, deltaRollRateRadS: 0 };
+const kick: AxisEvent = { kind: 'disturb', deltaRollRateRadS: 0.1 };
 const lastTick = rollRecovery.durationS / rollRecovery.controlDtS;
 
 afterEach(cleanup);
@@ -100,7 +100,7 @@ it('applies events to the live run and publishes them with the current params', 
     { tick: 2, event: { kind: 'params', flight } },
     { tick: 2, event: kick },
   ]);
-  expect(() => live().apply({ kind: 'disturb', deltaRollRad: Number.NaN, deltaRollRateRadS: 0 })).toThrow(/finite/);
+  expect(() => live().apply({ kind: 'disturb', deltaRollRateRadS: Number.NaN })).toThrow(/finite/);
   expect(live().events).toHaveLength(2);
 });
 
@@ -127,7 +127,7 @@ it('resets to tick 0 with an optional schedule, keeping step and apply stable', 
 
   // A step function captured before the resets drives the new run, not the replaced one.
   act(() => step(1));
-  expect(live().samples[0]?.rollRad).toBeCloseTo(rollRecovery.initial.rollRad + 0.1, 6);
+  expect(live().samples[0]?.rollRateRadS).toBeCloseTo(rollRecovery.initial.rollRateRadS + 0.1, 6);
   expect(live().step).toBe(step);
   expect(live().apply).toBe(apply);
 });

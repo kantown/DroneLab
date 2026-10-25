@@ -30,12 +30,12 @@ async function recordingOf(schedule: AxisEventAt[]): Promise<AxisRecording> {
   return parseAxisRecording(JSON.parse(JSON.stringify(createAxisRecording(rollRecovery, sim))));
 }
 
-const kickAt = (tick: number, deg: number): AxisEventAt => ({
+const kickAt = (tick: number, degS: number): AxisEventAt => ({
   tick,
-  event: { kind: 'disturb', deltaRollRad: deg * DEG, deltaRollRateRadS: 0 },
+  event: { kind: 'disturb', deltaRollRateRadS: degS * DEG },
 });
-const kickedEarly = await recordingOf([kickAt(500, 10)]);
-const kickedLate = await recordingOf([kickAt(3000, -5)]);
+const kickedEarly = await recordingOf([kickAt(500, 100)]);
+const kickedLate = await recordingOf([kickAt(3000, -50)]);
 
 // Wired as in App: the scenario comes from the replay, the initial one from rollRecovery.
 async function renderReplay() {
@@ -111,7 +111,7 @@ it('reports where a replay that was kicked live left the recording', async () =>
   const { result, rerender, live, finish } = await renderReplay();
   rerender({ replay: kickedEarly });
   act(() => live().step(100));
-  act(() => live().apply({ kind: 'disturb', deltaRollRad: DEG, deltaRollRateRadS: 0 }));
+  act(() => live().apply({ kind: 'disturb', deltaRollRateRadS: DEG }));
   finish();
 
   expect(result.current.check).toMatchObject({ matches: false, tick: 100 });

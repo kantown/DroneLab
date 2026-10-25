@@ -41,9 +41,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const kickAt = (tick: number, deg: number): AxisEventAt => ({
+const kickAt = (tick: number, degS: number): AxisEventAt => ({
   tick,
-  event: { kind: 'disturb', deltaRollRad: deg * DEG, deltaRollRateRadS: 0 },
+  event: { kind: 'disturb', deltaRollRateRadS: degS * DEG },
 });
 
 // A run of `scenario` kicked by `schedule`, as the JSON file an export writes.
@@ -80,7 +80,7 @@ it('switches to the recorded scenario and replays its events', async () => {
   await renderApp();
   const tilted = { ...rollRecovery, name: 'tilted recovery', initial: { rollRad: 5 * DEG, rollRateRadS: 0 } };
 
-  await importAndRun(await recordingFile([kickAt(1000, 15)], tilted));
+  await importAndRun(await recordingFile([kickAt(1000, 150)], tilted));
 
   expect((await replayStatus()).textContent).toBe('✓Replay matches recording');
   expect(screen.getByRole('heading', { name: 'Tilted recovery' })).toBeTruthy();
@@ -89,8 +89,8 @@ it('switches to the recorded scenario and replays its events', async () => {
 
 it('replays each import of an identical scenario with its own events', async () => {
   await renderApp();
-  const early = await recordingFile([kickAt(500, 10)]);
-  const tampered = JSON.parse(await recordingFile([kickAt(2000, -8)]));
+  const early = await recordingFile([kickAt(500, 100)]);
+  const tampered = JSON.parse(await recordingFile([kickAt(2000, -80)]));
   tampered.samples[2500].output.motorLeft += 1e-6;
 
   await importAndRun(early);
@@ -104,7 +104,7 @@ it('replays each import of an identical scenario with its own events', async () 
 
 it('shows where a tampered recording differs from its replay', async () => {
   await renderApp();
-  const edited = JSON.parse(await recordingFile([kickAt(500, 10)]));
+  const edited = JSON.parse(await recordingFile([kickAt(500, 100)]));
   edited.samples[2500].output.motorLeft += 1e-6;
 
   await importAndRun(JSON.stringify(edited));
@@ -118,7 +118,7 @@ it('shows an import error and keeps the current run and replay', async () => {
   await importAndRun(await recordingFile([], tilted));
   await replayStatus();
 
-  importFile('{"format":"dronelab.axis-run","version":1,"scenario":{"name":"x"}}');
+  importFile('{"format":"dronelab.axis-run","version":3,"scenario":{"name":"x"}}');
   expect((await screen.findByRole('alert')).textContent).toBe(
     '✗Import failed: scenario.durationS must be a finite number, got nothing',
   );
@@ -188,7 +188,7 @@ it("offers the recording's IMU as the scenario one during a replay, and says Res
 
 it('replays the recording again from Reset', async () => {
   await renderApp();
-  await importAndRun(await recordingFile([kickAt(1000, 15)]));
+  await importAndRun(await recordingFile([kickAt(1000, 150)]));
   await screen.findByText('Replay matches recording');
 
   fireEvent.click(button('Reset'));
@@ -202,16 +202,19 @@ it('kicks the running loop at the next tick, and a plain Reset starts over witho
   fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
   fireEvent.click(button('Kick'));
   fireEvent.click(button('Step 2 ms'));
-  expect(actualRoll()).toBe('+30.00°');
+  fireEvent.click(button('Step 2 ms'));
+  // 100 deg/s for 2 ms, with the motors still off until the estimator aligns.
+  expect(actualRoll()).toBe('+20.20°');
 
   fireEvent.click(button('Reset'));
+  fireEvent.click(button('Step 2 ms'));
   fireEvent.click(button('Step 2 ms'));
   expect(actualRoll()).toBe('+20.00°');
 });
 
 it('plays an import at once and keeps one live region from the placeholder to the verdict', async () => {
   await renderApp();
-  importFile(await recordingFile([kickAt(1000, 15)]));
+  importFile(await recordingFile([kickAt(1000, 150)]));
   await waitFor(() => expect(button('Pause')).toBeTruthy());
   const region = screen.getByRole('status');
   expect(region.textContent).toBe('Replaying the recording…');

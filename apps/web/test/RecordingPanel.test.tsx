@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { RecordingPanel } from '../src/RecordingPanel';
 import { useAxisSim, type LiveAxisSim } from '../src/useAxisSim';
-import { levelImu } from './samples';
+import { levelEstimate, levelImu } from './samples';
 
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
 const exportButton = () => screen.getByRole('button', { name: 'Export run' }) as HTMLButtonElement;
@@ -69,7 +69,7 @@ it('allows export only once the run has finished', async () => {
 it('downloads the finished run, events included, as a recording named after the scenario', async () => {
   const live = await renderPanel();
   act(() => live().step(10));
-  act(() => live().apply({ kind: 'disturb', deltaRollRad: 0.1, deltaRollRateRadS: 0 }));
+  act(() => live().apply({ kind: 'disturb', deltaRollRateRadS: 0.1 }));
   act(() => live().step(Number.POSITIVE_INFINITY));
 
   fireEvent.click(exportButton());
@@ -85,7 +85,7 @@ it('says why a run cannot be exported and downloads nothing', () => {
     rollRateRadS: 0,
     targetRollRad: 0,
     imu: levelImu,
-    output: { motorLeft: 0.5, motorRight: 0.5, rollPid: { p: 0, i: 0, d: 0, out: 0 }, flags: 1 },
+    output: { motorLeft: 0.5, motorRight: 0.5, rollPid: { p: 0, i: 0, d: 0, out: 0 }, flags: 1, ...levelEstimate },
   };
   render(
     <RecordingPanel
@@ -124,10 +124,15 @@ it('hands a valid file to onImport as a parsed recording', async () => {
 
 it.each([
   ['a file that is not JSON', 'roll recovery', /^✗Import failed: .*JSON/],
-  ['a newer version', JSON.stringify({ format: 'dronelab.axis-run', version: 3 }), /^✗Import failed: version must be 1 or 2, got 3$/],
+  ['a newer version', JSON.stringify({ format: 'dronelab.axis-run', version: 4 }), /^✗Import failed: version must be 3, got 4$/],
+  [
+    'a version 2 file',
+    JSON.stringify({ format: 'dronelab.axis-run', version: 2 }),
+    /^✗Import failed: version 2 was recorded by a controller that read the true roll, so this core cannot replay it$/,
+  ],
   [
     'a scenario the sim refuses',
-    JSON.stringify({ format: 'dronelab.axis-run', version: 1, scenario: { ...rollRecovery, durationS: 10.0005 }, events: [], samples: [] }),
+    JSON.stringify({ format: 'dronelab.axis-run', version: 3, scenario: { ...rollRecovery, durationS: 10.0005 }, events: [], samples: [] }),
     /^✗Import failed: scenario: durationS \/ controlDtS must be a whole number/,
   ],
 ])('shows why %s cannot be imported and imports nothing', async (_, contents, message) => {

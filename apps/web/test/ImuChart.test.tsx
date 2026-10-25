@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { ImuChart } from '../src/ImuChart';
-import { levelImu } from './samples';
+import { levelEstimate, levelImu } from './samples';
 
 const CONTROL_DT_S = 0.01;
 const samples: AxisSample[] = Array.from({ length: 51 }, (_, k) => ({
@@ -13,7 +13,7 @@ const samples: AxisSample[] = Array.from({ length: 51 }, (_, k) => ({
   rollRateRadS: 0,
   targetRollRad: 0,
   imu: levelImu,
-  output: { motorLeft: 0.5, motorRight: 0.5, rollPid: { p: 0, i: 0, d: 0, out: 0 }, flags: 0 },
+  output: { motorLeft: 0.5, motorRight: 0.5, rollPid: { p: 0, i: 0, d: 0, out: 0 }, flags: 0, ...levelEstimate },
 }));
 
 type ResizeCallback = (entries: { contentRect: { width: number } }[]) => void;

@@ -2,10 +2,12 @@
 #define FLIGHT_CORE_FLIGHT_H
 
 #include "flight_core/contract.h"
+#include "flight_core/estimator.h"
 #include "flight_core/pid.h"
 
 typedef struct {
     PidState roll;
+    EstimatorState attitude;
 } FlightState;
 
 void flight_reset(FlightState *state);

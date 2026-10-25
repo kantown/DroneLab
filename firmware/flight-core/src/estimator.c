@@ -116,20 +116,24 @@ static EstimatorStatus align(EstimatorState *state, const EstimatorParams *param
                  within(&state->gyro_min_rad_s, &state->gyro_max_rad_s, params->align_gyro_spread_rad_s);
     /* A NaN timeout counts as already passed rather than never. */
     bool timed_out = !(state->unaligned_s < params->align_timeout_s);
-    if (!still && !timed_out) {
-        start_window(state);
-        return ESTIMATOR_UNALIGNED;
-    }
 
-    /* The mean of usable vectors is itself usable unless they nearly cancel, which a window that
-       timed out on a vehicle turning a full circle could do. */
+    /* A still window aligns to its mean, which keeps sample noise out of the initial attitude, unless
+       tolerances loose enough to pass vectors that nearly cancel leave the mean unusable. Past the
+       timeout any other window aligns to its latest sample: the mean lags a turning vehicle by half a
+       window, which the integral term would learn as gyro bias, and is too short to use at all once
+       the window turns past about 220 degrees. */
     float n = (float)state->window_count;
     Vec3 mean = {state->accel_sum_m_s2.x / n, state->accel_sum_m_s2.y / n, state->accel_sum_m_s2.z / n};
-    if (!usable_accel(&mean)) {
+    Vec3 tilt;
+    if (still && usable_accel(&mean)) {
+        tilt = mean;
+    } else if (timed_out) {
+        tilt = *accel_m_s2;
+    } else {
         start_window(state);
         return ESTIMATOR_UNALIGNED;
     }
-    state->attitude = attitude_from_down(measured_down(&mean));
+    state->attitude = attitude_from_down(measured_down(&tilt));
     state->aligned = true;
     return ESTIMATOR_OK;
 }

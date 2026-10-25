@@ -12,7 +12,19 @@ export const scenario: AxisScenario = {
   initial: { rollRad: 0.1, rollRateRadS: 0 },
   targetRollRad: 0.05,
   axis: { maxThrustN: 8, armM: 0.12, inertiaKgM2: 0.005 },
-  flight: { roll: { kp: 1, ki: 2, kd: 3, iLimit: 4, outLimit: 5 }, baseThrottle: 0.5 },
+  flight: {
+    roll: { kp: 1, ki: 2, kd: 3, iLimit: 4, outLimit: 5 },
+    baseThrottle: 0.5,
+    attitude: {
+      kp: 2,
+      ki: 1,
+      biasLimitRadS: 0.2,
+      alignSamples: 2,
+      alignAccelSpreadMS2: 0.5,
+      alignGyroSpreadRadS: 0.05,
+      alignTimeoutS: 1,
+    },
+  },
   imu: { seed: 0, params: idealImuParams },
   criteria: { settledFromS: 0.005, maxSettledErrorRad: 1 },
 };
@@ -25,6 +37,8 @@ export const fixedOutput: FlightOutput = {
   motorRight: 0,
   rollPid: { p: 0, i: 0, d: 0, out: 0 },
   flags: 0,
+  attitude: { w: 1, x: 0, y: 0, z: 0 },
+  gyroBiasRadS: { x: 0, y: 0, z: 0 },
 };
 
 export function recordingCore() {

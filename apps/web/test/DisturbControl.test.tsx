@@ -7,7 +7,7 @@ import { rollRecovery, runAxisScenario } from '@dronelab/scenarios';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { DisturbControl, parseKickDeg } from '../src/DisturbControl';
+import { DisturbControl, parseKickDegS } from '../src/DisturbControl';
 import { useAxisSim, type LiveAxisSim } from '../src/useAxisSim';
 
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
@@ -29,67 +29,68 @@ async function renderKick() {
     if (!current) throw new Error('no live sim');
     return current;
   };
-  const input = screen.getByLabelText('Roll kick (°)') as HTMLInputElement;
+  const input = screen.getByLabelText('Roll rate kick (°/s)') as HTMLInputElement;
   const form = input.closest('form');
   if (!form) throw new Error('no form');
   return { live, input, form, button: () => screen.getByRole('button', { name: 'Kick' }) as HTMLButtonElement };
 }
 
-describe('parseKickDeg', () => {
+describe('parseKickDegS', () => {
   it.each([
-    ['10', 10],
+    ['100', 100],
     ['-2.5', -2.5],
     ['0', 0],
-    ['180', 180],
-    ['-180', -180],
+    ['3600', 3600],
+    ['-3600', -3600],
     [' 7 ', 7],
-  ])('reads %j as %s°', (text, deg) => {
-    expect(parseKickDeg(text)).toBe(deg);
+  ])('reads %j as %s°/s', (text, degS) => {
+    expect(parseKickDegS(text)).toBe(degS);
   });
 
-  it.each(['', '  ', 'abc', 'NaN', 'Infinity', '1e400', '180.01', '-181'])('refuses %j', (text) => {
-    expect(parseKickDeg(text)).toBeNull();
+  it.each(['', '  ', 'abc', 'NaN', 'Infinity', '1e400', '3600.01', '-3601'])('refuses %j', (text) => {
+    expect(parseKickDegS(text)).toBeNull();
   });
 });
 
 describe('DisturbControl', () => {
-  it('kicks roll by the entered angle, in radians, at the next tick of a running sim', async () => {
+  it('kicks the roll rate by the entered °/s, in rad/s, at the next tick of a running sim', async () => {
     const { live, input, button } = await renderKick();
     act(() => live().step(5));
-    expect(input.value).toBe('10');
+    expect(input.value).toBe('100');
 
     fireEvent.click(button());
-    fireEvent.change(input, { target: { value: '-2.5' } });
+    fireEvent.change(input, { target: { value: '-25' } });
     fireEvent.click(button());
 
     expect(live().events).toEqual([
-      { tick: 5, event: { kind: 'disturb', deltaRollRad: 10 * DEG, deltaRollRateRadS: 0 } },
-      { tick: 5, event: { kind: 'disturb', deltaRollRad: -2.5 * DEG, deltaRollRateRadS: 0 } },
+      { tick: 5, event: { kind: 'disturb', deltaRollRateRadS: 100 * DEG } },
+      { tick: 5, event: { kind: 'disturb', deltaRollRateRadS: -25 * DEG } },
     ]);
     act(() => live().step(1));
-    const undisturbed = runAxisScenario(rollRecovery, await createFlightCore(wasm))[5]?.rollRad ?? Number.NaN;
-    expect(live().samples[5]?.rollRad).toBeCloseTo(undisturbed + 7.5 * DEG, 12);
+    const undisturbed = runAxisScenario(rollRecovery, await createFlightCore(wasm))[5];
+    expect(live().samples[5]?.rollRad).toBe(undisturbed?.rollRad);
+    expect(live().samples[5]?.rollRateRadS).toBeCloseTo((undisturbed?.rollRateRadS ?? Number.NaN) + 75 * DEG, 12);
   });
 
-  it.each(['', '181', '-180.5', '1e400'])('never applies %j, even when the form is submitted', async (text) => {
+  it.each(['', '3601', '-3600.5', '1e400'])('never applies %j, even when the form is submitted', async (text) => {
     const { live, input, form, button } = await renderKick();
     fireEvent.change(input, { target: { value: text } });
 
     expect(button().disabled).toBe(true);
     expect(input.getAttribute('aria-invalid')).toBe('true');
-    expect(screen.getByText('Enter an angle from −180° to 180°.')).toBeTruthy();
+    expect(screen.getByText('Enter a rate from −3600°/s to 3600°/s.')).toBeTruthy();
     fireEvent.submit(form);
     expect(live().events).toEqual([]);
   });
 
-  it('accepts the angle again once it is fixed', async () => {
+  it('accepts the rate again once it is fixed', async () => {
     const { input, button } = await renderKick();
-    fireEvent.change(input, { target: { value: '200' } });
-    fireEvent.change(input, { target: { value: '180' } });
+    fireEvent.change(input, { target: { value: '4000' } });
+    fireEvent.change(input, { target: { value: '3600' } });
 
     expect(button().disabled).toBe(false);
     expect(input.getAttribute('aria-invalid')).toBe('false');
-    expect(screen.queryByText(/Enter an angle/)).toBeNull();
+    expect(screen.queryByText(/Enter a rate/)).toBeNull();
   });
 
   it('drops a kick quietly when the run ended after the last render', () => {

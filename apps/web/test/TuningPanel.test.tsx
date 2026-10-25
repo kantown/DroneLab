@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
 import { createFlightCore, type FlightCore } from '@dronelab/flight-wasm';
-import { rollRecovery } from '@dronelab/scenarios';
+import { attitudeRollRad, rollRecovery, type AxisScenario } from '@dronelab/scenarios';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -13,7 +13,12 @@ import { useAxisSim, type LiveAxisSim } from '../src/useAxisSim';
 
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
 const DEG = 180 / Math.PI;
-const { roll } = rollRecovery.flight;
+// Aligned on its first tick, so the PID runs from there.
+const scenario: AxisScenario = {
+  ...rollRecovery,
+  flight: { ...rollRecovery.flight, attitude: { ...rollRecovery.flight.attitude, alignSamples: 1 } },
+};
+const { roll } = scenario.flight;
 
 let current: LiveAxisSim | null = null;
 const live = () => {
@@ -22,8 +27,8 @@ const live = () => {
 };
 
 function Tuned({ core }: { core: FlightCore }) {
-  current = useAxisSim(rollRecovery, core).live;
-  return current && <TuningPanel live={current} defaults={rollRecovery.flight} />;
+  current = useAxisSim(scenario, core).live;
+  return current && <TuningPanel live={current} defaults={scenario.flight} />;
 }
 
 afterEach(() => {
@@ -74,14 +79,15 @@ it('applies a valid gain on Enter at the next controller tick, keeping every oth
   expect(live().events).toEqual([]);
 
   press(kp, 'Enter');
-  const flight = { ...rollRecovery.flight, roll: { ...roll, kp: 0.3 } };
+  const flight = { ...scenario.flight, roll: { ...roll, kp: 0.3 } };
   expect(live().events).toEqual([{ tick: 5, event: { kind: 'params', flight } }]);
   expect(live().params).toEqual(flight);
   expect([kp.value, kd.value]).toEqual(['0.3', '0.0365']);
 
   act(() => live().step(1));
   const tuned = live().samples[5];
-  expect(tuned?.output.rollPid.p).toBeCloseTo(0.3 * (Number(tuned?.targetRollRad) - Number(tuned?.rollRad)), 5);
+  if (!tuned) throw new Error('no sample at tick 5');
+  expect(tuned.output.rollPid.p).toBeCloseTo(0.3 * (tuned.targetRollRad - attitudeRollRad(tuned.output.attitude)), 6);
 });
 
 it('applies on leaving the field, on top of the gains applied before', async () => {
@@ -92,7 +98,7 @@ it('applies on leaving the field, on top of the gains applied before', async () 
   type(kd, '5e-2');
   fireEvent.blur(kd);
 
-  expect(live().params).toEqual({ ...rollRecovery.flight, roll: { ...roll, kp: 0.3, kd: 0.05 } });
+  expect(live().params).toEqual({ ...scenario.flight, roll: { ...roll, kp: 0.3, kd: 0.05 } });
   expect(live().events.map((e) => e.tick)).toEqual([5, 7]);
 });
 
@@ -121,7 +127,9 @@ it.each(['', '  ', 'abc', '.', '-0.1', '0x1', '1,5', '1e39', '1e999', 'Infinity'
     expect(document.getElementById(kp.getAttribute('aria-describedby') ?? '')?.textContent).toContain('Enter a number ≥ 0');
 
     act(() => live().step(1));
-    expect(live().samples[5]?.output.rollPid.p).toBeCloseTo(roll.kp * -Number(live().samples[5]?.rollRad), 5);
+    const next = live().samples[5];
+    if (!next) throw new Error('no sample at tick 5');
+    expect(next.output.rollPid.p).toBeCloseTo(roll.kp * -attitudeRollRad(next.output.attitude), 6);
   },
 );
 
@@ -186,8 +194,8 @@ it('restores the scenario gains at the next tick, and offers it only once they d
   expect(restore.disabled).toBe(false);
 
   fireEvent.click(restore);
-  expect(live().params).toEqual(rollRecovery.flight);
-  expect(live().events.at(-1)).toEqual({ tick: 5, event: { kind: 'params', flight: rollRecovery.flight } });
+  expect(live().params).toEqual(scenario.flight);
+  expect(live().events.at(-1)).toEqual({ tick: 5, event: { kind: 'params', flight: scenario.flight } });
   expect([kp.value, restore.disabled]).toEqual(['0.26', true]);
 
   type(kp, '0.5');
@@ -199,8 +207,8 @@ it('restores the scenario gains at the next tick, and offers it only once they d
 describe('keepTunedGains', () => {
   it('hands a reset nothing while the run kept the scenario gains', async () => {
     await renderRunning();
-    act(() => live().apply({ kind: 'disturb', deltaRollRad: 0.1, deltaRollRateRadS: 0 }));
-    expect(keepTunedGains(live(), rollRecovery.flight)).toEqual([]);
+    act(() => live().apply({ kind: 'disturb', deltaRollRateRadS: 0.1 }));
+    expect(keepTunedGains(live(), scenario.flight)).toEqual([]);
   });
 
   it('hands a reset nothing once the gains are back to the scenario ones', async () => {
@@ -208,7 +216,14 @@ describe('keepTunedGains', () => {
     type(kp, '0.5');
     press(kp, 'Enter');
     fireEvent.click(screen.getByRole('button', { name: 'Scenario gains' }));
-    expect(keepTunedGains(live(), rollRecovery.flight)).toEqual([]);
+    expect(keepTunedGains(live(), scenario.flight)).toEqual([]);
+  });
+
+  it('keeps retuned estimator params too', async () => {
+    await renderRunning();
+    const flight = { ...scenario.flight, attitude: { ...scenario.flight.attitude, kp: 3 } };
+    act(() => live().apply({ kind: 'params', flight }));
+    expect(keepTunedGains(live(), scenario.flight)).toEqual([{ tick: 0, event: { kind: 'params', flight } }]);
   });
 
   it('starts the reset run with the gains in effect, so a retune survives Reset', async () => {
@@ -217,10 +232,10 @@ describe('keepTunedGains', () => {
     press(kp, 'Enter');
     type(kp, '0.4');
     press(kp, 'Enter');
-    const flight = { ...rollRecovery.flight, roll: { ...roll, kp: 0.4 } };
-    expect(keepTunedGains(live(), rollRecovery.flight)).toEqual([{ tick: 0, event: { kind: 'params', flight } }]);
+    const flight = { ...scenario.flight, roll: { ...roll, kp: 0.4 } };
+    expect(keepTunedGains(live(), scenario.flight)).toEqual([{ tick: 0, event: { kind: 'params', flight } }]);
 
-    act(() => live().reset(keepTunedGains(live(), rollRecovery.flight)));
+    act(() => live().reset(keepTunedGains(live(), scenario.flight)));
     expect([live().tick, live().params, kp.value]).toEqual([0, flight, '0.4']);
   });
 });
@@ -239,13 +254,13 @@ it('drops a gain or a restore committed in the gap between the last tick and the
   const stale: LiveAxisSim = {
     ...live(),
     // Retuned, so Scenario gains is on offer.
-    params: { ...rollRecovery.flight, roll: { ...roll, kp: 0.4 } },
+    params: { ...scenario.flight, roll: { ...roll, kp: 0.4 } },
     apply: () => {
       throw new Error('the run ended at tick 5000');
     },
   };
   cleanup();
-  render(<TuningPanel live={stale} defaults={rollRecovery.flight} />);
+  render(<TuningPanel live={stale} defaults={scenario.flight} />);
   const reported = vi.spyOn(console, 'error');
 
   type(gain('kp'), '0.5');
