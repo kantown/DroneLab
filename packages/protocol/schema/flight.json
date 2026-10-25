@@ -32,7 +32,7 @@
   "enums": [
     {
       "name": "FlightMode",
-      "doc": "What the target asks of the core. One it does not know fails safe, and so far this core flies ANGLE, ALTITUDE and POSITION. Without an altitude estimate, which this core does not make yet, ALTITUDE and POSITION fly level at the hover throttle.",
+      "doc": "What the target asks of the core. One it does not know fails safe. Without an altitude estimate, which this core does not make yet, ALTITUDE, POSITION and MISSION fly level at the hover throttle.",
       "values": [
         { "name": "FLIGHT_MODE_ANGLE", "value": 0, "doc": "Roll, pitch, yaw rate and throttle as the collective." },
         {
@@ -48,7 +48,7 @@
         {
           "name": "FLIGHT_MODE_MISSION",
           "value": 3,
-          "doc": "Flies the loaded waypoints in order, facing along each leg."
+          "doc": "Flies the loaded waypoints in order and holds the last, facing along each leg; reads no target field but the throttle. Empty, it holds the position and heading the quad had when MISSION was entered or the mission emptied."
         }
       ]
     }
@@ -225,7 +225,7 @@
         {
           "name": "acceptance_radius_m",
           "type": "f32",
-          "doc": "A waypoint counts as reached within this distance, in three dimensions."
+          "doc": "A waypoint counts as reached within this distance, in three dimensions. A leg no longer than it horizontally keeps the heading held."
         }
       ]
     },
@@ -341,7 +341,7 @@
           "type": "f32",
           "doc": "What the mixer gets, in [0, 1]; 0 while the motors are stopped."
         },
-        { "name": "mission_index", "type": "u32", "doc": "The waypoint flown next." }
+        { "name": "mission_index", "type": "u32", "doc": "The waypoint flown next, the last once it is reached." }
       ]
     }
   ]

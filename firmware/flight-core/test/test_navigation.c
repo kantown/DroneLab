@@ -319,6 +319,15 @@ static void test_upside_down_any_heading_is_as_good_and_it_takes_north(void) {
     TEST_ASSERT_EQUAL_FLOAT(0.0f, update().yaw_rate_rad_s);
 }
 
+static void test_the_heading_alone_is_the_attitudes_turn(void) {
+    Quat q = mul(heading(150.0f * DEG), tilt(0.2f, -0.3f));
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 150.0f * DEG, navigation_heading(&q));
+    q = heading(-170.0f * DEG);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, -170.0f * DEG, navigation_heading(&q));
+    q = (Quat){1e-7f, 1.0f, 0.0f, 1e-7f};
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, navigation_heading(&q));
+}
+
 static void test_the_collective_compares_the_tilts_on_the_heading_axes(void) {
     target.mode = FLIGHT_MODE_ALTITUDE;
     input.attitude = heading(60.0f * DEG);
@@ -609,6 +618,7 @@ int main(void) {
     RUN_TEST(test_heading_hold_turns_the_short_way_and_within_the_limit);
     RUN_TEST(test_the_heading_is_the_attitudes_turn_whatever_its_tilt);
     RUN_TEST(test_upside_down_any_heading_is_as_good_and_it_takes_north);
+    RUN_TEST(test_the_heading_alone_is_the_attitudes_turn);
     RUN_TEST(test_the_collective_compares_the_tilts_on_the_heading_axes);
     RUN_TEST(test_altitude_takes_the_pilots_yaw_rate_and_holds_no_heading);
     RUN_TEST(test_the_first_collective_is_the_last_ticks_or_the_hover_throttle);

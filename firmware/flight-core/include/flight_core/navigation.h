@@ -63,6 +63,10 @@ typedef struct {
     float heading_target_rad;
 } NavigationCommand;
 
+/* The attitude's turn about world down, from true north clockwise seen from above, in [-pi, pi];
+   0 upside down, where any heading is as good. */
+float navigation_heading(const Quat *attitude);
+
 /* Nothing running, so the next update primes every loop. */
 void navigation_reset(NavigationState *state);
 

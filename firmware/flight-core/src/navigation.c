@@ -51,6 +51,11 @@ static Heading heading_of(const Quat *q) {
     return h;
 }
 
+float navigation_heading(const Quat *attitude) {
+    Heading h = heading_of(attitude);
+    return atan2f(h.s, h.c);
+}
+
 /* The estimate's body down, on the heading's axes. */
 static Vec3 estimate_down(const Quat *q, Heading h) {
     float north = 2.0f * (q->x * q->z + q->w * q->y);
