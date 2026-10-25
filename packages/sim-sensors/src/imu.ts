@@ -1,5 +1,6 @@
 import { STANDARD_GRAVITY_MS2, type Vec3 } from '@dronelab/physics';
 
+import { checkFinite3, checkSigma } from './checks';
 import { createRng } from './rng';
 
 export { STANDARD_GRAVITY_MS2, type Vec3 };
@@ -69,27 +70,10 @@ export const mpu6050ImuParams: ImuParams = Object.freeze({
   accelBiasMS2: ZERO,
 });
 
-// Throws naming the first offending field, prefixed with `what`. Bounded to float32 like the gains,
-// which also keeps every reading finite, so a run can always be exported.
+// Throws naming the first offending field, prefixed with `what`.
 export function checkImuParams(params: ImuParams, what = 'params') {
-  const sigmas = [
-    ['gyroSigmaRadS', params.gyroSigmaRadS],
-    ['accelSigmaMS2', params.accelSigmaMS2],
-  ] as const;
-  for (const [key, sigma] of sigmas) {
-    if (!(Number.isFinite(Math.fround(sigma)) && sigma >= 0)) {
-      throw new Error(`${what}.${key} must be >= 0 and finite as float32, got ${sigma}`);
-    }
-  }
-  const biases = [
-    ['gyroBiasRadS', params.gyroBiasRadS],
-    ['accelBiasMS2', params.accelBiasMS2],
-  ] as const;
-  for (const [key, bias] of biases) {
-    for (const axis of ['x', 'y', 'z'] as const) {
-      if (!Number.isFinite(Math.fround(bias[axis]))) {
-        throw new Error(`${what}.${key}.${axis} must be finite as float32, got ${bias[axis]}`);
-      }
-    }
-  }
+  checkSigma(params.gyroSigmaRadS, `${what}.gyroSigmaRadS`);
+  checkSigma(params.accelSigmaMS2, `${what}.accelSigmaMS2`);
+  checkFinite3(params.gyroBiasRadS, `${what}.gyroBiasRadS`);
+  checkFinite3(params.accelBiasMS2, `${what}.accelBiasMS2`);
 }
