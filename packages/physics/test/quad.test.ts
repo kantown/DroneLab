@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 
 import {
-  defaultQuadParams as params,
+  defaultQuadParams,
   hoverCommand,
   multiply,
   rotate,
@@ -16,6 +16,8 @@ import {
   type Vec3,
 } from '../src/index';
 
+// A mass other than 1 and a drag lag other than the default's, so a lost factor of m shows.
+const params: QuadParams = { ...defaultQuadParams, massKg: 1.6, dragKgS: 0.4 };
 const dtS = 0.0005;
 const zero: Vec3 = { x: 0, y: 0, z: 0 };
 const level: Quat = { w: 1, x: 0, y: 0, z: 0 };
@@ -53,7 +55,7 @@ function expectClose<T extends object>(actual: T, expected: T, digits: number) {
 }
 
 it('the default drag lag is the 3 s the estimator gains are set for', () => {
-  expect(dragLagS).toBeCloseTo(3, 9);
+  expect(defaultQuadParams.massKg / defaultQuadParams.dragKgS).toBeCloseTo(3, 9);
 });
 
 it('settled at the hover command, a level quad stays still for 10 s', () => {
