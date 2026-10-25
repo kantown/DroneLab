@@ -32,7 +32,7 @@
   "enums": [
     {
       "name": "FlightMode",
-      "doc": "What the target asks of the core. One it does not know fails safe, and so far this core flies ANGLE, ALTITUDE and POSITION.",
+      "doc": "What the target asks of the core. One it does not know fails safe, and so far this core flies ANGLE, ALTITUDE and POSITION. Without an altitude estimate, which this core does not make yet, ALTITUDE and POSITION fly level at the hover throttle.",
       "values": [
         { "name": "FLIGHT_MODE_ANGLE", "value": 0, "doc": "Roll, pitch, yaw rate and throttle as the collective." },
         {

@@ -29,7 +29,7 @@
 /* The GPS fix was taken this tick. */
 #define SENSOR_FRESH_GPS (1u << 2)
 
-/* What the target asks of the core. One it does not know fails safe, and so far this core flies ANGLE, ALTITUDE and POSITION. */
+/* What the target asks of the core. One it does not know fails safe, and so far this core flies ANGLE, ALTITUDE and POSITION. Without an altitude estimate, which this core does not make yet, ALTITUDE and POSITION fly level at the hover throttle. */
 typedef uint32_t FlightMode;
 /* Roll, pitch, yaw rate and throttle as the collective. */
 #define FLIGHT_MODE_ANGLE 0u

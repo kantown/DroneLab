@@ -24,7 +24,7 @@ export const SENSOR_FRESH_BARO = 2 ** 1;
 // The GPS fix was taken this tick.
 export const SENSOR_FRESH_GPS = 2 ** 2;
 
-// What the target asks of the core. One it does not know fails safe, and so far this core flies ANGLE, ALTITUDE and POSITION.
+// What the target asks of the core. One it does not know fails safe, and so far this core flies ANGLE, ALTITUDE and POSITION. Without an altitude estimate, which this core does not make yet, ALTITUDE and POSITION fly level at the hover throttle.
 // Roll, pitch, yaw rate and throttle as the collective.
 export const FLIGHT_MODE_ANGLE = 0;
 // Roll, pitch and yaw rate as in ANGLE; the climb rate moves the altitude the collective holds.

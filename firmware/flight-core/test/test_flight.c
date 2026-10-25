@@ -833,6 +833,27 @@ static void test_a_failsafe_tick_leaves_the_navigation_loops_as_they_were(void) 
     }
 }
 
+static void test_a_non_finite_throttle_fails_safe_in_altitude_and_position(void) {
+    const float throttles[] = {NAN, INFINITY, -INFINITY};
+    for (int m = 0; m < 2; m++) {
+        for (int i = 0; i < 3; i++) {
+            setUp();
+            ControlTarget t = navigate_up();
+            if (m == 1) t = in_mode(FLIGHT_MODE_ALTITUDE, target(0.0f, 0.0f, 0.0f, 1.0f));
+            NavigationState before = state.navigation;
+            t.throttle = throttles[i];
+            FlightOutput out = still(t);
+            TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE, out.flags);
+            assert_motors(0.0f, 0.0f, 0.0f, 0.0f, out);
+            TEST_ASSERT_EQUAL_FLOAT(before.climb.i_term, state.navigation.climb.i_term);
+            TEST_ASSERT_EQUAL_FLOAT(before.velocity_north.i_term, state.navigation.velocity_north.i_term);
+            TEST_ASSERT_EQUAL_UINT32(before.mode, state.navigation.mode);
+            TEST_ASSERT_TRUE(state.navigation.vertical_running);
+            TEST_ASSERT_TRUE(state.navigation.horizontal_running);
+        }
+    }
+}
+
 static void test_angle_clears_the_navigation_loops_so_entering_again_primes_them(void) {
     ControlTarget t = navigate_up();
     still(target(0.0f, 0.0f, 0.0f, 0.4f));
@@ -1090,6 +1111,7 @@ int main(void) {
     RUN_TEST(test_each_navigation_mode_ignores_the_target_fields_it_does_not_read);
     RUN_TEST(test_zero_throttle_stops_every_mode_and_clears_the_navigation_loops);
     RUN_TEST(test_a_failsafe_tick_leaves_the_navigation_loops_as_they_were);
+    RUN_TEST(test_a_non_finite_throttle_fails_safe_in_altitude_and_position);
     RUN_TEST(test_angle_clears_the_navigation_loops_so_entering_again_primes_them);
     RUN_TEST(test_navigation_outputs_are_finite_and_in_range_for_any_params);
     RUN_TEST(test_angle_ignores_the_target_fields_it_does_not_read);
