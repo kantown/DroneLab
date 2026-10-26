@@ -138,6 +138,9 @@ const INERT_CORE: FlightCore = {
   nedFromHome: () => null,
   layout: () => [],
   values: () => [],
+  messages: () => [],
+  schema: () => new Uint8Array(0),
+  contractHash: () => 0,
 };
 
 // A file of a few hundred bytes can ask for any amount of work, and the app steps a run

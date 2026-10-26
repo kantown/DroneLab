@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include "contract_layout.h"
+#include "contract_schema.h"
 #include "flight_core/flight.h"
 #include "flight_core/geo.h"
 
@@ -17,6 +18,9 @@ static Vec3 ned;
 
 static const uint32_t layout[] = {CONTRACT_LAYOUT};
 static const uint32_t values[] = {CONTRACT_VALUES};
+#define MESSAGE_ROW(type, size, item_size, max_items, reserved) type, size, item_size, max_items, reserved,
+static const uint32_t messages[] = {CONTRACT_MESSAGES(MESSAGE_ROW)};
+static const uint8_t schema[] = {CONTRACT_SCHEMA_BYTES};
 
 EMSCRIPTEN_KEEPALIVE const uint32_t *fc_layout(void) {
     return layout;
@@ -32,6 +36,27 @@ EMSCRIPTEN_KEEPALIVE const uint32_t *fc_values(void) {
 
 EMSCRIPTEN_KEEPALIVE uint32_t fc_values_len(void) {
     return sizeof values / sizeof values[0];
+}
+
+/* Five numbers a message, in the order of CONTRACT_MESSAGES. */
+EMSCRIPTEN_KEEPALIVE const uint32_t *fc_messages(void) {
+    return messages;
+}
+
+EMSCRIPTEN_KEEPALIVE uint32_t fc_messages_len(void) {
+    return sizeof messages / sizeof messages[0];
+}
+
+EMSCRIPTEN_KEEPALIVE const uint8_t *fc_schema(void) {
+    return schema;
+}
+
+EMSCRIPTEN_KEEPALIVE uint32_t fc_schema_len(void) {
+    return sizeof schema;
+}
+
+EMSCRIPTEN_KEEPALIVE uint32_t fc_contract_hash(void) {
+    return CONTRACT_HASH;
 }
 
 EMSCRIPTEN_KEEPALIVE SensorFrame *fc_sensors(void) {

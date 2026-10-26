@@ -24,6 +24,15 @@ export const SENSOR_FRESH_BARO = 2 ** 1;
 // The GPS fix was taken this tick.
 export const SENSOR_FRESH_GPS = 2 ** 2;
 
+// The log's origin fields hold where world NED starts, so a map can place the sim's truth.
+export const LOG_FLAG_ORIGIN = 2 ** 0;
+
+// Converted from a JSON recording, which writes -0 as 0: a replay check counts 0 and -0 as equal.
+export const LOG_FLAG_ZERO_SIGNS_LOST = 2 ** 1;
+
+// The vehicle was held at rest this tick, before its release.
+export const SIM_TRUTH_FLAG_HELD = 2 ** 0;
+
 // What the target asks of the core. One it does not know fails safe. Without an altitude estimate, ALTITUDE, POSITION and MISSION fly level at the hover throttle.
 // Roll, pitch, yaw rate and throttle as the collective.
 export const FLIGHT_MODE_ANGLE = 0;
@@ -35,8 +44,95 @@ export const FLIGHT_MODE_POSITION = 2;
 export const FLIGHT_MODE_MISSION = 3;
 export type FlightMode = typeof FLIGHT_MODE_ANGLE | typeof FLIGHT_MODE_ALTITUDE | typeof FLIGHT_MODE_POSITION | typeof FLIGHT_MODE_MISSION;
 
+// A frame's type byte. 0 is never a message, so a zeroed type byte never reads as one.
+// Reserved for M6.
+export const MESSAGE_TYPE_HEARTBEAT = 1;
+// A log's first frame, and the first of each header copy. Frozen.
+export const MESSAGE_TYPE_LOG_START = 2;
+// A chunk of the contract description the log was written under, the chunks in order after LOG_START. Frozen.
+export const MESSAGE_TYPE_SCHEMA = 3;
+// A setParams call.
+export const MESSAGE_TYPE_PARAMS = 4;
+// A reset call.
+export const MESSAGE_TYPE_RESET = 5;
+// A loadMission call, the waypoints following the head.
+export const MESSAGE_TYPE_MISSION_LOAD = 6;
+// The target every later update gets, until the next.
+export const MESSAGE_TYPE_CONTROL_TARGET = 7;
+// One update's inputs.
+export const MESSAGE_TYPE_SENSOR_FRAME = 8;
+// What that update returned.
+export const MESSAGE_TYPE_FLIGHT_OUTPUT = 9;
+// The sim's true state in a tick, for display and comparison.
+export const MESSAGE_TYPE_SIM_TRUTH = 10;
+// A scenario event in a tick, for display only.
+export const MESSAGE_TYPE_MARKER = 11;
+// Reserved.
+export const MESSAGE_TYPE_ARM = 16;
+// Reserved.
+export const MESSAGE_TYPE_DISARM = 17;
+// Reserved.
+export const MESSAGE_TYPE_PARAMETER_GET = 18;
+// Reserved.
+export const MESSAGE_TYPE_PARAMETER_SET = 19;
+// Reserved.
+export const MESSAGE_TYPE_LOG = 20;
+// Reserved.
+export const MESSAGE_TYPE_ERROR = 21;
+export type MessageType = typeof MESSAGE_TYPE_HEARTBEAT | typeof MESSAGE_TYPE_LOG_START | typeof MESSAGE_TYPE_SCHEMA | typeof MESSAGE_TYPE_PARAMS | typeof MESSAGE_TYPE_RESET | typeof MESSAGE_TYPE_MISSION_LOAD | typeof MESSAGE_TYPE_CONTROL_TARGET | typeof MESSAGE_TYPE_SENSOR_FRAME | typeof MESSAGE_TYPE_FLIGHT_OUTPUT | typeof MESSAGE_TYPE_SIM_TRUTH | typeof MESSAGE_TYPE_MARKER | typeof MESSAGE_TYPE_ARM | typeof MESSAGE_TYPE_DISARM | typeof MESSAGE_TYPE_PARAMETER_GET | typeof MESSAGE_TYPE_PARAMETER_SET | typeof MESSAGE_TYPE_LOG | typeof MESSAGE_TYPE_ERROR;
+
+// What the core that wrote a log ran on.
+export const CORE_PLATFORM_UNKNOWN = 0;
+export const CORE_PLATFORM_NATIVE = 1;
+export const CORE_PLATFORM_WASM = 2;
+export const CORE_PLATFORM_STM32 = 3;
+export type CorePlatform = typeof CORE_PLATFORM_UNKNOWN | typeof CORE_PLATFORM_NATIVE | typeof CORE_PLATFORM_WASM | typeof CORE_PLATFORM_STM32;
+
+export const LOG_SOURCE_SIM = 0;
+export const LOG_SOURCE_HIL = 1;
+export const LOG_SOURCE_FLIGHT = 2;
+export type LogSource = typeof LOG_SOURCE_SIM | typeof LOG_SOURCE_HIL | typeof LOG_SOURCE_FLIGHT;
+
+// The vehicle let go.
+export const MARKER_KIND_RELEASE = 0;
+// A push to the body rates.
+export const MARKER_KIND_KICK = 1;
+// The IMU's params changed.
+export const MARKER_KIND_IMU = 2;
+// The GPS's params changed.
+export const MARKER_KIND_GPS = 3;
+// The barometer's params changed.
+export const MARKER_KIND_BARO = 4;
+// The magnetometer's params changed.
+export const MARKER_KIND_MAG = 5;
+export type MarkerKind = typeof MARKER_KIND_RELEASE | typeof MARKER_KIND_KICK | typeof MARKER_KIND_IMU | typeof MARKER_KIND_GPS | typeof MARKER_KIND_BARO | typeof MARKER_KIND_MAG;
+
 // Waypoints a mission holds.
 export const FLIGHT_MISSION_CAPACITY = 32;
+
+// 0xF5, the first byte of every frame; never in valid UTF-8.
+export const FRAME_SYNC_FIRST = 245;
+
+// 0xC1, the second byte of every frame; never in valid UTF-8.
+export const FRAME_SYNC_SECOND = 193;
+
+// Lays out the frame header and its checksum; a frame of another version is skipped, its length untrusted.
+export const FRAME_VERSION = 1;
+
+// Bytes before the payload: the sync pair, the version, the type, a u16 payload length, a u32 sequence and a u32 timestamp in us, little-endian.
+export const FRAME_HEADER_SIZE = 14;
+
+// Bytes after the payload: the CRC-32 (zlib) of the version byte through the end of the payload.
+export const FRAME_CRC_SIZE = 4;
+
+// Bytes; keeps a parser's buffer at 1042.
+export const FRAME_MAX_PAYLOAD = 1024;
+
+// Description bytes in one SCHEMA frame: the maximum payload less the chunk's head.
+export const FRAME_SCHEMA_CHUNK_MAX = 1016;
+
+// The rules a log's frames follow; a reader refuses a newer one by number.
+export const LOG_FORMAT_VERSION = 1;
 
 export interface Vec3 {
   x: number;
@@ -71,7 +167,6 @@ export interface SensorFrame {
   // Static pressure.
   pressurePa: number;
   gps: GpsFix;
-  // SENSOR_FRESH_* bits.
   fresh: number;
 }
 
@@ -240,6 +335,82 @@ export interface FlightOutput {
   collective: number;
   // The waypoint flown next, the last once it is reached.
   missionIndex: number;
+}
+
+// A log's header. Frozen: a reader needs it before it has any description.
+export interface LogStart {
+  // LOG_FORMAT_VERSION of the writer.
+  formatVersion: number;
+  // CONTRACT_HASH of the writer: FNV-1a 32 of its description.
+  contractHash: number;
+  // First 32 bits of the SHA-256 of the core's sources and the build inputs that change its float results; 0 unknown.
+  coreId: number;
+  // The same over the core's sources alone; 0 unknown.
+  sourceId: number;
+  // Tells a copy of this log's header from another log's.
+  sessionId: number;
+  platform: CorePlatform;
+  source: LogSource;
+  // FNV-1a 32 of the scenario's canonical JSON; 0 for none.
+  scenarioHash: number;
+  // The nominal controller step.
+  controlDtS: number;
+  // Binary angle: a full turn is 2^32, so one unit is pi/2^31 rad; valid within +-2^30.
+  originLatitudeBam: number;
+  // Binary angle: a full turn is 2^32, so one unit is pi/2^31 rad.
+  originLongitudeBam: number;
+  originAltitudeM: number;
+  flags: number;
+}
+
+// The head of a SCHEMA frame; the description's bytes follow it. Frozen.
+export interface SchemaChunk {
+  // Bytes into the description.
+  offset: number;
+  // The whole description's bytes.
+  totalLength: number;
+}
+
+export interface TickInput {
+  // Goes up by one through a log, so it names one update.
+  tick: number;
+  // The dt the core was given.
+  dtS: number;
+  sensors: SensorFrame;
+}
+
+export interface TickOutput {
+  // The input's.
+  tick: number;
+  output: FlightOutput;
+}
+
+export interface MissionLoad {
+  // The waypoint to fly next.
+  current: number;
+}
+
+export interface SimTruth {
+  tick: number;
+  // World NED from the log's origin.
+  positionM: Vec3;
+  // World NED.
+  velocityMS: Vec3;
+  attitude: Quat;
+  // Body FRD.
+  bodyRateRadS: Vec3;
+  thrustFrontLeftN: number;
+  thrustFrontRightN: number;
+  thrustRearRightN: number;
+  thrustRearLeftN: number;
+  flags: number;
+}
+
+export interface Marker {
+  tick: number;
+  kind: MarkerKind;
+  // Body FRD; a kick's, zero for the other kinds.
+  deltaBodyRateRadS: Vec3;
 }
 
 // The structs as laid out in C, little-endian as in WASM and on the Cortex-M targets.
@@ -549,6 +720,130 @@ export function readFlightOutput(view: DataView, ptr: number): FlightOutput {
   };
 }
 
+export function writeLogStart(view: DataView, ptr: number, value: LogStart): void {
+  view.setUint32(ptr, value.formatVersion, true);
+  view.setUint32(ptr + 4, value.contractHash, true);
+  view.setUint32(ptr + 8, value.coreId, true);
+  view.setUint32(ptr + 12, value.sourceId, true);
+  view.setUint32(ptr + 16, value.sessionId, true);
+  view.setUint32(ptr + 20, value.platform, true);
+  view.setUint32(ptr + 24, value.source, true);
+  view.setUint32(ptr + 28, value.scenarioHash, true);
+  view.setFloat32(ptr + 32, value.controlDtS, true);
+  view.setInt32(ptr + 36, value.originLatitudeBam, true);
+  view.setInt32(ptr + 40, value.originLongitudeBam, true);
+  view.setFloat32(ptr + 44, value.originAltitudeM, true);
+  view.setUint32(ptr + 48, value.flags, true);
+}
+
+export function readLogStart(view: DataView, ptr: number): LogStart {
+  return {
+    formatVersion: view.getUint32(ptr, true),
+    contractHash: view.getUint32(ptr + 4, true),
+    coreId: view.getUint32(ptr + 8, true),
+    sourceId: view.getUint32(ptr + 12, true),
+    sessionId: view.getUint32(ptr + 16, true),
+    platform: view.getUint32(ptr + 20, true) as CorePlatform,
+    source: view.getUint32(ptr + 24, true) as LogSource,
+    scenarioHash: view.getUint32(ptr + 28, true),
+    controlDtS: view.getFloat32(ptr + 32, true),
+    originLatitudeBam: view.getInt32(ptr + 36, true),
+    originLongitudeBam: view.getInt32(ptr + 40, true),
+    originAltitudeM: view.getFloat32(ptr + 44, true),
+    flags: view.getUint32(ptr + 48, true),
+  };
+}
+
+export function writeSchemaChunk(view: DataView, ptr: number, value: SchemaChunk): void {
+  view.setUint32(ptr, value.offset, true);
+  view.setUint32(ptr + 4, value.totalLength, true);
+}
+
+export function readSchemaChunk(view: DataView, ptr: number): SchemaChunk {
+  return {
+    offset: view.getUint32(ptr, true),
+    totalLength: view.getUint32(ptr + 4, true),
+  };
+}
+
+export function writeTickInput(view: DataView, ptr: number, value: TickInput): void {
+  view.setUint32(ptr, value.tick, true);
+  view.setFloat32(ptr + 4, value.dtS, true);
+  writeSensorFrame(view, ptr + 8, value.sensors);
+}
+
+export function readTickInput(view: DataView, ptr: number): TickInput {
+  return {
+    tick: view.getUint32(ptr, true),
+    dtS: view.getFloat32(ptr + 4, true),
+    sensors: readSensorFrame(view, ptr + 8),
+  };
+}
+
+export function writeTickOutput(view: DataView, ptr: number, value: TickOutput): void {
+  view.setUint32(ptr, value.tick, true);
+  writeFlightOutput(view, ptr + 4, value.output);
+}
+
+export function readTickOutput(view: DataView, ptr: number): TickOutput {
+  return {
+    tick: view.getUint32(ptr, true),
+    output: readFlightOutput(view, ptr + 4),
+  };
+}
+
+export function writeMissionLoad(view: DataView, ptr: number, value: MissionLoad): void {
+  view.setUint32(ptr, value.current, true);
+}
+
+export function readMissionLoad(view: DataView, ptr: number): MissionLoad {
+  return {
+    current: view.getUint32(ptr, true),
+  };
+}
+
+export function writeSimTruth(view: DataView, ptr: number, value: SimTruth): void {
+  view.setUint32(ptr, value.tick, true);
+  writeVec3(view, ptr + 4, value.positionM);
+  writeVec3(view, ptr + 16, value.velocityMS);
+  writeQuat(view, ptr + 28, value.attitude);
+  writeVec3(view, ptr + 44, value.bodyRateRadS);
+  view.setFloat32(ptr + 56, value.thrustFrontLeftN, true);
+  view.setFloat32(ptr + 60, value.thrustFrontRightN, true);
+  view.setFloat32(ptr + 64, value.thrustRearRightN, true);
+  view.setFloat32(ptr + 68, value.thrustRearLeftN, true);
+  view.setUint32(ptr + 72, value.flags, true);
+}
+
+export function readSimTruth(view: DataView, ptr: number): SimTruth {
+  return {
+    tick: view.getUint32(ptr, true),
+    positionM: readVec3(view, ptr + 4),
+    velocityMS: readVec3(view, ptr + 16),
+    attitude: readQuat(view, ptr + 28),
+    bodyRateRadS: readVec3(view, ptr + 44),
+    thrustFrontLeftN: view.getFloat32(ptr + 56, true),
+    thrustFrontRightN: view.getFloat32(ptr + 60, true),
+    thrustRearRightN: view.getFloat32(ptr + 64, true),
+    thrustRearLeftN: view.getFloat32(ptr + 68, true),
+    flags: view.getUint32(ptr + 72, true),
+  };
+}
+
+export function writeMarker(view: DataView, ptr: number, value: Marker): void {
+  view.setUint32(ptr, value.tick, true);
+  view.setUint32(ptr + 4, value.kind, true);
+  writeVec3(view, ptr + 8, value.deltaBodyRateRadS);
+}
+
+export function readMarker(view: DataView, ptr: number): Marker {
+  return {
+    tick: view.getUint32(ptr, true),
+    kind: view.getUint32(ptr + 4, true) as MarkerKind,
+    deltaBodyRateRadS: readVec3(view, ptr + 8),
+  };
+}
+
 // sizeof each struct in C, for arrays of one laid out back to back.
 export const STRUCT_SIZE = {
   Vec3: 12,
@@ -564,6 +859,13 @@ export const STRUCT_SIZE = {
   Waypoint: 12,
   FlightParams: 240,
   FlightOutput: 184,
+  LogStart: 52,
+  SchemaChunk: 8,
+  TickInput: 72,
+  TickOutput: 188,
+  MissionLoad: 4,
+  SimTruth: 76,
+  Marker: 20,
 } as const;
 
 // sizeof each struct, then the offset of each of its scalar fields, nested ones depth first:
@@ -596,6 +898,20 @@ export function layoutTable(): number[] {
     240, 0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64, 68, 72, 76, 80, 84, 88, 92, 96, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144, 148, 152, 156, 160, 164, 168, 172, 176, 180, 184, 188, 192, 196, 200, 204, 208, 212, 216, 220, 224, 228, 232, 236,
     // FlightOutput
     184, 0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64, 68, 72, 76, 80, 84, 88, 92, 96, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144, 148, 152, 156, 160, 164, 168, 172, 176, 180,
+    // LogStart
+    52, 0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48,
+    // SchemaChunk
+    8, 0, 4,
+    // TickInput
+    72, 0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64, 68,
+    // TickOutput
+    188, 0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64, 68, 72, 76, 80, 84, 88, 92, 96, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144, 148, 152, 156, 160, 164, 168, 172, 176, 180, 184,
+    // MissionLoad
+    4, 0,
+    // SimTruth
+    76, 0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64, 68, 72,
+    // Marker
+    20, 0, 4, 8, 12, 16,
   ];
 }
 
@@ -611,10 +927,128 @@ export function valuesTable(): number[] {
     SENSOR_FRESH_MAG,
     SENSOR_FRESH_BARO,
     SENSOR_FRESH_GPS,
+    LOG_FLAG_ORIGIN,
+    LOG_FLAG_ZERO_SIGNS_LOST,
+    SIM_TRUTH_FLAG_HELD,
     FLIGHT_MODE_ANGLE,
     FLIGHT_MODE_ALTITUDE,
     FLIGHT_MODE_POSITION,
     FLIGHT_MODE_MISSION,
+    MESSAGE_TYPE_HEARTBEAT,
+    MESSAGE_TYPE_LOG_START,
+    MESSAGE_TYPE_SCHEMA,
+    MESSAGE_TYPE_PARAMS,
+    MESSAGE_TYPE_RESET,
+    MESSAGE_TYPE_MISSION_LOAD,
+    MESSAGE_TYPE_CONTROL_TARGET,
+    MESSAGE_TYPE_SENSOR_FRAME,
+    MESSAGE_TYPE_FLIGHT_OUTPUT,
+    MESSAGE_TYPE_SIM_TRUTH,
+    MESSAGE_TYPE_MARKER,
+    MESSAGE_TYPE_ARM,
+    MESSAGE_TYPE_DISARM,
+    MESSAGE_TYPE_PARAMETER_GET,
+    MESSAGE_TYPE_PARAMETER_SET,
+    MESSAGE_TYPE_LOG,
+    MESSAGE_TYPE_ERROR,
+    CORE_PLATFORM_UNKNOWN,
+    CORE_PLATFORM_NATIVE,
+    CORE_PLATFORM_WASM,
+    CORE_PLATFORM_STM32,
+    LOG_SOURCE_SIM,
+    LOG_SOURCE_HIL,
+    LOG_SOURCE_FLIGHT,
+    MARKER_KIND_RELEASE,
+    MARKER_KIND_KICK,
+    MARKER_KIND_IMU,
+    MARKER_KIND_GPS,
+    MARKER_KIND_BARO,
+    MARKER_KIND_MAG,
     FLIGHT_MISSION_CAPACITY,
+    FRAME_SYNC_FIRST,
+    FRAME_SYNC_SECOND,
+    FRAME_VERSION,
+    FRAME_HEADER_SIZE,
+    FRAME_CRC_SIZE,
+    FRAME_MAX_PAYLOAD,
+    FRAME_SCHEMA_CHUNK_MAX,
+    LOG_FORMAT_VERSION,
   ];
 }
+
+// Each struct's codec by name, for a table that names a payload's struct.
+export const STRUCT_CODECS = {
+  Vec3: { write: writeVec3, read: readVec3 },
+  Quat: { write: writeQuat, read: readQuat },
+  GpsFix: { write: writeGpsFix, read: readGpsFix },
+  SensorFrame: { write: writeSensorFrame, read: readSensorFrame },
+  PidParams: { write: writePidParams, read: readPidParams },
+  EstimatorParams: { write: writeEstimatorParams, read: readEstimatorParams },
+  PositionParams: { write: writePositionParams, read: readPositionParams },
+  NavigationParams: { write: writeNavigationParams, read: readNavigationParams },
+  PidOutput: { write: writePidOutput, read: readPidOutput },
+  ControlTarget: { write: writeControlTarget, read: readControlTarget },
+  Waypoint: { write: writeWaypoint, read: readWaypoint },
+  FlightParams: { write: writeFlightParams, read: readFlightParams },
+  FlightOutput: { write: writeFlightOutput, read: readFlightOutput },
+  LogStart: { write: writeLogStart, read: readLogStart },
+  SchemaChunk: { write: writeSchemaChunk, read: readSchemaChunk },
+  TickInput: { write: writeTickInput, read: readTickInput },
+  TickOutput: { write: writeTickOutput, read: readTickOutput },
+  MissionLoad: { write: writeMissionLoad, read: readMissionLoad },
+  SimTruth: { write: writeSimTruth, read: readSimTruth },
+  Marker: { write: writeMarker, read: readMarker },
+};
+
+// A row of the message table: the payload's struct, then up to maxItems items, each a struct or one
+// byte (u8). A reserved type has no codec.
+export interface MessageLayout {
+  type: number;
+  name: string;
+  payload: string | null;
+  size: number;
+  item: string | null;
+  itemSize: number;
+  maxItems: number;
+  reserved: boolean;
+}
+
+// In schema order, the order of CONTRACT_MESSAGES in firmware/flight-core/include/flight_core/contract.h.
+export const MESSAGES: readonly MessageLayout[] = [
+  { type: MESSAGE_TYPE_HEARTBEAT, name: 'MESSAGE_TYPE_HEARTBEAT', payload: null, size: 0, item: null, itemSize: 0, maxItems: 0, reserved: true },
+  { type: MESSAGE_TYPE_LOG_START, name: 'MESSAGE_TYPE_LOG_START', payload: 'LogStart', size: 52, item: null, itemSize: 0, maxItems: 0, reserved: false },
+  { type: MESSAGE_TYPE_SCHEMA, name: 'MESSAGE_TYPE_SCHEMA', payload: 'SchemaChunk', size: 8, item: 'u8', itemSize: 1, maxItems: 1016, reserved: false },
+  { type: MESSAGE_TYPE_PARAMS, name: 'MESSAGE_TYPE_PARAMS', payload: 'FlightParams', size: 240, item: null, itemSize: 0, maxItems: 0, reserved: false },
+  { type: MESSAGE_TYPE_RESET, name: 'MESSAGE_TYPE_RESET', payload: null, size: 0, item: null, itemSize: 0, maxItems: 0, reserved: false },
+  { type: MESSAGE_TYPE_MISSION_LOAD, name: 'MESSAGE_TYPE_MISSION_LOAD', payload: 'MissionLoad', size: 4, item: 'Waypoint', itemSize: 12, maxItems: 32, reserved: false },
+  { type: MESSAGE_TYPE_CONTROL_TARGET, name: 'MESSAGE_TYPE_CONTROL_TARGET', payload: 'ControlTarget', size: 40, item: null, itemSize: 0, maxItems: 0, reserved: false },
+  { type: MESSAGE_TYPE_SENSOR_FRAME, name: 'MESSAGE_TYPE_SENSOR_FRAME', payload: 'TickInput', size: 72, item: null, itemSize: 0, maxItems: 0, reserved: false },
+  { type: MESSAGE_TYPE_FLIGHT_OUTPUT, name: 'MESSAGE_TYPE_FLIGHT_OUTPUT', payload: 'TickOutput', size: 188, item: null, itemSize: 0, maxItems: 0, reserved: false },
+  { type: MESSAGE_TYPE_SIM_TRUTH, name: 'MESSAGE_TYPE_SIM_TRUTH', payload: 'SimTruth', size: 76, item: null, itemSize: 0, maxItems: 0, reserved: false },
+  { type: MESSAGE_TYPE_MARKER, name: 'MESSAGE_TYPE_MARKER', payload: 'Marker', size: 20, item: null, itemSize: 0, maxItems: 0, reserved: false },
+  { type: MESSAGE_TYPE_ARM, name: 'MESSAGE_TYPE_ARM', payload: null, size: 0, item: null, itemSize: 0, maxItems: 0, reserved: true },
+  { type: MESSAGE_TYPE_DISARM, name: 'MESSAGE_TYPE_DISARM', payload: null, size: 0, item: null, itemSize: 0, maxItems: 0, reserved: true },
+  { type: MESSAGE_TYPE_PARAMETER_GET, name: 'MESSAGE_TYPE_PARAMETER_GET', payload: null, size: 0, item: null, itemSize: 0, maxItems: 0, reserved: true },
+  { type: MESSAGE_TYPE_PARAMETER_SET, name: 'MESSAGE_TYPE_PARAMETER_SET', payload: null, size: 0, item: null, itemSize: 0, maxItems: 0, reserved: true },
+  { type: MESSAGE_TYPE_LOG, name: 'MESSAGE_TYPE_LOG', payload: null, size: 0, item: null, itemSize: 0, maxItems: 0, reserved: true },
+  { type: MESSAGE_TYPE_ERROR, name: 'MESSAGE_TYPE_ERROR', payload: null, size: 0, item: null, itemSize: 0, maxItems: 0, reserved: true },
+];
+
+// What encodeMessage takes and decodeMessage gives.
+export type Message =
+  | { type: typeof MESSAGE_TYPE_LOG_START; payload: LogStart }
+  | { type: typeof MESSAGE_TYPE_SCHEMA; payload: SchemaChunk; items: Uint8Array }
+  | { type: typeof MESSAGE_TYPE_PARAMS; payload: FlightParams }
+  | { type: typeof MESSAGE_TYPE_RESET }
+  | { type: typeof MESSAGE_TYPE_MISSION_LOAD; payload: MissionLoad; items: Waypoint[] }
+  | { type: typeof MESSAGE_TYPE_CONTROL_TARGET; payload: ControlTarget }
+  | { type: typeof MESSAGE_TYPE_SENSOR_FRAME; payload: TickInput }
+  | { type: typeof MESSAGE_TYPE_FLIGHT_OUTPUT; payload: TickOutput }
+  | { type: typeof MESSAGE_TYPE_SIM_TRUTH; payload: SimTruth }
+  | { type: typeof MESSAGE_TYPE_MARKER; payload: Marker };
+
+// The contract's description as a log carries it: compact JSON without doc strings.
+export const CONTRACT_SCHEMA = "{\"constants\":{\"FLIGHT_MISSION_CAPACITY\":32,\"FRAME_SYNC_FIRST\":245,\"FRAME_SYNC_SECOND\":193,\"FRAME_VERSION\":1,\"FRAME_HEADER_SIZE\":14,\"FRAME_CRC_SIZE\":4,\"FRAME_MAX_PAYLOAD\":1024,\"FRAME_SCHEMA_CHUNK_MAX\":1016,\"LOG_FORMAT_VERSION\":1},\"enums\":{\"FlightMode\":{\"FLIGHT_MODE_ANGLE\":0,\"FLIGHT_MODE_ALTITUDE\":1,\"FLIGHT_MODE_POSITION\":2,\"FLIGHT_MODE_MISSION\":3},\"MessageType\":{\"MESSAGE_TYPE_HEARTBEAT\":1,\"MESSAGE_TYPE_LOG_START\":2,\"MESSAGE_TYPE_SCHEMA\":3,\"MESSAGE_TYPE_PARAMS\":4,\"MESSAGE_TYPE_RESET\":5,\"MESSAGE_TYPE_MISSION_LOAD\":6,\"MESSAGE_TYPE_CONTROL_TARGET\":7,\"MESSAGE_TYPE_SENSOR_FRAME\":8,\"MESSAGE_TYPE_FLIGHT_OUTPUT\":9,\"MESSAGE_TYPE_SIM_TRUTH\":10,\"MESSAGE_TYPE_MARKER\":11,\"MESSAGE_TYPE_ARM\":16,\"MESSAGE_TYPE_DISARM\":17,\"MESSAGE_TYPE_PARAMETER_GET\":18,\"MESSAGE_TYPE_PARAMETER_SET\":19,\"MESSAGE_TYPE_LOG\":20,\"MESSAGE_TYPE_ERROR\":21},\"CorePlatform\":{\"CORE_PLATFORM_UNKNOWN\":0,\"CORE_PLATFORM_NATIVE\":1,\"CORE_PLATFORM_WASM\":2,\"CORE_PLATFORM_STM32\":3},\"LogSource\":{\"LOG_SOURCE_SIM\":0,\"LOG_SOURCE_HIL\":1,\"LOG_SOURCE_FLIGHT\":2},\"MarkerKind\":{\"MARKER_KIND_RELEASE\":0,\"MARKER_KIND_KICK\":1,\"MARKER_KIND_IMU\":2,\"MARKER_KIND_GPS\":3,\"MARKER_KIND_BARO\":4,\"MARKER_KIND_MAG\":5}},\"flagSets\":{\"FlightFlags\":{\"FLIGHT_FLAG_FAILSAFE\":0,\"FLIGHT_FLAG_UNALIGNED\":1,\"FLIGHT_FLAG_NO_HEADING\":2,\"FLIGHT_FLAG_NO_ALTITUDE\":3,\"FLIGHT_FLAG_NO_POSITION\":4},\"SensorFresh\":{\"SENSOR_FRESH_MAG\":0,\"SENSOR_FRESH_BARO\":1,\"SENSOR_FRESH_GPS\":2},\"LogFlags\":{\"LOG_FLAG_ORIGIN\":0,\"LOG_FLAG_ZERO_SIGNS_LOST\":1},\"SimTruthFlags\":{\"SIM_TRUTH_FLAG_HELD\":0}},\"structs\":{\"Vec3\":{\"size\":12,\"fields\":[[\"x\",\"f32\",0],[\"y\",\"f32\",4],[\"z\",\"f32\",8]]},\"Quat\":{\"size\":16,\"fields\":[[\"w\",\"f32\",0],[\"x\",\"f32\",4],[\"y\",\"f32\",8],[\"z\",\"f32\",12]]},\"GpsFix\":{\"size\":20,\"fields\":[[\"latitude_bam\",\"i32\",0],[\"longitude_bam\",\"i32\",4],[\"velocity_m_s\",\"Vec3\",8]]},\"SensorFrame\":{\"size\":64,\"fields\":[[\"gyro_rad_s\",\"Vec3\",0],[\"accel_m_s2\",\"Vec3\",12],[\"mag_ut\",\"Vec3\",24],[\"pressure_pa\",\"f32\",36],[\"gps\",\"GpsFix\",40],[\"fresh\",\"u32\",60,\"SensorFresh\"]]},\"PidParams\":{\"size\":20,\"fields\":[[\"kp\",\"f32\",0],[\"ki\",\"f32\",4],[\"kd\",\"f32\",8],[\"i_limit\",\"f32\",12],[\"out_limit\",\"f32\",16]]},\"EstimatorParams\":{\"size\":60,\"fields\":[[\"kp\",\"f32\",0],[\"ki\",\"f32\",4],[\"bias_limit_rad_s\",\"f32\",8],[\"align_samples\",\"u32\",12],[\"align_accel_spread_m_s2\",\"f32\",16],[\"align_gyro_spread_rad_s\",\"f32\",20],[\"align_timeout_s\",\"f32\",24],[\"mag_kp\",\"f32\",28],[\"mag_min_horizontal_ut\",\"f32\",32],[\"declination_rad\",\"f32\",36],[\"mag_offset_ut\",\"Vec3\",40],[\"mag_timeout_s\",\"f32\",52],[\"compensated_kp\",\"f32\",56]]},\"PositionParams\":{\"size\":20,\"fields\":[[\"horizontal_tau_s\",\"f32\",0],[\"vertical_tau_s\",\"f32\",4],[\"gps_timeout_s\",\"f32\",8],[\"baro_timeout_s\",\"f32\",12],[\"acceleration_cutoff_hz\",\"f32\",16]]},\"NavigationParams\":{\"size\":88,\"fields\":[[\"position_kp\",\"f32\",0],[\"velocity\",\"PidParams\",4],[\"altitude_kp\",\"f32\",24],[\"climb\",\"PidParams\",28],[\"hover_throttle\",\"f32\",48],[\"min_collective\",\"f32\",52],[\"max_speed_m_s\",\"f32\",56],[\"max_climb_m_s\",\"f32\",60],[\"max_descent_m_s\",\"f32\",64],[\"max_descent_acceleration_m_s2\",\"f32\",68],[\"max_tilt_rad\",\"f32\",72],[\"heading_kp\",\"f32\",76],[\"max_yaw_rate_rad_s\",\"f32\",80],[\"acceptance_radius_m\",\"f32\",84]]},\"PidOutput\":{\"size\":16,\"fields\":[[\"p\",\"f32\",0],[\"i\",\"f32\",4],[\"d\",\"f32\",8],[\"out\",\"f32\",12]]},\"ControlTarget\":{\"size\":40,\"fields\":[[\"roll_rad\",\"f32\",0],[\"pitch_rad\",\"f32\",4],[\"yaw_rate_rad_s\",\"f32\",8],[\"throttle\",\"f32\",12],[\"mode\",\"u32\",16,\"FlightMode\"],[\"climb_rate_m_s\",\"f32\",20],[\"latitude_bam\",\"i32\",24],[\"longitude_bam\",\"i32\",28],[\"altitude_m\",\"f32\",32],[\"heading_rad\",\"f32\",36]]},\"Waypoint\":{\"size\":12,\"fields\":[[\"latitude_bam\",\"i32\",0],[\"longitude_bam\",\"i32\",4],[\"altitude_m\",\"f32\",8]]},\"FlightParams\":{\"size\":240,\"fields\":[[\"angle_kp\",\"f32\",0],[\"tilt_rate_limit_rad_s\",\"f32\",4],[\"roll_rate\",\"PidParams\",8],[\"pitch_rate\",\"PidParams\",28],[\"yaw_rate\",\"PidParams\",48],[\"d_cutoff_hz\",\"f32\",68],[\"attitude\",\"EstimatorParams\",72],[\"position\",\"PositionParams\",132],[\"navigation\",\"NavigationParams\",152]]},\"FlightOutput\":{\"size\":184,\"fields\":[[\"motor_front_left\",\"f32\",0],[\"motor_front_right\",\"f32\",4],[\"motor_rear_right\",\"f32\",8],[\"motor_rear_left\",\"f32\",12],[\"rate_setpoint_rad_s\",\"Vec3\",16],[\"roll_rate_pid\",\"PidOutput\",28],[\"pitch_rate_pid\",\"PidOutput\",44],[\"yaw_rate_pid\",\"PidOutput\",60],[\"flags\",\"u32\",76,\"FlightFlags\"],[\"attitude\",\"Quat\",80],[\"gyro_bias_rad_s\",\"Vec3\",96],[\"position_m\",\"Vec3\",108],[\"velocity_m_s\",\"Vec3\",120],[\"home_latitude_bam\",\"i32\",132],[\"home_longitude_bam\",\"i32\",136],[\"velocity_setpoint_m_s\",\"Vec3\",140],[\"acceleration_setpoint_m_s2\",\"Vec3\",152],[\"tilt_target_roll_rad\",\"f32\",164],[\"tilt_target_pitch_rad\",\"f32\",168],[\"heading_target_rad\",\"f32\",172],[\"collective\",\"f32\",176],[\"mission_index\",\"u32\",180]]},\"LogStart\":{\"size\":52,\"fields\":[[\"format_version\",\"u32\",0],[\"contract_hash\",\"u32\",4],[\"core_id\",\"u32\",8],[\"source_id\",\"u32\",12],[\"session_id\",\"u32\",16],[\"platform\",\"u32\",20,\"CorePlatform\"],[\"source\",\"u32\",24,\"LogSource\"],[\"scenario_hash\",\"u32\",28],[\"control_dt_s\",\"f32\",32],[\"origin_latitude_bam\",\"i32\",36],[\"origin_longitude_bam\",\"i32\",40],[\"origin_altitude_m\",\"f32\",44],[\"flags\",\"u32\",48,\"LogFlags\"]]},\"SchemaChunk\":{\"size\":8,\"fields\":[[\"offset\",\"u32\",0],[\"total_length\",\"u32\",4]]},\"TickInput\":{\"size\":72,\"fields\":[[\"tick\",\"u32\",0],[\"dt_s\",\"f32\",4],[\"sensors\",\"SensorFrame\",8]]},\"TickOutput\":{\"size\":188,\"fields\":[[\"tick\",\"u32\",0],[\"output\",\"FlightOutput\",4]]},\"MissionLoad\":{\"size\":4,\"fields\":[[\"current\",\"u32\",0]]},\"SimTruth\":{\"size\":76,\"fields\":[[\"tick\",\"u32\",0],[\"position_m\",\"Vec3\",4],[\"velocity_m_s\",\"Vec3\",16],[\"attitude\",\"Quat\",28],[\"body_rate_rad_s\",\"Vec3\",44],[\"thrust_front_left_n\",\"f32\",56],[\"thrust_front_right_n\",\"f32\",60],[\"thrust_rear_right_n\",\"f32\",64],[\"thrust_rear_left_n\",\"f32\",68],[\"flags\",\"u32\",72,\"SimTruthFlags\"]]},\"Marker\":{\"size\":20,\"fields\":[[\"tick\",\"u32\",0],[\"kind\",\"u32\",4,\"MarkerKind\"],[\"delta_body_rate_rad_s\",\"Vec3\",8]]}},\"messages\":{\"MESSAGE_TYPE_HEARTBEAT\":{\"id\":1,\"reserved\":true},\"MESSAGE_TYPE_LOG_START\":{\"id\":2,\"payload\":\"LogStart\",\"size\":52},\"MESSAGE_TYPE_SCHEMA\":{\"id\":3,\"payload\":\"SchemaChunk\",\"size\":8,\"item\":\"u8\",\"itemSize\":1,\"maxItems\":1016},\"MESSAGE_TYPE_PARAMS\":{\"id\":4,\"payload\":\"FlightParams\",\"size\":240},\"MESSAGE_TYPE_RESET\":{\"id\":5,\"size\":0},\"MESSAGE_TYPE_MISSION_LOAD\":{\"id\":6,\"payload\":\"MissionLoad\",\"size\":4,\"item\":\"Waypoint\",\"itemSize\":12,\"maxItems\":32},\"MESSAGE_TYPE_CONTROL_TARGET\":{\"id\":7,\"payload\":\"ControlTarget\",\"size\":40},\"MESSAGE_TYPE_SENSOR_FRAME\":{\"id\":8,\"payload\":\"TickInput\",\"size\":72},\"MESSAGE_TYPE_FLIGHT_OUTPUT\":{\"id\":9,\"payload\":\"TickOutput\",\"size\":188},\"MESSAGE_TYPE_SIM_TRUTH\":{\"id\":10,\"payload\":\"SimTruth\",\"size\":76},\"MESSAGE_TYPE_MARKER\":{\"id\":11,\"payload\":\"Marker\",\"size\":20},\"MESSAGE_TYPE_ARM\":{\"id\":16,\"reserved\":true},\"MESSAGE_TYPE_DISARM\":{\"id\":17,\"reserved\":true},\"MESSAGE_TYPE_PARAMETER_GET\":{\"id\":18,\"reserved\":true},\"MESSAGE_TYPE_PARAMETER_SET\":{\"id\":19,\"reserved\":true},\"MESSAGE_TYPE_LOG\":{\"id\":20,\"reserved\":true},\"MESSAGE_TYPE_ERROR\":{\"id\":21,\"reserved\":true}}}";
+
+// FNV-1a 32 of the bytes of CONTRACT_SCHEMA.
+export const CONTRACT_HASH = 0x715fe056;

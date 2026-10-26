@@ -220,7 +220,119 @@
     offsetof(FlightOutput, tilt_target_pitch_rad), \
     offsetof(FlightOutput, heading_target_rad), \
     offsetof(FlightOutput, collective), \
-    offsetof(FlightOutput, mission_index)
+    offsetof(FlightOutput, mission_index), \
+    sizeof(LogStart), \
+    offsetof(LogStart, format_version), \
+    offsetof(LogStart, contract_hash), \
+    offsetof(LogStart, core_id), \
+    offsetof(LogStart, source_id), \
+    offsetof(LogStart, session_id), \
+    offsetof(LogStart, platform), \
+    offsetof(LogStart, source), \
+    offsetof(LogStart, scenario_hash), \
+    offsetof(LogStart, control_dt_s), \
+    offsetof(LogStart, origin_latitude_bam), \
+    offsetof(LogStart, origin_longitude_bam), \
+    offsetof(LogStart, origin_altitude_m), \
+    offsetof(LogStart, flags), \
+    sizeof(SchemaChunk), \
+    offsetof(SchemaChunk, offset), \
+    offsetof(SchemaChunk, total_length), \
+    sizeof(TickInput), \
+    offsetof(TickInput, tick), \
+    offsetof(TickInput, dt_s), \
+    offsetof(TickInput, sensors.gyro_rad_s.x), \
+    offsetof(TickInput, sensors.gyro_rad_s.y), \
+    offsetof(TickInput, sensors.gyro_rad_s.z), \
+    offsetof(TickInput, sensors.accel_m_s2.x), \
+    offsetof(TickInput, sensors.accel_m_s2.y), \
+    offsetof(TickInput, sensors.accel_m_s2.z), \
+    offsetof(TickInput, sensors.mag_ut.x), \
+    offsetof(TickInput, sensors.mag_ut.y), \
+    offsetof(TickInput, sensors.mag_ut.z), \
+    offsetof(TickInput, sensors.pressure_pa), \
+    offsetof(TickInput, sensors.gps.latitude_bam), \
+    offsetof(TickInput, sensors.gps.longitude_bam), \
+    offsetof(TickInput, sensors.gps.velocity_m_s.x), \
+    offsetof(TickInput, sensors.gps.velocity_m_s.y), \
+    offsetof(TickInput, sensors.gps.velocity_m_s.z), \
+    offsetof(TickInput, sensors.fresh), \
+    sizeof(TickOutput), \
+    offsetof(TickOutput, tick), \
+    offsetof(TickOutput, output.motor_front_left), \
+    offsetof(TickOutput, output.motor_front_right), \
+    offsetof(TickOutput, output.motor_rear_right), \
+    offsetof(TickOutput, output.motor_rear_left), \
+    offsetof(TickOutput, output.rate_setpoint_rad_s.x), \
+    offsetof(TickOutput, output.rate_setpoint_rad_s.y), \
+    offsetof(TickOutput, output.rate_setpoint_rad_s.z), \
+    offsetof(TickOutput, output.roll_rate_pid.p), \
+    offsetof(TickOutput, output.roll_rate_pid.i), \
+    offsetof(TickOutput, output.roll_rate_pid.d), \
+    offsetof(TickOutput, output.roll_rate_pid.out), \
+    offsetof(TickOutput, output.pitch_rate_pid.p), \
+    offsetof(TickOutput, output.pitch_rate_pid.i), \
+    offsetof(TickOutput, output.pitch_rate_pid.d), \
+    offsetof(TickOutput, output.pitch_rate_pid.out), \
+    offsetof(TickOutput, output.yaw_rate_pid.p), \
+    offsetof(TickOutput, output.yaw_rate_pid.i), \
+    offsetof(TickOutput, output.yaw_rate_pid.d), \
+    offsetof(TickOutput, output.yaw_rate_pid.out), \
+    offsetof(TickOutput, output.flags), \
+    offsetof(TickOutput, output.attitude.w), \
+    offsetof(TickOutput, output.attitude.x), \
+    offsetof(TickOutput, output.attitude.y), \
+    offsetof(TickOutput, output.attitude.z), \
+    offsetof(TickOutput, output.gyro_bias_rad_s.x), \
+    offsetof(TickOutput, output.gyro_bias_rad_s.y), \
+    offsetof(TickOutput, output.gyro_bias_rad_s.z), \
+    offsetof(TickOutput, output.position_m.x), \
+    offsetof(TickOutput, output.position_m.y), \
+    offsetof(TickOutput, output.position_m.z), \
+    offsetof(TickOutput, output.velocity_m_s.x), \
+    offsetof(TickOutput, output.velocity_m_s.y), \
+    offsetof(TickOutput, output.velocity_m_s.z), \
+    offsetof(TickOutput, output.home_latitude_bam), \
+    offsetof(TickOutput, output.home_longitude_bam), \
+    offsetof(TickOutput, output.velocity_setpoint_m_s.x), \
+    offsetof(TickOutput, output.velocity_setpoint_m_s.y), \
+    offsetof(TickOutput, output.velocity_setpoint_m_s.z), \
+    offsetof(TickOutput, output.acceleration_setpoint_m_s2.x), \
+    offsetof(TickOutput, output.acceleration_setpoint_m_s2.y), \
+    offsetof(TickOutput, output.acceleration_setpoint_m_s2.z), \
+    offsetof(TickOutput, output.tilt_target_roll_rad), \
+    offsetof(TickOutput, output.tilt_target_pitch_rad), \
+    offsetof(TickOutput, output.heading_target_rad), \
+    offsetof(TickOutput, output.collective), \
+    offsetof(TickOutput, output.mission_index), \
+    sizeof(MissionLoad), \
+    offsetof(MissionLoad, current), \
+    sizeof(SimTruth), \
+    offsetof(SimTruth, tick), \
+    offsetof(SimTruth, position_m.x), \
+    offsetof(SimTruth, position_m.y), \
+    offsetof(SimTruth, position_m.z), \
+    offsetof(SimTruth, velocity_m_s.x), \
+    offsetof(SimTruth, velocity_m_s.y), \
+    offsetof(SimTruth, velocity_m_s.z), \
+    offsetof(SimTruth, attitude.w), \
+    offsetof(SimTruth, attitude.x), \
+    offsetof(SimTruth, attitude.y), \
+    offsetof(SimTruth, attitude.z), \
+    offsetof(SimTruth, body_rate_rad_s.x), \
+    offsetof(SimTruth, body_rate_rad_s.y), \
+    offsetof(SimTruth, body_rate_rad_s.z), \
+    offsetof(SimTruth, thrust_front_left_n), \
+    offsetof(SimTruth, thrust_front_right_n), \
+    offsetof(SimTruth, thrust_rear_right_n), \
+    offsetof(SimTruth, thrust_rear_left_n), \
+    offsetof(SimTruth, flags), \
+    sizeof(Marker), \
+    offsetof(Marker, tick), \
+    offsetof(Marker, kind), \
+    offsetof(Marker, delta_body_rate_rad_s.x), \
+    offsetof(Marker, delta_body_rate_rad_s.y), \
+    offsetof(Marker, delta_body_rate_rad_s.z)
 
 /* every flag, then every enum value, then every constant, in schema order:
    the order of valuesTable() in packages/protocol/src/contract.ts. */
@@ -233,10 +345,51 @@
     SENSOR_FRESH_MAG, \
     SENSOR_FRESH_BARO, \
     SENSOR_FRESH_GPS, \
+    LOG_FLAG_ORIGIN, \
+    LOG_FLAG_ZERO_SIGNS_LOST, \
+    SIM_TRUTH_FLAG_HELD, \
     FLIGHT_MODE_ANGLE, \
     FLIGHT_MODE_ALTITUDE, \
     FLIGHT_MODE_POSITION, \
     FLIGHT_MODE_MISSION, \
-    FLIGHT_MISSION_CAPACITY
+    MESSAGE_TYPE_HEARTBEAT, \
+    MESSAGE_TYPE_LOG_START, \
+    MESSAGE_TYPE_SCHEMA, \
+    MESSAGE_TYPE_PARAMS, \
+    MESSAGE_TYPE_RESET, \
+    MESSAGE_TYPE_MISSION_LOAD, \
+    MESSAGE_TYPE_CONTROL_TARGET, \
+    MESSAGE_TYPE_SENSOR_FRAME, \
+    MESSAGE_TYPE_FLIGHT_OUTPUT, \
+    MESSAGE_TYPE_SIM_TRUTH, \
+    MESSAGE_TYPE_MARKER, \
+    MESSAGE_TYPE_ARM, \
+    MESSAGE_TYPE_DISARM, \
+    MESSAGE_TYPE_PARAMETER_GET, \
+    MESSAGE_TYPE_PARAMETER_SET, \
+    MESSAGE_TYPE_LOG, \
+    MESSAGE_TYPE_ERROR, \
+    CORE_PLATFORM_UNKNOWN, \
+    CORE_PLATFORM_NATIVE, \
+    CORE_PLATFORM_WASM, \
+    CORE_PLATFORM_STM32, \
+    LOG_SOURCE_SIM, \
+    LOG_SOURCE_HIL, \
+    LOG_SOURCE_FLIGHT, \
+    MARKER_KIND_RELEASE, \
+    MARKER_KIND_KICK, \
+    MARKER_KIND_IMU, \
+    MARKER_KIND_GPS, \
+    MARKER_KIND_BARO, \
+    MARKER_KIND_MAG, \
+    FLIGHT_MISSION_CAPACITY, \
+    FRAME_SYNC_FIRST, \
+    FRAME_SYNC_SECOND, \
+    FRAME_VERSION, \
+    FRAME_HEADER_SIZE, \
+    FRAME_CRC_SIZE, \
+    FRAME_MAX_PAYLOAD, \
+    FRAME_SCHEMA_CHUNK_MAX, \
+    LOG_FORMAT_VERSION
 
 #endif

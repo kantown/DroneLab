@@ -29,6 +29,15 @@
 /* The GPS fix was taken this tick. */
 #define SENSOR_FRESH_GPS (1u << 2)
 
+/* The log's origin fields hold where world NED starts, so a map can place the sim's truth. */
+#define LOG_FLAG_ORIGIN (1u << 0)
+
+/* Converted from a JSON recording, which writes -0 as 0: a replay check counts 0 and -0 as equal. */
+#define LOG_FLAG_ZERO_SIGNS_LOST (1u << 1)
+
+/* The vehicle was held at rest this tick, before its release. */
+#define SIM_TRUTH_FLAG_HELD (1u << 0)
+
 /* What the target asks of the core. One it does not know fails safe. Without an altitude estimate, ALTITUDE, POSITION and MISSION fly level at the hover throttle. */
 typedef uint32_t FlightMode;
 /* Roll, pitch, yaw rate and throttle as the collective. */
@@ -40,8 +49,95 @@ typedef uint32_t FlightMode;
 /* Flies the loaded waypoints in order and holds the last, facing along each leg; reads no target field but the throttle. Empty, it holds the position and heading the quad had when MISSION was entered or the mission emptied, each of horizontal position, altitude and heading from the first tick it is known. */
 #define FLIGHT_MODE_MISSION 3u
 
+/* A frame's type byte. 0 is never a message, so a zeroed type byte never reads as one. */
+typedef uint32_t MessageType;
+/* Reserved for M6. */
+#define MESSAGE_TYPE_HEARTBEAT 1u
+/* A log's first frame, and the first of each header copy. Frozen. */
+#define MESSAGE_TYPE_LOG_START 2u
+/* A chunk of the contract description the log was written under, the chunks in order after LOG_START. Frozen. */
+#define MESSAGE_TYPE_SCHEMA 3u
+/* A setParams call. */
+#define MESSAGE_TYPE_PARAMS 4u
+/* A reset call. */
+#define MESSAGE_TYPE_RESET 5u
+/* A loadMission call, the waypoints following the head. */
+#define MESSAGE_TYPE_MISSION_LOAD 6u
+/* The target every later update gets, until the next. */
+#define MESSAGE_TYPE_CONTROL_TARGET 7u
+/* One update's inputs. */
+#define MESSAGE_TYPE_SENSOR_FRAME 8u
+/* What that update returned. */
+#define MESSAGE_TYPE_FLIGHT_OUTPUT 9u
+/* The sim's true state in a tick, for display and comparison. */
+#define MESSAGE_TYPE_SIM_TRUTH 10u
+/* A scenario event in a tick, for display only. */
+#define MESSAGE_TYPE_MARKER 11u
+/* Reserved. */
+#define MESSAGE_TYPE_ARM 16u
+/* Reserved. */
+#define MESSAGE_TYPE_DISARM 17u
+/* Reserved. */
+#define MESSAGE_TYPE_PARAMETER_GET 18u
+/* Reserved. */
+#define MESSAGE_TYPE_PARAMETER_SET 19u
+/* Reserved. */
+#define MESSAGE_TYPE_LOG 20u
+/* Reserved. */
+#define MESSAGE_TYPE_ERROR 21u
+
+/* What the core that wrote a log ran on. */
+typedef uint32_t CorePlatform;
+#define CORE_PLATFORM_UNKNOWN 0u
+#define CORE_PLATFORM_NATIVE 1u
+#define CORE_PLATFORM_WASM 2u
+#define CORE_PLATFORM_STM32 3u
+
+typedef uint32_t LogSource;
+#define LOG_SOURCE_SIM 0u
+#define LOG_SOURCE_HIL 1u
+#define LOG_SOURCE_FLIGHT 2u
+
+typedef uint32_t MarkerKind;
+/* The vehicle let go. */
+#define MARKER_KIND_RELEASE 0u
+/* A push to the body rates. */
+#define MARKER_KIND_KICK 1u
+/* The IMU's params changed. */
+#define MARKER_KIND_IMU 2u
+/* The GPS's params changed. */
+#define MARKER_KIND_GPS 3u
+/* The barometer's params changed. */
+#define MARKER_KIND_BARO 4u
+/* The magnetometer's params changed. */
+#define MARKER_KIND_MAG 5u
+
 /* Waypoints a mission holds. */
 #define FLIGHT_MISSION_CAPACITY 32u
+
+/* 0xF5, the first byte of every frame; never in valid UTF-8. */
+#define FRAME_SYNC_FIRST 245u
+
+/* 0xC1, the second byte of every frame; never in valid UTF-8. */
+#define FRAME_SYNC_SECOND 193u
+
+/* Lays out the frame header and its checksum; a frame of another version is skipped, its length untrusted. */
+#define FRAME_VERSION 1u
+
+/* Bytes before the payload: the sync pair, the version, the type, a u16 payload length, a u32 sequence and a u32 timestamp in us, little-endian. */
+#define FRAME_HEADER_SIZE 14u
+
+/* Bytes after the payload: the CRC-32 (zlib) of the version byte through the end of the payload. */
+#define FRAME_CRC_SIZE 4u
+
+/* Bytes; keeps a parser's buffer at 1042. */
+#define FRAME_MAX_PAYLOAD 1024u
+
+/* Description bytes in one SCHEMA frame: the maximum payload less the chunk's head. */
+#define FRAME_SCHEMA_CHUNK_MAX 1016u
+
+/* The rules a log's frames follow; a reader refuses a newer one by number. */
+#define LOG_FORMAT_VERSION 1u
 
 typedef struct {
     float x;
@@ -76,7 +172,6 @@ typedef struct {
     /* Static pressure. */
     float pressure_pa;
     GpsFix gps;
-    /* SENSOR_FRESH_* bits. */
     uint32_t fresh;
 } SensorFrame;
 
@@ -246,5 +341,105 @@ typedef struct {
     /* The waypoint flown next, the last once it is reached. */
     uint32_t mission_index;
 } FlightOutput;
+
+/* A log's header. Frozen: a reader needs it before it has any description. */
+typedef struct {
+    /* LOG_FORMAT_VERSION of the writer. */
+    uint32_t format_version;
+    /* CONTRACT_HASH of the writer: FNV-1a 32 of its description. */
+    uint32_t contract_hash;
+    /* First 32 bits of the SHA-256 of the core's sources and the build inputs that change its float results; 0 unknown. */
+    uint32_t core_id;
+    /* The same over the core's sources alone; 0 unknown. */
+    uint32_t source_id;
+    /* Tells a copy of this log's header from another log's. */
+    uint32_t session_id;
+    CorePlatform platform;
+    LogSource source;
+    /* FNV-1a 32 of the scenario's canonical JSON; 0 for none. */
+    uint32_t scenario_hash;
+    /* The nominal controller step. */
+    float control_dt_s;
+    /* Binary angle: a full turn is 2^32, so one unit is pi/2^31 rad; valid within +-2^30. */
+    int32_t origin_latitude_bam;
+    /* Binary angle: a full turn is 2^32, so one unit is pi/2^31 rad. */
+    int32_t origin_longitude_bam;
+    float origin_altitude_m;
+    uint32_t flags;
+} LogStart;
+
+/* The head of a SCHEMA frame; the description's bytes follow it. Frozen. */
+typedef struct {
+    /* Bytes into the description. */
+    uint32_t offset;
+    /* The whole description's bytes. */
+    uint32_t total_length;
+} SchemaChunk;
+
+typedef struct {
+    /* Goes up by one through a log, so it names one update. */
+    uint32_t tick;
+    /* The dt the core was given. */
+    float dt_s;
+    SensorFrame sensors;
+} TickInput;
+
+typedef struct {
+    /* The input's. */
+    uint32_t tick;
+    FlightOutput output;
+} TickOutput;
+
+typedef struct {
+    /* The waypoint to fly next. */
+    uint32_t current;
+} MissionLoad;
+
+typedef struct {
+    uint32_t tick;
+    /* World NED from the log's origin. */
+    Vec3 position_m;
+    /* World NED. */
+    Vec3 velocity_m_s;
+    Quat attitude;
+    /* Body FRD. */
+    Vec3 body_rate_rad_s;
+    float thrust_front_left_n;
+    float thrust_front_right_n;
+    float thrust_rear_right_n;
+    float thrust_rear_left_n;
+    uint32_t flags;
+} SimTruth;
+
+typedef struct {
+    uint32_t tick;
+    MarkerKind kind;
+    /* Body FRD; a kick's, zero for the other kinds. */
+    Vec3 delta_body_rate_rad_s;
+} Marker;
+
+/* FNV-1a 32 of the contract description, the bytes of firmware/flight-core/wasm/contract_schema.h. */
+#define CONTRACT_HASH 0x715fe056u
+
+/* The message table, in schema order: X(type, payload size, item size, most items, reserved), the
+   item size 1 for bytes. */
+#define CONTRACT_MESSAGES(X) \
+    X(MESSAGE_TYPE_HEARTBEAT, 0u, 0u, 0u, 1u) \
+    X(MESSAGE_TYPE_LOG_START, sizeof(LogStart), 0u, 0u, 0u) \
+    X(MESSAGE_TYPE_SCHEMA, sizeof(SchemaChunk), 1u, FRAME_SCHEMA_CHUNK_MAX, 0u) \
+    X(MESSAGE_TYPE_PARAMS, sizeof(FlightParams), 0u, 0u, 0u) \
+    X(MESSAGE_TYPE_RESET, 0u, 0u, 0u, 0u) \
+    X(MESSAGE_TYPE_MISSION_LOAD, sizeof(MissionLoad), sizeof(Waypoint), FLIGHT_MISSION_CAPACITY, 0u) \
+    X(MESSAGE_TYPE_CONTROL_TARGET, sizeof(ControlTarget), 0u, 0u, 0u) \
+    X(MESSAGE_TYPE_SENSOR_FRAME, sizeof(TickInput), 0u, 0u, 0u) \
+    X(MESSAGE_TYPE_FLIGHT_OUTPUT, sizeof(TickOutput), 0u, 0u, 0u) \
+    X(MESSAGE_TYPE_SIM_TRUTH, sizeof(SimTruth), 0u, 0u, 0u) \
+    X(MESSAGE_TYPE_MARKER, sizeof(Marker), 0u, 0u, 0u) \
+    X(MESSAGE_TYPE_ARM, 0u, 0u, 0u, 1u) \
+    X(MESSAGE_TYPE_DISARM, 0u, 0u, 0u, 1u) \
+    X(MESSAGE_TYPE_PARAMETER_GET, 0u, 0u, 0u, 1u) \
+    X(MESSAGE_TYPE_PARAMETER_SET, 0u, 0u, 0u, 1u) \
+    X(MESSAGE_TYPE_LOG, 0u, 0u, 0u, 1u) \
+    X(MESSAGE_TYPE_ERROR, 0u, 0u, 0u, 1u)
 
 #endif

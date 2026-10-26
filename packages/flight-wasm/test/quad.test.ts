@@ -13,7 +13,10 @@ import {
   FLIGHT_MODE_ANGLE,
   FLIGHT_MODE_MISSION,
   FLIGHT_MODE_POSITION,
+  CONTRACT_HASH,
+  CONTRACT_SCHEMA,
   layoutTable,
+  MESSAGES,
   SENSOR_FRESH_BARO,
   SENSOR_FRESH_GPS,
   SENSOR_FRESH_MAG,
@@ -112,6 +115,12 @@ it('C struct layout matches the generated TS layout', () => {
 
 it('C flag, enum and constant values match the generated TS ones', () => {
   expect(core.values()).toEqual(valuesTable());
+});
+
+it('C message table, description and hash match the generated TS ones', () => {
+  expect(core.messages()).toEqual(MESSAGES.flatMap((m) => [m.type, m.size, m.itemSize, m.maxItems, m.reserved ? 1 : 0]));
+  expect(core.schema()).toEqual(new TextEncoder().encode(CONTRACT_SCHEMA));
+  expect(core.contractHash()).toBe(CONTRACT_HASH);
 });
 
 it('reads an i32 TS writes as signed', () => {

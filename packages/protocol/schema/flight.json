@@ -2,32 +2,50 @@
   "flags": [
     {
       "name": "FLIGHT_FLAG_FAILSAFE",
+      "set": "FlightFlags",
       "bit": 0,
       "doc": "A non-finite IMU value, a target field the mode reads that is not finite, a mode the core does not know, a dt that is not positive and finite, or an estimator step that would not be finite: no correction and the loops untouched. While the throttle is on, the motors run at it in ANGLE and at the last collective in any other mode; 0 while unaligned. A frame the estimator rejects leaves it untouched too."
     },
     {
       "name": "FLIGHT_FLAG_UNALIGNED",
+      "set": "FlightFlags",
       "bit": 1,
       "doc": "The estimator has not aligned since the reset: every motor 0, no correction."
     },
     {
       "name": "FLIGHT_FLAG_NO_HEADING",
+      "set": "FlightFlags",
       "bit": 2,
       "doc": "The attitude has no heading from the magnetometer: unaligned, the magnetometer off, no usable field since alignment, or none for the magnetometer timeout. The heading coasts on the gyro, and navigation holds level with a yaw rate of 0."
     },
     {
       "name": "FLIGHT_FLAG_NO_ALTITUDE",
+      "set": "FlightFlags",
       "bit": 3,
       "doc": "No vertical estimate to fly on: the barometer side off, no reference yet, or no good fresh pressure for the barometer timeout, while the vertical estimate coasts."
     },
     {
       "name": "FLIGHT_FLAG_NO_POSITION",
+      "set": "FlightFlags",
       "bit": 4,
       "doc": "No horizontal estimate to fly on: the GPS side off, no home yet, or no good fresh fix for the GPS timeout, while the horizontal estimate coasts."
     },
     { "name": "SENSOR_FRESH_MAG", "bit": 0, "set": "SensorFresh", "doc": "The magnetometer field was read this tick." },
     { "name": "SENSOR_FRESH_BARO", "bit": 1, "set": "SensorFresh", "doc": "The pressure was read this tick." },
-    { "name": "SENSOR_FRESH_GPS", "bit": 2, "set": "SensorFresh", "doc": "The GPS fix was taken this tick." }
+    { "name": "SENSOR_FRESH_GPS", "bit": 2, "set": "SensorFresh", "doc": "The GPS fix was taken this tick." },
+    {
+      "name": "LOG_FLAG_ORIGIN",
+      "bit": 0,
+      "set": "LogFlags",
+      "doc": "The log's origin fields hold where world NED starts, so a map can place the sim's truth."
+    },
+    {
+      "name": "LOG_FLAG_ZERO_SIGNS_LOST",
+      "bit": 1,
+      "set": "LogFlags",
+      "doc": "Converted from a JSON recording, which writes -0 as 0: a replay check counts 0 and -0 as equal."
+    },
+    { "name": "SIM_TRUTH_FLAG_HELD", "bit": 0, "set": "SimTruthFlags", "doc": "The vehicle was held at rest this tick, before its release." }
   ],
   "enums": [
     {
@@ -51,10 +69,86 @@
           "doc": "Flies the loaded waypoints in order and holds the last, facing along each leg; reads no target field but the throttle. Empty, it holds the position and heading the quad had when MISSION was entered or the mission emptied, each of horizontal position, altitude and heading from the first tick it is known."
         }
       ]
+    },
+    {
+      "name": "MessageType",
+      "doc": "A frame's type byte. 0 is never a message, so a zeroed type byte never reads as one.",
+      "values": [
+        { "name": "MESSAGE_TYPE_HEARTBEAT", "value": 1, "doc": "Reserved for M6." },
+        { "name": "MESSAGE_TYPE_LOG_START", "value": 2, "doc": "A log's first frame, and the first of each header copy. Frozen." },
+        {
+          "name": "MESSAGE_TYPE_SCHEMA",
+          "value": 3,
+          "doc": "A chunk of the contract description the log was written under, the chunks in order after LOG_START. Frozen."
+        },
+        { "name": "MESSAGE_TYPE_PARAMS", "value": 4, "doc": "A setParams call." },
+        { "name": "MESSAGE_TYPE_RESET", "value": 5, "doc": "A reset call." },
+        { "name": "MESSAGE_TYPE_MISSION_LOAD", "value": 6, "doc": "A loadMission call, the waypoints following the head." },
+        { "name": "MESSAGE_TYPE_CONTROL_TARGET", "value": 7, "doc": "The target every later update gets, until the next." },
+        { "name": "MESSAGE_TYPE_SENSOR_FRAME", "value": 8, "doc": "One update's inputs." },
+        { "name": "MESSAGE_TYPE_FLIGHT_OUTPUT", "value": 9, "doc": "What that update returned." },
+        { "name": "MESSAGE_TYPE_SIM_TRUTH", "value": 10, "doc": "The sim's true state in a tick, for display and comparison." },
+        { "name": "MESSAGE_TYPE_MARKER", "value": 11, "doc": "A scenario event in a tick, for display only." },
+        { "name": "MESSAGE_TYPE_ARM", "value": 16, "doc": "Reserved." },
+        { "name": "MESSAGE_TYPE_DISARM", "value": 17, "doc": "Reserved." },
+        { "name": "MESSAGE_TYPE_PARAMETER_GET", "value": 18, "doc": "Reserved." },
+        { "name": "MESSAGE_TYPE_PARAMETER_SET", "value": 19, "doc": "Reserved." },
+        { "name": "MESSAGE_TYPE_LOG", "value": 20, "doc": "Reserved." },
+        { "name": "MESSAGE_TYPE_ERROR", "value": 21, "doc": "Reserved." }
+      ]
+    },
+    {
+      "name": "CorePlatform",
+      "doc": "What the core that wrote a log ran on.",
+      "values": [
+        { "name": "CORE_PLATFORM_UNKNOWN", "value": 0 },
+        { "name": "CORE_PLATFORM_NATIVE", "value": 1 },
+        { "name": "CORE_PLATFORM_WASM", "value": 2 },
+        { "name": "CORE_PLATFORM_STM32", "value": 3 }
+      ]
+    },
+    {
+      "name": "LogSource",
+      "values": [
+        { "name": "LOG_SOURCE_SIM", "value": 0 },
+        { "name": "LOG_SOURCE_HIL", "value": 1 },
+        { "name": "LOG_SOURCE_FLIGHT", "value": 2 }
+      ]
+    },
+    {
+      "name": "MarkerKind",
+      "values": [
+        { "name": "MARKER_KIND_RELEASE", "value": 0, "doc": "The vehicle let go." },
+        { "name": "MARKER_KIND_KICK", "value": 1, "doc": "A push to the body rates." },
+        { "name": "MARKER_KIND_IMU", "value": 2, "doc": "The IMU's params changed." },
+        { "name": "MARKER_KIND_GPS", "value": 3, "doc": "The GPS's params changed." },
+        { "name": "MARKER_KIND_BARO", "value": 4, "doc": "The barometer's params changed." },
+        { "name": "MARKER_KIND_MAG", "value": 5, "doc": "The magnetometer's params changed." }
+      ]
     }
   ],
   "constants": [
-    { "name": "FLIGHT_MISSION_CAPACITY", "value": 32, "doc": "Waypoints a mission holds." }
+    { "name": "FLIGHT_MISSION_CAPACITY", "value": 32, "doc": "Waypoints a mission holds." },
+    { "name": "FRAME_SYNC_FIRST", "value": 245, "doc": "0xF5, the first byte of every frame; never in valid UTF-8." },
+    { "name": "FRAME_SYNC_SECOND", "value": 193, "doc": "0xC1, the second byte of every frame; never in valid UTF-8." },
+    {
+      "name": "FRAME_VERSION",
+      "value": 1,
+      "doc": "Lays out the frame header and its checksum; a frame of another version is skipped, its length untrusted."
+    },
+    {
+      "name": "FRAME_HEADER_SIZE",
+      "value": 14,
+      "doc": "Bytes before the payload: the sync pair, the version, the type, a u16 payload length, a u32 sequence and a u32 timestamp in us, little-endian."
+    },
+    {
+      "name": "FRAME_CRC_SIZE",
+      "value": 4,
+      "doc": "Bytes after the payload: the CRC-32 (zlib) of the version byte through the end of the payload."
+    },
+    { "name": "FRAME_MAX_PAYLOAD", "value": 1024, "doc": "Bytes; keeps a parser's buffer at 1042." },
+    { "name": "FRAME_SCHEMA_CHUNK_MAX", "value": 1016, "doc": "Description bytes in one SCHEMA frame: the maximum payload less the chunk's head." },
+    { "name": "LOG_FORMAT_VERSION", "value": 1, "doc": "The rules a log's frames follow; a reader refuses a newer one by number." }
   ],
   "structs": [
     {
@@ -100,7 +194,7 @@
         { "name": "mag_ut", "type": "Vec3", "doc": "Magnetic field, microtesla." },
         { "name": "pressure_pa", "type": "f32", "doc": "Static pressure." },
         { "name": "gps", "type": "GpsFix" },
-        { "name": "fresh", "type": "u32", "doc": "SENSOR_FRESH_* bits." }
+        { "name": "fresh", "type": "u32", "set": "SensorFresh" }
       ]
     },
     {
@@ -332,7 +426,7 @@
         { "name": "roll_rate_pid", "type": "PidOutput" },
         { "name": "pitch_rate_pid", "type": "PidOutput" },
         { "name": "yaw_rate_pid", "type": "PidOutput" },
-        { "name": "flags", "type": "u32" },
+        { "name": "flags", "type": "u32", "set": "FlightFlags" },
         { "name": "attitude", "type": "Quat", "doc": "Identity until aligned." },
         { "name": "gyro_bias_rad_s", "type": "Vec3" },
         {
@@ -363,6 +457,106 @@
         },
         { "name": "mission_index", "type": "u32", "doc": "The waypoint flown next, the last once it is reached." }
       ]
+    },
+    {
+      "name": "LogStart",
+      "doc": "A log's header. Frozen: a reader needs it before it has any description.",
+      "fields": [
+        { "name": "format_version", "type": "u32", "doc": "LOG_FORMAT_VERSION of the writer." },
+        { "name": "contract_hash", "type": "u32", "doc": "CONTRACT_HASH of the writer: FNV-1a 32 of its description." },
+        {
+          "name": "core_id",
+          "type": "u32",
+          "doc": "First 32 bits of the SHA-256 of the core's sources and the build inputs that change its float results; 0 unknown."
+        },
+        { "name": "source_id", "type": "u32", "doc": "The same over the core's sources alone; 0 unknown." },
+        { "name": "session_id", "type": "u32", "doc": "Tells a copy of this log's header from another log's." },
+        { "name": "platform", "type": "CorePlatform" },
+        { "name": "source", "type": "LogSource" },
+        { "name": "scenario_hash", "type": "u32", "doc": "FNV-1a 32 of the scenario's canonical JSON; 0 for none." },
+        { "name": "control_dt_s", "type": "f32", "doc": "The nominal controller step." },
+        {
+          "name": "origin_latitude_bam",
+          "type": "i32",
+          "doc": "Binary angle: a full turn is 2^32, so one unit is pi/2^31 rad; valid within +-2^30."
+        },
+        {
+          "name": "origin_longitude_bam",
+          "type": "i32",
+          "doc": "Binary angle: a full turn is 2^32, so one unit is pi/2^31 rad."
+        },
+        { "name": "origin_altitude_m", "type": "f32" },
+        { "name": "flags", "type": "u32", "set": "LogFlags" }
+      ]
+    },
+    {
+      "name": "SchemaChunk",
+      "doc": "The head of a SCHEMA frame; the description's bytes follow it. Frozen.",
+      "fields": [
+        { "name": "offset", "type": "u32", "doc": "Bytes into the description." },
+        { "name": "total_length", "type": "u32", "doc": "The whole description's bytes." }
+      ]
+    },
+    {
+      "name": "TickInput",
+      "fields": [
+        { "name": "tick", "type": "u32", "doc": "Goes up by one through a log, so it names one update." },
+        { "name": "dt_s", "type": "f32", "doc": "The dt the core was given." },
+        { "name": "sensors", "type": "SensorFrame" }
+      ]
+    },
+    {
+      "name": "TickOutput",
+      "fields": [
+        { "name": "tick", "type": "u32", "doc": "The input's." },
+        { "name": "output", "type": "FlightOutput" }
+      ]
+    },
+    {
+      "name": "MissionLoad",
+      "fields": [{ "name": "current", "type": "u32", "doc": "The waypoint to fly next." }]
+    },
+    {
+      "name": "SimTruth",
+      "fields": [
+        { "name": "tick", "type": "u32" },
+        { "name": "position_m", "type": "Vec3", "doc": "World NED from the log's origin." },
+        { "name": "velocity_m_s", "type": "Vec3", "doc": "World NED." },
+        { "name": "attitude", "type": "Quat" },
+        { "name": "body_rate_rad_s", "type": "Vec3", "doc": "Body FRD." },
+        { "name": "thrust_front_left_n", "type": "f32" },
+        { "name": "thrust_front_right_n", "type": "f32" },
+        { "name": "thrust_rear_right_n", "type": "f32" },
+        { "name": "thrust_rear_left_n", "type": "f32" },
+        { "name": "flags", "type": "u32", "set": "SimTruthFlags" }
+      ]
+    },
+    {
+      "name": "Marker",
+      "fields": [
+        { "name": "tick", "type": "u32" },
+        { "name": "kind", "type": "MarkerKind" },
+        { "name": "delta_body_rate_rad_s", "type": "Vec3", "doc": "Body FRD; a kick's, zero for the other kinds." }
+      ]
     }
+  ],
+  "messages": [
+    { "type": "MESSAGE_TYPE_HEARTBEAT", "reserved": true },
+    { "type": "MESSAGE_TYPE_LOG_START", "payload": "LogStart" },
+    { "type": "MESSAGE_TYPE_SCHEMA", "payload": "SchemaChunk", "items": { "type": "u8", "max": "FRAME_SCHEMA_CHUNK_MAX" } },
+    { "type": "MESSAGE_TYPE_PARAMS", "payload": "FlightParams" },
+    { "type": "MESSAGE_TYPE_RESET" },
+    { "type": "MESSAGE_TYPE_MISSION_LOAD", "payload": "MissionLoad", "items": { "type": "Waypoint", "max": "FLIGHT_MISSION_CAPACITY" } },
+    { "type": "MESSAGE_TYPE_CONTROL_TARGET", "payload": "ControlTarget" },
+    { "type": "MESSAGE_TYPE_SENSOR_FRAME", "payload": "TickInput" },
+    { "type": "MESSAGE_TYPE_FLIGHT_OUTPUT", "payload": "TickOutput" },
+    { "type": "MESSAGE_TYPE_SIM_TRUTH", "payload": "SimTruth" },
+    { "type": "MESSAGE_TYPE_MARKER", "payload": "Marker" },
+    { "type": "MESSAGE_TYPE_ARM", "reserved": true },
+    { "type": "MESSAGE_TYPE_DISARM", "reserved": true },
+    { "type": "MESSAGE_TYPE_PARAMETER_GET", "reserved": true },
+    { "type": "MESSAGE_TYPE_PARAMETER_SET", "reserved": true },
+    { "type": "MESSAGE_TYPE_LOG", "reserved": true },
+    { "type": "MESSAGE_TYPE_ERROR", "reserved": true }
   ]
 }
