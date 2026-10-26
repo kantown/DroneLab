@@ -58,10 +58,20 @@ const fakes = vi.hoisted(() => {
       this.handlers.set(type, handler);
       return this;
     }
-    // As a drag ends: dropped at `at`.
-    drop(at: [number, number]) {
+    // As MapLibre drags it: the pointer moves the marker, and the drop reads where the marker is.
+    grab() {
+      this.handlers.get('dragstart')?.({});
+    }
+    move(at: [number, number]) {
       this.lngLat = at;
+    }
+    release() {
       this.handlers.get('dragend')?.({});
+    }
+    drop(at: [number, number]) {
+      this.grab();
+      this.move(at);
+      this.release();
     }
     getLngLat() {
       const [lng, lat] = this.lngLat!;
@@ -302,6 +312,24 @@ describe('editing', () => {
     marker('map-waypoint')[0]!.drop([1.9, 2.9]);
     expect(onWaypointMoved).toHaveBeenLastCalledWith(0, [1.9, 2.9]);
     expect(marker('map-waypoint')[0]?.lngLat).toEqual([1.8, 2.8]);
+  });
+
+  it('leaves a waypoint being dragged where the pointer has it through a draw, so the drop’s place wins', () => {
+    const surface = maplibreSurface(container, options());
+    surface.draw(overlays());
+    const second = marker('map-waypoint')[1]!;
+    second.grab();
+    second.move([1.75, 2.75]);
+    // The run plays on.
+    surface.draw(overlays());
+    expect(second.lngLat).toEqual([1.75, 2.75]);
+    second.release();
+    expect(onWaypointMoved).toHaveBeenCalledExactlyOnceWith(1, [1.75, 2.75]);
+    expect(second.lngLat).toEqual([1.7, 2.7]);
+
+    // Dropped, it is drawn where the run has it again.
+    surface.draw(overlays({ waypoints: [{ at: [1.6, 2.6], altitudeM: 5, next: false }, { at: [1.8, 2.8], altitudeM: 5, next: true }] }));
+    expect(second.lngLat).toEqual([1.8, 2.8]);
   });
 
   it('reports a click on the map, but not one on a marker', () => {

@@ -32,7 +32,11 @@ type Tool = 'waypoint' | 'fly' | 'start';
 
 const TOOLS: readonly { tool: Tool; label: string; hint: string }[] = [
   { tool: 'waypoint', label: 'Add a waypoint', hint: 'A click adds a waypoint at the end, at the altitude of the last; a waypoint dragged moves.' },
-  { tool: 'fly', label: 'Fly here', hint: 'A click flies there in Position mode, at the altitude and heading the core estimates.' },
+  {
+    tool: 'fly',
+    label: 'Fly here',
+    hint: 'A click flies there in Position mode: from another mode at the altitude and heading the core estimates, in Position at those it was given.',
+  },
   {
     tool: 'start',
     label: 'Start here',
@@ -93,6 +97,8 @@ export function MapView({
   const [error, setError] = useState<string | null>(null);
   const [tileError, setTileError] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>('waypoint');
+  // Why the last Start here started nothing: a place the scenario cannot be moved to.
+  const [startProblem, setStartProblem] = useState<string | null>(null);
   // The map is not started again for new handlers, so it calls whatever these are now.
   const actions = useRef<{ click(at: LngLat): void; moved(index: number, at: LngLat): void }>({ click() {}, moved() {} });
 
@@ -162,8 +168,14 @@ export function MapView({
     actions.current = {
       click(at) {
         const place = placeAt(at);
-        if (tool === 'start') onStartAt?.(place);
-        else if (tool === 'fly') edit({ kind: 'setpoint', target: flyHere(latest.target, place, samples.at(-1)?.output) });
+        if (tool === 'start') {
+          try {
+            onStartAt?.(place);
+            setStartProblem(null);
+          } catch (e) {
+            setStartProblem(e instanceof Error ? e.message : String(e));
+          }
+        } else if (tool === 'fly') edit({ kind: 'setpoint', target: flyHere(latest.target, place, samples.at(-1)?.output) });
         else if (!full) edit({ kind: 'mission', ...addWaypoint(latest, place) });
       },
       moved(index, at) {
@@ -250,6 +262,14 @@ export function MapView({
             : 'A replay flies what was recorded.'}
         {onApply && full && ` The mission holds at most ${FLIGHT_MISSION_CAPACITY} waypoints.`}
       </p>
+      {startProblem && (
+        <p className="verdict" role="alert">
+          <span className="icon critical" aria-hidden="true">
+            ✗
+          </span>
+          The run cannot start there: {startProblem}
+        </p>
+      )}
       {latest.mission.length === 0 ? (
         <p className="tuning-hint">No waypoints.</p>
       ) : (

@@ -458,11 +458,24 @@ describe('square mission', () => {
     expect(quadSquareMission.flight.attitude.declinationRad).toBe(dipoleField(origin.latitudeRad, origin.longitudeRad).declinationRad);
   });
 
-  it('reads all three navigation sensors and gives the core its mission, which it holds level without a position estimate', async () => {
+  it('reads all three navigation sensors and flies the mission: each waypoint in turn, ending within the radius of the last', async () => {
     const samples = await run(quadSquareMission);
     const fresh = samples.reduce((bits, s) => bits | s.sensors.fresh, 0);
     expect(fresh).toBe(SENSOR_FRESH_GPS | SENSOR_FRESH_BARO | SENSOR_FRESH_MAG);
-    expect(samples.every((s) => s.output.missionIndex === 0)).toBe(true);
+    const indices = samples.map((s) => s.output.missionIndex);
+    expect(indices.filter((index, k) => k === 0 || index !== indices[k - 1])).toEqual([0, 1, 2, 3]);
     expect(evaluateQuadRun(samples, quadSquareMission.criteria)).toEqual(passes);
+
+    // Where the core flies it: from home, the first fix after alignment.
+    const { output, positionM } = samples.at(-1)!;
+    const home = { latitudeRad: output.homeLatitudeRad, longitudeRad: output.homeLongitudeRad, altitudeM: origin.altitudeM };
+    const last = quadSquareMission.mission!.at(-1)!;
+    const fromHome = nedFromGeodetic(home, { ...last, altitudeM: origin.altitudeM });
+    const radiusM = quadSquareMission.flight.navigation.acceptanceRadiusM;
+    expect(Math.hypot(output.positionM.x - fromHome.x, output.positionM.y - fromHome.y, -output.positionM.z - last.altitudeM)).toBeLessThan(radiusM);
+    // The truth is off by what the GPS is: loosely, within three of its drift's sigmas.
+    const truth = nedFromGeodetic(origin, { ...last, altitudeM: origin.altitudeM });
+    expect(Math.hypot(positionM.x - truth.x, positionM.y - truth.y)).toBeLessThan(3 * neoM8GpsParams.driftSigmaM);
+    expect(Math.abs(-positionM.z - last.altitudeM)).toBeLessThan(radiusM);
   });
 });

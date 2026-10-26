@@ -28,7 +28,8 @@ function estimatedPose(output: QuadOutput): Partial<QuadTarget> {
     const { latitudeRad, longitudeRad } = geodeticFromNed(home, positionM);
     Object.assign(pose, { latitudeRad, longitudeRad });
   }
-  if (home && !(flags & FLIGHT_FLAG_NO_ALTITUDE)) pose.altitudeM = -positionM.z;
+  // Above the barometer's reference, the start, which the core has before any GPS home.
+  if (!(flags & FLIGHT_FLAG_NO_ALTITUDE)) pose.altitudeM = -positionM.z;
   if (!(flags & (FLIGHT_FLAG_UNALIGNED | FLIGHT_FLAG_NO_HEADING))) pose.headingRad = headingRad(output);
   return pose;
 }

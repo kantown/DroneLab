@@ -63,9 +63,11 @@ describe('enterMode', () => {
     expect(enterMode(placed, FLIGHT_MODE_POSITION, output(flags))).toEqual({ ...placed, mode: FLIGHT_MODE_POSITION, ...pose });
   });
 
-  it('takes neither place nor altitude before home, which the output gives as zero', () => {
-    const entered = enterMode(placed, FLIGHT_MODE_POSITION, { ...output(), homeLatitudeRad: 0, homeLongitudeRad: 0 });
-    expect(entered).toEqual({ ...placed, mode: FLIGHT_MODE_POSITION, ...heading });
+  it('takes no place before home, which the output gives as zero, but the altitude, from the barometer’s reference', () => {
+    // Climbed to 10 m in ALTITUDE, the target's altitude never set.
+    const climbed: QuadOutput = { ...output(), homeLatitudeRad: 0, homeLongitudeRad: 0, positionM: { x: 4, y: -3, z: -10 } };
+    const entered = enterMode({ ...placed, mode: FLIGHT_MODE_ALTITUDE, altitudeM: 0 }, FLIGHT_MODE_POSITION, climbed);
+    expect(entered).toEqual({ ...placed, mode: FLIGHT_MODE_POSITION, altitudeM: 10, ...heading });
   });
 
   it('changes nothing but the mode for ALTITUDE and MISSION, whose loops take over themselves', () => {

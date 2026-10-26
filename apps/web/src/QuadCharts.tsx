@@ -172,7 +172,7 @@ const altitudeSeries = ({ origin, startAltitudeM }: NavigationContext): TimeSeri
   {
     key: 'quad-estimate',
     label: 'Estimate',
-    value: (s) => (!homeOf(s.output) || flagged(s, FLIGHT_FLAG_NO_ALTITUDE) ? NaN : startAltitudeM - s.output.positionM.z),
+    value: (s) => (flagged(s, FLIGHT_FLAG_NO_ALTITUDE) ? NaN : startAltitudeM - s.output.positionM.z),
   },
 ];
 

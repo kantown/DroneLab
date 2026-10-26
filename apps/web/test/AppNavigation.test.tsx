@@ -212,6 +212,16 @@ it('starts a new run at a place picked on the map, in its field and declination,
   expect(surface.started[2]?.bounds[0]).toEqual(close(lngLat(origin)));
 });
 
+it('starts nowhere past 85° of latitude, and says why, the run still there to step', async () => {
+  await renderPaused();
+  steps(5);
+  fireEvent.click(radio('Start here'));
+  clickMap([20, 86]);
+  expect(screen.getByRole('alert').textContent).toMatch(/^✗The run cannot start there: place\.latitudeRad must be within ±[\d.]+ \(85°\), got 1\.50/);
+  expect(surface.started).toHaveLength(1);
+  expect(button('Step 2 ms').disabled).toBe(false);
+});
+
 it('keeps the mission edits and the sensor changes on Reset, and drops the setpoint flown to', async () => {
   const blobs = captureExports();
   await renderPaused();

@@ -150,7 +150,8 @@ export function QuadView({ samples, hoverS, controlDtS, vehicle, initial, naviga
         const before = view.quad.position.clone();
         view.show(next);
         view.setTrack(track.map((s) => s.positionM));
-        if (navigation) view.setNavigation(navigation);
+        // A run without navigation after one with it leaves nothing of the last behind.
+        view.setNavigation(navigation ?? { waypoints: [], target: null });
         placed = true;
         const moved = view.quad.position.clone().sub(before);
         camera.position.add(moved);

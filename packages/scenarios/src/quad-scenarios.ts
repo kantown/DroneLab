@@ -79,48 +79,52 @@ const corner = (northM: number, eastM: number): QuadWaypoint => {
   return Object.freeze({ latitudeRad, longitudeRad, altitudeM: 5 });
 };
 
-// Starting points, none measured on a run yet. Each loop at about a quarter of the bandwidth of the
-// one it drives (docs/milestones/m4.md): velocity 1.5 rad/s and position 0.4 1/s; vertical speed 3
-// rad/s, behind only the motor lag, and altitude 0.75 1/s. The filter time constants are
-// ArduCopter's before its EKF.
+// The starting values of the M4 Decisions that slice 5 flew in closed loop, none measured on this
+// mission yet: the filter at 2.5 s and 5 s, each loop at about a quarter of the bandwidth of the one
+// it drives (velocity 1.5 rad/s and position 0.4 1/s; vertical speed 3 rad/s, behind only the motor
+// lag, and altitude 0.75 1/s).
 const navigationFlight: FlightParams = deepFrozen({
   ...m3Flight,
   attitude: {
     ...m3Flight.attitude,
-    magKp: 0.1,
+    magKp: 0.5,
     magMinHorizontalUt: 5,
     declinationRad: dipoleField(squareOrigin.latitudeRad, squareOrigin.longitudeRad).declinationRad,
     magOffsetUt: { x: 0, y: 0, z: 0 },
-    magTimeoutS: 0.5,
-    compensatedKp: 0.3,
+    magTimeoutS: 0.1,
+    compensatedKp: 2,
   },
   position: { horizontalTauS: 2.5, verticalTauS: 5, gpsTimeoutS: 0.5, baroTimeoutS: 0.2, accelerationCutoffHz: 2 },
   navigation: {
     positionKp: 0.4,
-    velocity: { kp: 1.5, ki: 0.3, kd: 0, iLimit: 1, outLimit: 4 },
+    velocity: { kp: 1.5, ki: 0.5, kd: 0, iLimit: 3, outLimit: 5 },
     altitudeKp: 0.75,
-    climb: { kp: 3, ki: 1, kd: 0, iLimit: 2, outLimit: 5 },
+    climb: { kp: 3, ki: 1, kd: 0, iLimit: 5, outLimit: 6 },
     hoverThrottle: hoverCommand(defaultQuadParams),
-    minCollective: 0.05,
+    minCollective: 0.1,
     maxSpeedMS: 5,
     maxClimbMS: 2,
     maxDescentMS: 1,
-    maxDescentAccelerationMS2: 3,
-    // g tan 25° is 4.6 m/s², above the velocity loop's output limit.
-    maxTiltRad: 25 * DEG,
-    headingKp: 1,
-    maxYawRateRadS: 60 * DEG,
+    maxDescentAccelerationMS2: 5,
+    maxTiltRad: 35 * DEG,
+    headingKp: 2,
+    maxYawRateRadS: 1,
     acceptanceRadiusM: 1,
   },
 });
 
 // Four waypoints 20 m apart, 5 m above home, flown in MISSION from the release, with a GPS, a
-// barometer and a magnetometer. Judged on M3's checks until navigation runs get their own: without
-// a position estimate the core holds it level at the hover throttle.
+// barometer and a magnetometer: it reaches the last and ends within its acceptance radius, on the
+// core's estimate. In MISSION the navigation sets the tilt and the yaw rate, not the target, so the
+// checks only bound them loosely, past the navigation's 35° and 1 rad/s limits; slice 8 measures
+// what a mission flight should be held to.
 export const quadSquareMission: QuadScenario = Object.freeze({
   ...quadHover,
   name: 'square mission',
-  durationS: 30,
+  // Over sensor seeds 0 to 9 the last leg starts at 22 to 29 s, and at 40 s the estimate is within
+  // 0.84 m of the last waypoint.
+  durationS: 40,
+  criteria: Object.freeze({ settledFromS: 2, maxTiltErrorRad: 45 * DEG, maxYawRateErrorRadS: 1.5 }),
   target: Object.freeze({ ...quadHover.target, mode: FLIGHT_MODE_MISSION }),
   flight: navigationFlight,
   origin: squareOrigin,

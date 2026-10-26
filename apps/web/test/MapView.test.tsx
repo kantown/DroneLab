@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { FLIGHT_MISSION_CAPACITY, FLIGHT_MODE_MISSION, FLIGHT_MODE_POSITION, SENSOR_FRESH_BARO, SENSOR_FRESH_GPS } from '@dronelab/flight-wasm';
 import { geodeticFromNed, type Geodetic, type Vec3 } from '@dronelab/physics';
-import { angleTarget, type QuadEventAt, type QuadInitial, type QuadSample, type QuadTarget, type QuadWaypoint } from '@dronelab/scenarios';
+import { angleTarget, type Place, type QuadEventAt, type QuadInitial, type QuadSample, type QuadTarget, type QuadWaypoint } from '@dronelab/scenarios';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -479,13 +479,30 @@ describe('editing', () => {
   it('flies to a clicked point in Position mode with Fly here', () => {
     render(<MapView {...editing()} />);
     fireEvent.click(tool('Fly here'));
-    expect(hint()).toBe('A click flies there in Position mode, at the altitude and heading the core estimates.');
+    expect(hint()).toBe(
+      'A click flies there in Position mode: from another mode at the altitude and heading the core estimates, in Position at those it was given.',
+    );
     click(at);
     const target = flyHere({ ...angle, mode: FLIGHT_MODE_MISSION }, { latitudeRad: place.latitudeRad, longitudeRad: 0.3 - 0.001 / DEG }, run[10]!.output);
     expect(onApply).toHaveBeenCalledOnce();
     const [event] = onApply.mock.lastCall!;
     expect(event).toEqual({ kind: 'setpoint', target: { ...target, longitudeRad: expect.closeTo(target.longitudeRad, 12) } });
     expect(event).toMatchObject({ target: { mode: FLIGHT_MODE_POSITION } });
+  });
+
+  it('says why Start here started nothing, until a start goes through', () => {
+    const refuse = vi.fn<(place: Place) => void>(() => {
+      throw new Error('place.latitudeRad must be within ±1.4835298641951802 (85°), got 1.5');
+    });
+    const { rerender } = render(<MapView {...editing({ onStartAt: refuse })} />);
+    fireEvent.click(tool('Start here'));
+    expect(() => click(at)).not.toThrow();
+    expect(refuse).toHaveBeenCalledOnce();
+    expect(screen.getByRole('alert').textContent).toBe('✗The run cannot start there: place.latitudeRad must be within ±1.4835298641951802 (85°), got 1.5');
+    rerender(<MapView {...editing()} />);
+    click(at);
+    expect(onStartAt.mock.calls).toEqual([[place]]);
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('starts a new run at a clicked point with Start here, editing nothing', () => {

@@ -97,9 +97,14 @@ export const maplibreSurface: CreateMapSurface = (container, { bounds, theme, on
     if (!styled) map.setStyle(blankStyle(colors), { diff: false });
   });
 
+  // A draw while the run plays would put a dragged marker back, and MapLibre's drop reads the place the
+  // marker has: one being dragged stays where the pointer puts it.
+  const dragged = new Set<Marker>();
   const waypointMarker = (index: number) => {
     const m = marker('map-waypoint', '');
+    m.on('dragstart', () => dragged.add(m));
     m.on('dragend', () => {
+      dragged.delete(m);
       const { lng, lat } = m.getLngLat();
       const drawn = latest?.waypoints[index]?.at;
       if (drawn) m.setLngLat(drawn);
@@ -116,7 +121,7 @@ export const maplibreSurface: CreateMapSurface = (container, { bounds, theme, on
       onMap.delete(m);
       return;
     }
-    m.setLngLat(at);
+    if (!dragged.has(m)) m.setLngLat(at);
     if (!onMap.has(m)) {
       m.addTo(map);
       onMap.add(m);

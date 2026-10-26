@@ -327,6 +327,19 @@ describe('navigation', () => {
     expect([positions('waypoints'), lastScene().getObjectByName('target')?.visible]).toEqual([[], false]);
   });
 
+  it('drops the last run’s waypoints, route and target for a run without navigation, and frames without them', () => {
+    const { rerender } = measured({ samples: flying, navigation });
+    expect(positions('waypoints')).toHaveLength(2);
+    const camera = lastCamera();
+    const quad = sceneVector(run[10]!.positionM);
+    const framed = camera.position.distanceTo(quad);
+
+    rerender(<QuadView {...props({ samples: flying, initial: { ...initial } })} />);
+    const route = lastScene().getObjectByName('route') as Object3D & { geometry: BufferGeometry };
+    expect([positions('waypoints'), route.geometry.getAttribute('position').count, lastScene().getObjectByName('target')?.visible]).toEqual([[], 0, false]);
+    expect(camera.position.distanceTo(quad)).toBeLessThan(framed / 2);
+  });
+
   it('frames the waypoints from the first draw, the container measured before them or after', () => {
     const quad = sceneVector(run[10]!.positionM);
     const takesThemIn = () => {

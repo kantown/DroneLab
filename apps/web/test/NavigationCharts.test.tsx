@@ -35,9 +35,15 @@ const at = (positionM: { x: number; y: number }) => geodeticFromNed(origin, { ..
 const fix = at({ x: 1, y: 2 });
 const home = at({ x: 1.5, y: 2.5 });
 const MODES: FlightMode[] = [FLIGHT_MODE_ANGLE, FLIGHT_MODE_ANGLE, FLIGHT_MODE_ALTITUDE, FLIGHT_MODE_POSITION, FLIGHT_MODE_MISSION];
-const FLAGS = [FLIGHT_FLAG_UNALIGNED, 0, 0, FLIGHT_FLAG_NO_POSITION, FLIGHT_FLAG_NO_ALTITUDE | FLIGHT_FLAG_NO_HEADING];
+const FLAGS = [
+  FLIGHT_FLAG_UNALIGNED | FLIGHT_FLAG_NO_ALTITUDE | FLIGHT_FLAG_NO_POSITION,
+  0,
+  0,
+  FLIGHT_FLAG_NO_POSITION,
+  FLIGHT_FLAG_NO_ALTITUDE | FLIGHT_FLAG_NO_HEADING,
+];
 
-// t = 0..2 s of 4. Unaligned at tick 0; the first fix and pressure at tick 1, 1 m north and 2 m east
+// t = 0..2 s of 4. Unaligned at tick 0, so without an altitude or a position yet; the first fix and pressure at tick 1, 1 m north and 2 m east
 // of the origin, 102.5 m above sea level; home from tick 2, half a metre north-east of the fix. The
 // true heading turns 175° + 4k, through south at tick 2; the estimate's stays at 170°. A mode each
 // tick, from ANGLE to MISSION, and the flags the core sets as it loses one estimate after another.
@@ -138,13 +144,14 @@ describe('position', () => {
 describe('altitude', () => {
   it('reads the truth, the barometer as a standard altimeter less the origin, and the estimate above the start, in metres', () => {
     expect(readout(view('navAltitude', 1))).toEqual({ 'True altitude': '+3.00 m', Barometer: '+2.50 m', Estimate: '+3.00 m' });
-    expect(readout(view('navAltitude', 0.5))).toEqual({ 'True altitude': '+2.50 m', Barometer: '+2.50 m', Estimate: '–' });
+    // Before home: the altitude is from the barometer's reference alone.
+    expect(readout(view('navAltitude', 0.5))).toEqual({ 'True altitude': '+2.50 m', Barometer: '+2.50 m', Estimate: '+3.00 m' });
     expect(readout(view('navAltitude', 0))).toEqual({ 'True altitude': '+2.00 m', Barometer: '–', Estimate: '–' });
   });
 
-  it('draws the estimate while the core has home and an altitude', () => {
+  it('draws the estimate while the core has an altitude, before home too', () => {
     const html = view('navAltitude');
-    expect([pieces(path(html, 'quad-true')), pieces(path(html, 'quad-sensor')), pieces(path(html, 'quad-estimate'))]).toEqual([[5], [4], [2]]);
+    expect([pieces(path(html, 'quad-true')), pieces(path(html, 'quad-sensor')), pieces(path(html, 'quad-estimate'))]).toEqual([[5], [4], [3]]);
     expect(html).toContain('aria-label="True altitude, the barometer&#x27;s and the estimate over 4 s, in metres, ');
   });
 });
