@@ -3,7 +3,7 @@ import { FLIGHT_MODE_MISSION, FLIGHT_MODE_POSITION, SENSOR_FRESH_BARO, SENSOR_FR
 import { geodeticFromNed, type Geodetic, type Vec3 } from '@dronelab/physics';
 import { angleTarget, type QuadEventAt, type QuadInitial, type QuadSample, type QuadTarget, type QuadWaypoint } from '@dronelab/scenarios';
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { formatLngLat, type CreateMapSurface, type LngLat, type MapOverlays, type MapSurface, type MapSurfaceOptions } from '../src/map';
 import { MapView, type MapViewProps } from '../src/MapView';
@@ -27,7 +27,8 @@ const edited: QuadWaypoint[] = [
 const flyTo: QuadTarget = { ...angle, mode: FLIGHT_MODE_POSITION, latitudeRad: 0.9 + 5e-6, longitudeRad: 0.3 + 5e-6 };
 const events: QuadEventAt[] = [
   { tick: 5, event: { kind: 'setpoint', target: flyTo } },
-  { tick: 7, event: { kind: 'mission', waypoints: edited, current: 1 } },
+  // Its index differs from the one the core reports, which the samples carry.
+  { tick: 7, event: { kind: 'mission', waypoints: edited, current: 0 } },
   { tick: 7, event: { kind: 'setpoint', target: { ...angle, mode: FLIGHT_MODE_MISSION } } },
 ];
 
@@ -71,15 +72,32 @@ interface Fake extends MapSurface {
   dispose: ReturnType<typeof vi.fn<() => void>>;
 }
 
+// What every map was asked, in order: `draw 0`, `dispose 0`, `draw 1`...
+let log: string[] = [];
+function newFake(n: number): Fake {
+  return {
+    draw: vi.fn(() => void log.push(`draw ${n}`)),
+    resize: vi.fn(),
+    restyle: vi.fn(),
+    dispose: vi.fn(() => void log.push(`dispose ${n}`)),
+  };
+}
+
+// The latest map started.
 let fake: Fake;
+let fakes: Fake[] = [];
 let started: { container: HTMLElement; options: MapSurfaceOptions }[] = [];
 const createSurface: CreateMapSurface = (container, options) => {
   started.push({ container, options });
+  fake = newFake(fakes.length);
+  fakes.push(fake);
   return fake;
 };
 
 beforeEach(() => {
-  fake = { draw: vi.fn(), resize: vi.fn(), restyle: vi.fn(), dispose: vi.fn() };
+  log = [];
+  fakes = [];
+  fake = newFake(-1);
   started = [];
   vi.stubGlobal(
     'ResizeObserver',
@@ -215,10 +233,29 @@ it('shows the start before the first tick', () => {
   expect(readout()).toBe(`Before the first tick · ${formatLngLat(ned(origin, initial.positionM))}`);
 });
 
-it('shows an edit made since the latest sample, as a paused run takes it', () => {
-  const pending: QuadEventAt = { tick: 11, event: { kind: 'mission', waypoints: mission, current: 0 } };
-  render(<MapView {...props({ events: [...events, pending] })} />);
-  expect(drawn()?.waypoints).toEqual(waypoints(mission, 1));
+describe('a mission loaded since the latest sample, as a paused run takes it', () => {
+  const pending = (waypoints: QuadWaypoint[], current: number): QuadEventAt => ({ tick: 11, event: { kind: 'mission', waypoints, current } });
+
+  it('is flown from where its event starts it, not from the index the sample had in the old one', () => {
+    render(<MapView {...props({ events: [...events, pending(mission, 0)] })} />);
+    expect(drawn()).toMatchObject({ waypoints: waypoints(mission, 0), target: lngLat(mission[0]!) });
+  });
+
+  it('starts at most at its last waypoint, as the core clamps it, and with none has no target', () => {
+    const { rerender } = render(<MapView {...props({ events: [...events, pending([edited[2]!], 3)] })} />);
+    expect(drawn()).toMatchObject({ waypoints: waypoints([edited[2]!], 0), target: lngLat(edited[2]!) });
+    rerender(<MapView {...props({ events: [...events, pending([], 3)] })} />);
+    expect(drawn()).toMatchObject({ waypoints: [], route: [], target: null });
+  });
+
+  it('before the first sample, starts where its event says', () => {
+    const atStart: QuadEventAt[] = [
+      { tick: 0, event: { kind: 'mission', waypoints: edited, current: 2 } },
+      { tick: 0, event: { kind: 'setpoint', target: { ...angle, mode: FLIGHT_MODE_MISSION } } },
+    ];
+    render(<MapView {...props({ samples: [], events: atStart })} />);
+    expect(drawn()).toMatchObject({ waypoints: waypoints(edited, 2), target: lngLat(edited[2]!) });
+  });
 });
 
 it('flies the scenario’s target until a setpoint replaces it', () => {
@@ -322,8 +359,34 @@ it('says when the tiles fail, keeps drawing, and forgets it when a new map start
 
   rerender(<MapView {...props({ origin: { ...origin, longitudeRad: 0.31 } })} />);
   expect(started).toHaveLength(2);
-  expect(fake.dispose).toHaveBeenCalledOnce();
+  expect(fakes[0]?.dispose).toHaveBeenCalledOnce();
   expect(screen.queryByText(/^The map tiles could not load/)).toBeNull();
+});
+
+it('draws nothing more on a map once it is disposed, whether another one starts or none can', () => {
+  const { rerender } = render(<MapView {...props()} />);
+  rerender(<MapView {...props({ origin: { ...origin, longitudeRad: 0.31 } })} />);
+  expect(log).toEqual(['draw 0', 'dispose 0', 'draw 1']);
+
+  const lost: CreateMapSurface = () => {
+    throw new Error('WebGL 2 is not available');
+  };
+  rerender(<MapView {...props({ origin: { ...origin, longitudeRad: 0.31 }, createSurface: lost })} />);
+  rerender(<MapView {...props({ origin: { ...origin, longitudeRad: 0.31 }, createSurface: lost, hoverS: 0.2 })} />);
+  expect(log).toEqual(['draw 0', 'dispose 0', 'draw 1', 'dispose 1']);
+});
+
+it('names what was thrown when the map cannot start and it is not an Error', () => {
+  render(
+    <MapView
+      {...props({
+        createSurface: () => {
+          throw 'no context';
+        },
+      })}
+    />,
+  );
+  expect(screen.getByText('The map needs WebGL: no context.')).toBeTruthy();
 });
 
 it('credits OpenFreeMap, OpenMapTiles and OpenStreetMap', () => {

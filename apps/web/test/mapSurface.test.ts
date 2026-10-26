@@ -219,6 +219,23 @@ describe('the markers', () => {
     for (const name of ['map-estimate', 'map-home', 'map-target']) expect(marker(name)[0]?.addTo).toHaveBeenCalledTimes(2);
   });
 
+  it('hand the next mark on from one waypoint to another', () => {
+    const surface = maplibreSurface(container, options());
+    surface.draw(overlays());
+    surface.draw(
+      overlays({
+        waypoints: [
+          { at: [1.6, 2.6], altitudeM: 5, next: true },
+          { at: [1.7, 2.7], altitudeM: 12.25, next: false },
+        ],
+      }),
+    );
+    expect(marker('map-waypoint').map((m) => [m.getElement().classList.contains('next'), m.getElement().title])).toEqual([
+      [true, 'Waypoint 1, 5.0 m above home, flown next'],
+      [false, 'Waypoint 2, 12.3 m above home'],
+    ]);
+  });
+
   it('follow the mission as it grows and shrinks', () => {
     const surface = maplibreSurface(container, options());
     surface.draw(overlays());

@@ -101,8 +101,8 @@ export function runLines(samples: readonly QuadSample[], controlDtS: number, ori
 
 function lastBy<K extends QuadEventAt['event']['kind']>(events: readonly QuadEventAt[], kind: K, tick: number) {
   for (let i = events.length - 1; i >= 0; i--) {
-    const { tick: at, event } = events[i]!;
-    if (at <= tick && event.kind === kind) return event as Extract<QuadEventAt['event'], { kind: K }>;
+    const at = events[i]!;
+    if (at.tick <= tick && at.event.kind === kind) return at as { tick: number; event: Extract<QuadEventAt['event'], { kind: K }> };
   }
   return undefined;
 }
@@ -126,9 +126,15 @@ export function shownOverlays(run: MapRun, { index, hovered }: Shown): Omit<MapO
   // Hovered, what had been applied by that tick; at the latest, everything so far, which a paused run
   // may have added since its last sample.
   const tick = hovered ? index : Infinity;
-  const mission = lastBy(events, 'mission', tick)?.waypoints ?? run.mission;
-  const target = lastBy(events, 'setpoint', tick)?.target ?? run.target;
-  const next = shown?.output.missionIndex ?? 0;
+  const edit = lastBy(events, 'mission', tick);
+  const mission = edit?.event.waypoints ?? run.mission;
+  const target = lastBy(events, 'setpoint', tick)?.event.target ?? run.target;
+  // The shown sample's index is into the mission it flew. One loaded since (at the latest, an edit
+  // with no sample yet) starts where its event says, at most at its last waypoint, as the core's
+  // mission_load clamps it.
+  const loaded = edit === undefined || edit.tick <= index;
+  const start = Math.min(edit?.event.current ?? 0, mission.length - 1);
+  const next = shown && loaded ? shown.output.missionIndex : start;
 
   const pose = shown ?? run.initial;
   const output = shown?.output;

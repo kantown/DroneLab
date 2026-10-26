@@ -49,6 +49,9 @@ export function MapView({
 }: MapViewProps) {
   const container = useRef<HTMLDivElement>(null);
   const [surface, setSurface] = useState<MapSurface | null>(null);
+  // In the commit that replaces a map, the draw effect still sees the old one in state; only the one
+  // here may draw.
+  const live = useRef<MapSurface | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tileError, setTileError] = useState<string | null>(null);
 
@@ -69,12 +72,13 @@ export function MapView({
     const scheme = window.matchMedia?.('(prefers-color-scheme: dark)');
     const restyle = () => created.restyle(mapTheme(el));
     scheme?.addEventListener('change', restyle);
+    live.current = created;
     setSurface(created);
     return () => {
+      live.current = null;
       observer.disconnect();
       scheme?.removeEventListener('change', restyle);
       created.dispose();
-      setSurface(null);
     };
   }, [createSurface, origin, mission]);
 
@@ -86,7 +90,7 @@ export function MapView({
   );
 
   useEffect(() => {
-    surface?.draw({ ...lines, ...marks });
+    if (surface && surface === live.current) surface.draw({ ...lines, ...marks });
   }, [surface, lines, marks]);
 
   const tS = samples[shown.index]?.tS;
