@@ -22,9 +22,10 @@ function described(chunks: readonly ReturnType<typeof chunk>[]): string | undefi
 }
 
 describe('LogStream description', () => {
-  it('is the chunks put together', () => {
+  it('is the chunks put together, when they hash to the contract', () => {
     expect(described(offsets.map(real))).toBe(CONTRACT_SCHEMA);
     expect(described(offsets.slice(1).map(real))).toBeUndefined();
+    expect(described(offsets.map((offset, i) => (i === 2 ? chunk(offset, real(offset).items.map((byte) => byte ^ 1)) : real(offset))))).toBeUndefined();
   });
 
   it('skips an empty chunk, one under another total, one past the total and a second one at an offset', () => {
@@ -34,7 +35,7 @@ describe('LogStream description', () => {
       described([
         chunk(0, new Uint8Array()),
         first!,
-        chunk(second!.payload.offset, second!.items, TOTAL + 1),
+        chunk(second!.payload.offset, second!.items.map((byte) => byte ^ 1), TOTAL + 1),
         chunk(last, new Uint8Array(TOTAL - last + 1)),
         second!,
         ...rest,

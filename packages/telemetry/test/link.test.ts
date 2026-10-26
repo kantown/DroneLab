@@ -1,9 +1,9 @@
-import { MESSAGE_TYPE_ARM, MESSAGE_TYPE_DISARM, MESSAGE_TYPE_LOG_START, MESSAGE_TYPE_MARKER, MESSAGE_TYPE_SENSOR_FRAME, encodeFrame, encodeMessage, type LogStart, type Marker } from '@dronelab/protocol';
+import { MESSAGE_TYPE_ARM, MESSAGE_TYPE_DISARM, MESSAGE_TYPE_FLIGHT_OUTPUT, MESSAGE_TYPE_LOG_START, MESSAGE_TYPE_MARKER, MESSAGE_TYPE_RESET, MESSAGE_TYPE_SENSOR_FRAME, encodeFrame, encodeMessage, type Marker } from '@dronelab/protocol';
 import { createRng } from '@dronelab/sim-sensors';
 import { describe, expect, it } from 'vitest';
 
-import { Link, MockTransport, ReplayTransport, TelemetryModel, readLog, type ByteListener, type ByteSource, type LogModel, type ReadLogResult, type TimedChunk, type TickView } from '../src';
-import { DT_US, bytesOf, concat, flipped, framesOf, logStart, rawFrame, sample, simLog, simMessages, tickInput, writeLog, type ParsedFrame } from './logs';
+import { Link, MockTransport, ReplayTransport, TelemetryModel, readLog, type ByteListener, type ByteSource, type LinkOptions, type LogModel, type LogReport, type ReadLogResult, type TimedChunk, type TickView } from '../src';
+import { DT_US, bytesOf, concat, flipped, framesOf, logStart, rawFrame, rearranged, sample, simLog, simMessages, tickInput, tickOutput, writeLog, type ParsedFrame, type Timed } from './logs';
 
 function read(bytes: Uint8Array): Extract<ReadLogResult, { ok: true }> {
   const result = readLog(bytes);
@@ -21,16 +21,31 @@ interface Played {
   telemetry: TelemetryModel;
 }
 
-function player(chunks: readonly TimedChunk[], header: LogStart | undefined, fileStart?: boolean): Played {
+function player(chunks: readonly TimedChunk[], options: LinkOptions): Played {
   const replay = new ReplayTransport(chunks);
-  const link = new Link(replay, { header, fileStart });
+  const link = new Link(replay, options);
   return { replay, link, telemetry: new TelemetryModel(link) };
 }
 
-function playThrough(chunks: readonly TimedChunk[], header?: LogStart, fileStart?: boolean): Played {
-  const played = player(chunks, header, fileStart);
+function playThrough(chunks: readonly TimedChunk[], options: LinkOptions): Played {
+  const played = player(chunks, options);
   played.replay.seek(played.replay.endUs);
   return played;
+}
+
+// What a straight play of a log's chunks reports for those after t, where playback resumes after a
+// seek to t. The damaged tail counts from the seek.
+function reportAfter(model: LogModel, t: number): LogReport {
+  const chunks = model.chunks();
+  const from = chunks.findIndex((c) => c.timeUs > t);
+  const all = playThrough(chunks, { log: model }).link.report;
+  const before = playThrough(chunks.slice(0, from < 0 ? chunks.length : from), { log: model }).link.report;
+  const counts = Object.fromEntries(Object.entries(all).map(([key, value]) => [key, typeof value === 'number' ? value - (before[key as keyof LogReport] as number) : value]));
+  const reserved = Object.entries(all.reserved)
+    .map(([name, n]) => [name, n - (before.reserved[name] ?? 0)] as const)
+    .filter(([, n]) => n > 0);
+  const bytesAfter = from < 0 ? 0 : concat(...chunks.slice(from).map((c) => c.bytes)).length;
+  return { ...(counts as unknown as LogReport), gaps: all.gaps.slice(before.gaps.length), reserved: Object.fromEntries(reserved), damagedTailBytes: Math.min(all.damagedTailBytes, bytesAfter) };
 }
 
 // Sends bytes in pieces on a fault-free line, to a link at the far end.
@@ -92,7 +107,7 @@ describe('Link over readLog chunks', () => {
     const { model, report } = read(bytes);
     expect(report.damagedTailBytes).toBeGreaterThan(0);
     expect(report.gaps.length).toBe(2);
-    const { link, telemetry } = playThrough(model.chunks(), model.start);
+    const { link, telemetry } = playThrough(model.chunks(), { log: model });
     expect(link.report).toEqual(report);
     expect(telemetry.ticks).toEqual(ticksOf(model));
   });
@@ -101,7 +116,7 @@ describe('Link over readLog chunks', () => {
     const a = damagedLog(300);
     const b = simLog({ ticks: 30, start: logStart({ sessionId: 0xb0b }) });
     const { model } = read(concat(a, b));
-    const { link } = playThrough(model.chunks(), model.start);
+    const { link } = playThrough(model.chunks(), { log: model });
     expect(link.report).toEqual(read(a).report);
   });
 
@@ -109,7 +124,7 @@ describe('Link over readLog chunks', () => {
     const bytes = simLog({ ticks: 3 });
     const n = framesOf(bytes).length;
     const { model, report } = read(concat(bytes, rawFrame(MESSAGE_TYPE_ARM, n, 6000, new Uint8Array()), rawFrame(MESSAGE_TYPE_DISARM, n + 1, 8000, new Uint8Array())));
-    const { link, telemetry } = playThrough(model.chunks(), model.start);
+    const { link, telemetry } = playThrough(model.chunks(), { log: model });
     expect(link.report.reserved).toEqual(report.reserved);
     expect(telemetry.markers).toEqual([
       { timeUs: 6000, kind: 'arm' },
@@ -203,6 +218,7 @@ describe('Link without a header', () => {
     expect(link.report.heldDropped).toBe(late.length);
     expect(link.report.gaps).toEqual([]);
     expect(link.header).toEqual(logStart());
+    expect(telemetry.start).toEqual(logStart());
     // The target came at the start, before anything the link kept.
     const untargeted = (ticks: readonly TickView[]) =>
       ticks.map((tick) => {
@@ -230,12 +246,15 @@ describe('Link without a header', () => {
     expect(telemetry.ticks).toEqual([]);
   });
 
-  it('drops what it held at a refusal once, and holds nothing after it', () => {
+  it('drops what it held at a refusal, once, and holds nothing after it', () => {
     const bytes = simLog({ ticks: 20, start: logStart({ contractHash: 0x1234abcd }) });
     const frames = framesOf(bytes);
     const end = frames.map((f) => f.type).lastIndexOf(MESSAGE_TYPE_LOG_START);
-    const { link, telemetry } = feed([bytes.subarray(frames[8]!.offset)]);
+    const { source, link, telemetry } = hand();
+    source.bytes(bytes.subarray(frames[8]!.offset));
     expect(link.report.refusal).toMatch(/0x1234abcd/);
+    expect(link.report.heldDropped).toBe(end - 8);
+    source.end();
     expect(link.report.heldDropped).toBe(end - 8);
     expect(link.report.frames).toBe(frames.length - 8);
     expect(telemetry.ticks).toEqual([]);
@@ -355,6 +374,16 @@ describe('Link listeners', () => {
     expect(heard).toEqual({ ends: 1, messages: 2, stopped: 1 });
   });
 
+  it('do not hear a message once another listener stops them during its delivery', () => {
+    const { source, link } = hand({ header: logStart() });
+    let heard = 0;
+    let stop = () => {};
+    link.listen({ onMessage: () => stop() });
+    stop = link.listen({ onMessage: () => heard++ });
+    source.bytes(bytesOf(bytes, frames[0]!));
+    expect(heard).toBe(0);
+  });
+
   it('get nothing from a closed link, which stops listening to its source', () => {
     const { source, link } = hand({ header: logStart() });
     let messages = 0;
@@ -382,6 +411,27 @@ describe('TelemetryModel', () => {
     expect(link.report.frames).toBe(frames.length);
   });
 
+  it('keeps the header the link took when a copy of the same session differs from it', () => {
+    const bytes = simLog({ ticks: 2 });
+    const copy = encodeMessage({ type: MESSAGE_TYPE_LOG_START, payload: logStart({ scenarioHash: 7 }) });
+    const { link, telemetry } = feed([bytes, rawFrame(MESSAGE_TYPE_LOG_START, framesOf(bytes).length, 4000, copy)], { header: logStart() });
+    expect(link.report.headerMismatches).toBe(1);
+    expect(telemetry.start).toEqual(logStart());
+  });
+
+  it('reads on after a discontinuity at the end of a log given it as a straight play past its end would', () => {
+    const bytes = simLog({ ticks: 5 });
+    const { model } = read(bytes);
+    const chunks = model.chunks();
+    const { source, link, telemetry } = hand({ log: model });
+    source.bytes(bytes);
+    const ticks = [...telemetry.ticks];
+    source.discontinuity(chunks.at(-1)!.timeUs);
+    source.bytes(concat(...chunks.slice(-4).map((c) => c.bytes)));
+    expect(link.report.duplicates + link.report.repeats).toBe(4);
+    expect(telemetry.ticks).toEqual(ticks);
+  });
+
   it("voids the ticks and markers after a discontinuity's time", () => {
     const startUs = 1000;
     const marker = (tick: number) => ({ message: { type: MESSAGE_TYPE_MARKER, payload: { ...sample<Marker>('Marker', tick), tick } }, timeUs: startUs + tick * DT_US }) as const;
@@ -401,12 +451,12 @@ describe('seeking', () => {
   const bytes = damagedLog(2000);
   const { model } = read(bytes);
   const chunks = model.chunks();
-  const straight = playThrough(chunks, model.start).telemetry.ticks;
+  const straight = playThrough(chunks, { log: model }).telemetry.ticks;
   const damagedTimes = [60, 3, 400].map((i) => chunks[i]!.timeUs);
 
   it.each([1, 2, 3])('back and forth ends with the same ticks as a straight play, inside a corrupt region too (seed %i)', (seed) => {
     const rng = createRng(seed);
-    const { replay, telemetry } = player(chunks, model.start);
+    const { replay, telemetry } = player(chunks, { log: model });
     const times = [...damagedTimes, ...Array.from({ length: 30 }, () => replay.startUs + (rng.uint32() % (replay.endUs - replay.startUs)))];
     for (const t of times) {
       replay.seek(t);
@@ -416,28 +466,101 @@ describe('seeking', () => {
     expect(telemetry.ticks).toEqual(straight);
   });
 
-  it('reports after each seek what a straight play from there would', () => {
+  it('reports after each seek what a straight play reports from there', () => {
     const rng = createRng(7);
-    const { replay, link } = player(chunks, model.start);
+    const { replay, link } = player(chunks, { log: model });
     replay.seek(replay.endUs);
     for (const t of [...damagedTimes, ...Array.from({ length: 12 }, () => rng.uint32() % replay.endUs)]) {
       replay.seek(t);
       replay.seek(replay.endUs);
-      const fresh = playThrough(
-        chunks.filter((c) => c.timeUs > t),
-        model.start,
-        false,
-      );
-      expect(link.report).toEqual(fresh.link.report);
+      expect(link.report).toEqual(reportAfter(model, t));
       expect(link.report.restarts + link.report.repeats + link.report.duplicates + link.report.timestampStepsBack).toBe(0);
     }
   });
 
   it('reports no gap after a seek into a clean stretch', () => {
-    const { replay, link } = player(chunks, model.start);
+    const { replay, link } = player(chunks, { log: model });
     replay.seek(chunks[1000]!.timeUs);
     replay.seek(chunks[500]!.timeUs);
     replay.seek(chunks[900]!.timeUs);
     expect(link.report.gaps).toEqual([]);
+  });
+});
+
+// Tick 2 comes again, with other values, before tick 3.
+function repeatedTick(): Uint8Array {
+  const messages: Timed[] = simMessages({ ticks: 3 });
+  messages.push({ message: { type: MESSAGE_TYPE_SENSOR_FRAME, payload: { ...tickInput(77), tick: 2 } }, timeUs: 3 * DT_US });
+  messages.push({ message: { type: MESSAGE_TYPE_FLIGHT_OUTPUT, payload: { ...tickOutput(77), tick: 2 } }, timeUs: 3 * DT_US });
+  for (let tick = 3; tick < 8; tick++) {
+    messages.push({ message: { type: MESSAGE_TYPE_SENSOR_FRAME, payload: tickInput(tick) }, timeUs: tick * DT_US });
+    messages.push({ message: { type: MESSAGE_TYPE_FLIGHT_OUTPUT, payload: tickOutput(tick) }, timeUs: tick * DT_US });
+  }
+  return writeLog(messages);
+}
+
+// After a RESET the ticks start again from 0, with other values.
+function ticksAgain(): Uint8Array {
+  const messages: Timed[] = simMessages({ ticks: 5 });
+  const at = 5 * DT_US;
+  messages.push({ message: { type: MESSAGE_TYPE_RESET }, timeUs: at });
+  for (let tick = 0; tick < 5; tick++) {
+    messages.push({ message: { type: MESSAGE_TYPE_SENSOR_FRAME, payload: { ...tickInput(tick + 100), tick } }, timeUs: at + tick * DT_US });
+    messages.push({ message: { type: MESSAGE_TYPE_FLIGHT_OUTPUT, payload: tickOutput(tick, 50) }, timeUs: at + tick * DT_US });
+  }
+  return writeLog(messages);
+}
+
+// Fifty frames come again.
+const repeatedStretch = () => rearranged(simLog({ ticks: 100 }), (fs) => [...fs.slice(0, 200), ...fs.slice(150, 200), ...fs.slice(200)]);
+
+// The last frame of tick 5 is lost, so tick 6's first frame shows the gap.
+function lostBeforeTick(): Uint8Array {
+  const bytes = simLog({ ticks: 20 });
+  const frames = framesOf(bytes);
+  const tick6 = frames.findIndex((f) => f.type === MESSAGE_TYPE_SENSOR_FRAME && f.timestampUs === 6 * DT_US);
+  return rearranged(bytes, (fs) => fs.filter((_, i) => i !== tick6 - 1));
+}
+
+describe('seeking over a log with anomalies', () => {
+  // Each with how much of its anomaly readLog finds.
+  const logs: [string, Uint8Array, (read: { model: LogModel; report: LogReport }) => number][] = [
+    ['a repeated tick', repeatedTick(), ({ report }) => report.tickRepeats],
+    ['ticks again after a RESET', ticksAgain(), ({ report }) => report.tickRepeats],
+    ['a repeated stretch', repeatedStretch(), ({ report }) => report.repeats],
+    ['a frame lost before a tick', lostBeforeTick(), ({ report }) => report.lostFrames],
+    ['a timestamp wrap', simLog({ ticks: 20, startUs: 2 ** 32 - 10 * DT_US }), ({ model }) => model.tick(model.tickCount - 1).timeUs - 2 ** 32],
+  ];
+
+  it.each(logs)('ends with the ticks and the report of a straight play from wherever it seeks (%s)', (_, bytes, anomaly) => {
+    const { model, report } = read(bytes);
+    expect(anomaly({ model, report })).toBeGreaterThan(0);
+    const chunks = model.chunks();
+    const straight = playThrough(chunks, { log: model }).telemetry;
+    expect(straight.ticks).toEqual(ticksOf(model));
+    const end = chunks.at(-1)!.timeUs;
+    for (const t of [chunks[0]!.timeUs - 1, ...new Set(chunks.map((c) => c.timeUs).filter((t) => t < end))]) {
+      const { replay, link, telemetry } = player(chunks, { log: model });
+      replay.seek(replay.endUs);
+      replay.seek(t);
+      replay.seek(replay.endUs);
+      expect(telemetry.ticks, `${t} µs`).toEqual(straight.ticks);
+      expect(telemetry.markers).toEqual(straight.markers);
+      expect(link.report, `${t} µs`).toEqual(reportAfter(model, t));
+    }
+  });
+
+  it.each(logs)('back and forth ends with the ticks of a straight play (%s)', (_, bytes) => {
+    const { model } = read(bytes);
+    const chunks = model.chunks();
+    const straight = playThrough(chunks, { log: model }).telemetry.ticks;
+    const rng = createRng(11);
+    const { replay, telemetry } = player(chunks, { log: model });
+    for (let i = 0; i < 40; i++) {
+      replay.seek(replay.startUs + (rng.uint32() % (replay.endUs - replay.startUs + 1)));
+      for (let n = rng.uint32() % 3; n > 0; n--) replay.step();
+    }
+    replay.seek(replay.endUs);
+    expect(telemetry.ticks).toEqual(straight);
   });
 });

@@ -3,7 +3,6 @@ import {
   MESSAGE_TYPE_CONTROL_TARGET,
   MESSAGE_TYPE_DISARM,
   MESSAGE_TYPE_FLIGHT_OUTPUT,
-  MESSAGE_TYPE_LOG_START,
   MESSAGE_TYPE_MARKER,
   MESSAGE_TYPE_SENSOR_FRAME,
   MESSAGE_TYPE_SIM_TRUTH,
@@ -21,26 +20,22 @@ export class TelemetryModel {
   private tickList: TickView[] = [];
   private markerList: LogMarker[] = [];
   private targets: { timeUs: number; target: ControlTarget }[] = [];
-  private header: LogStart | undefined;
   private readonly stop: () => void;
 
-  constructor(link: Link) {
-    this.header = link.header;
+  constructor(private readonly link: Link) {
     this.stop = link.listen({
       onMessage: (message, frame) => this.message(message, frame),
       onReserved: (type, _name, frame) => {
         if (type === MESSAGE_TYPE_ARM || type === MESSAGE_TYPE_DISARM) this.markerList.push({ timeUs: frame.timeUs, kind: type === MESSAGE_TYPE_ARM ? 'arm' : 'disarm' });
       },
       onDiscontinuity: (timeUs) => this.truncate(timeUs),
-      onRestart: (header) => {
-        this.header = header;
-        this.truncate(-Infinity);
-      },
+      onRestart: () => this.truncate(-Infinity),
     });
   }
 
+  // The header the link took: a copy that differs from it does not replace it.
   get start(): LogStart | undefined {
-    return this.header;
+    return this.link.header;
   }
 
   get ticks(): readonly TickView[] {
@@ -58,9 +53,6 @@ export class TelemetryModel {
   private message(message: Message, frame: LinkFrame) {
     const { timeUs } = frame;
     switch (message.type) {
-      case MESSAGE_TYPE_LOG_START:
-        this.header = message.payload;
-        return;
       case MESSAGE_TYPE_CONTROL_TARGET:
         this.targets.push({ timeUs, target: message.payload });
         return;

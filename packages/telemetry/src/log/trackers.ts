@@ -13,7 +13,8 @@ export type SequenceStart = 'file' | 'baseline';
 // back) never moves the highest, so a duplicated stretch neither reads as a gap of four billion nor
 // counts anything twice.
 export class SequenceTracker {
-  private highest: number | undefined;
+  // The highest sequence seen, or undefined until a baseline comes.
+  highest: number | undefined;
 
   constructor(start: SequenceStart) {
     this.reset(start);
@@ -43,10 +44,16 @@ export class TimestampTracker {
   private raw: number | undefined;
   private unwrapped = 0;
 
-  // Near a known time, as after a seek to it, so a wrap before it is not lost.
+  // Near a known time, as after a seek to it, so a wrap before it is not lost. Given another
+  // tracker's timeUs, it reads on as that tracker does.
   reset(nearUs?: number): void {
     this.raw = nearUs === undefined ? undefined : modU32(nearUs);
     this.unwrapped = nearUs ?? 0;
+  }
+
+  // Unwrapped, where the clock stands; undefined until the first frame.
+  get timeUs(): number | undefined {
+    return this.raw === undefined ? undefined : this.unwrapped;
   }
 
   see(timestampUs: number): { timeUs: number; stepBack: boolean } {

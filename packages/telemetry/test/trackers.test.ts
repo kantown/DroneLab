@@ -45,6 +45,17 @@ describe('SequenceTracker', () => {
     expect(back.see(11)).toEqual({ kind: 'next' });
   });
 
+  it('shows the highest sequence, and takes one to read on from', () => {
+    const tracker = new SequenceTracker('baseline');
+    expect(tracker.highest).toBeUndefined();
+    tracker.see(7);
+    tracker.see(5);
+    expect(tracker.highest).toBe(7);
+    const resumed = new SequenceTracker('baseline');
+    resumed.highest = tracker.highest;
+    expect([resumed.see(7), resumed.see(9)]).toEqual([{ kind: 'duplicate' }, { kind: 'gap', lost: 1 }]);
+  });
+
   it('starts again on a reset', () => {
     const tracker = new SequenceTracker('file');
     tracker.see(0);
@@ -75,6 +86,18 @@ describe('TimestampTracker', () => {
     tracker.see(0);
     expect(tracker.see(HALF - 1)).toEqual({ timeUs: HALF - 1, stepBack: false });
     expect(tracker.see(U32 - 1)).toEqual({ timeUs: HALF - 1, stepBack: true });
+  });
+
+  it('shows where the clock stands, and reads on from it as the tracker that gave it', () => {
+    const tracker = new TimestampTracker();
+    expect(tracker.timeUs).toBeUndefined();
+    tracker.see(U32 - 10);
+    tracker.see(5);
+    tracker.see(1);
+    expect(tracker.timeUs).toBe(U32 + 5);
+    const resumed = new TimestampTracker();
+    resumed.reset(tracker.timeUs);
+    expect([resumed.see(3), resumed.see(9)]).toEqual([tracker.see(3), tracker.see(9)]);
   });
 
   it('unwraps after a reset near a time past a wrap', () => {

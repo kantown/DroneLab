@@ -35,7 +35,7 @@ import {
 import type { Column, RunColumns } from '../compare';
 import type { TimedChunk } from '../transport';
 import { OWN_DESCRIPTION, leaves, readLeaf, type Leaf } from './description';
-import { LogStream, decodeLogStart, headerRefusal, isLogStart, type FrameStatus, type LogReport, type StreamFrame } from './stream';
+import { LogStream, decodeLogStart, headerRefusal, isLogStart, type FrameStatus, type LogReport, type StreamFrame, type StreamState } from './stream';
 
 // What a log holds for one tick. Every field but the tick and its time may be missing, and the views
 // treat a missing field as they treat missing truth.
@@ -121,13 +121,32 @@ class Builder {
   readonly missions: Change<Mission>[] = [];
   readonly resets: Change<undefined>[] = [];
   readonly markers: LogMarker[] = [];
+  // Where playback resumes after a seek: each chunk time, and the state a straight play has before
+  // the first chunk at it. `end` is the state after the last frame.
+  readonly resume: { timeUs: number[]; state: StreamState[]; end: StreamState };
   private pending: Pending[] = [];
   private target = NONE;
   private lastInputTick: number | undefined;
+  private lastTimeUs: number | undefined;
 
-  add(f: StreamFrame): void {
+  constructor(start: StreamState) {
+    this.resume = { timeUs: [0], state: [start], end: start };
+  }
+
+  // `after`: the stream's state once it has read the frame.
+  add(f: StreamFrame, after: StreamState): void {
     const frames = this.frames;
     const index = frames.offset.length;
+    const resume = this.resume;
+    if (f.timeUs !== undefined) {
+      if (this.lastTimeUs === undefined) resume.timeUs[0] = f.timeUs;
+      else if (f.timeUs > this.lastTimeUs) {
+        resume.timeUs.push(f.timeUs);
+        resume.state.push(resume.end);
+      }
+      this.lastTimeUs = f.timeUs;
+    }
+    resume.end = after;
     frames.offset.push(f.offset);
     frames.size.push(f.size);
     frames.type.push(f.type);
@@ -138,10 +157,7 @@ class Builder {
     frames.lostBefore.push(f.lostBefore);
     frames.tick.push(f.tick ?? NONE);
     const timeUs = f.timeUs ?? NONE;
-    if (f.status === 'reserved') {
-      if (f.type === MESSAGE_TYPE_ARM || f.type === MESSAGE_TYPE_DISARM) this.markers.push({ timeUs, kind: f.type === MESSAGE_TYPE_ARM ? 'arm' : 'disarm' });
-      return;
-    }
+    if (f.status === 'reserved' && (f.type === MESSAGE_TYPE_ARM || f.type === MESSAGE_TYPE_DISARM)) this.markers.push({ timeUs, kind: f.type === MESSAGE_TYPE_ARM ? 'arm' : 'disarm' });
     if (f.status !== 'accepted') return;
     const payload = view(f.payload);
     switch (f.type) {
@@ -209,6 +225,7 @@ export class LogModel {
   readonly markers: readonly LogMarker[];
   private readonly frames: Builder['frames'];
   private readonly ticks: Builder['ticks'];
+  private readonly resume: Builder['resume'];
   private readonly data: DataView;
   private columnCache: RunColumns | undefined;
 
@@ -221,7 +238,7 @@ export class LogModel {
     readonly description: string | undefined,
     built: Builder,
   ) {
-    ({ frames: this.frames, ticks: this.ticks, params: this.params, targets: this.targets, missions: this.missions, resets: this.resets, markers: this.markers } = built);
+    ({ frames: this.frames, ticks: this.ticks, resume: this.resume, params: this.params, targets: this.targets, missions: this.missions, resets: this.resets, markers: this.markers } = built);
     this.data = view(bytes);
   }
 
@@ -312,22 +329,36 @@ export class LogModel {
   }
 
   // One chunk a frame, the bytes before it included, at the frame's time; a last one holds the bytes
-  // after the last frame. Times never decrease: a frame without an accepted time of its own takes the
-  // one before.
+  // after the last frame. A frame without an accepted time of its own takes the one before, and the
+  // frames before the first with one take its time, so times never decrease: the unwrapped times
+  // never do.
   chunks(): TimedChunk[] {
     const f = this.frames;
     const chunks: TimedChunk[] = [];
     let from = 0;
-    let timeUs: number | undefined;
+    let timeUs = this.resume.timeUs[0]!;
     for (let i = 0; i < this.frameCount; i++) {
-      const own = f.timeUs[i] === NONE ? (timeUs ?? f.timestampUs[i]!) : f.timeUs[i]!;
-      timeUs = Math.max(timeUs ?? own, own);
+      if (f.timeUs[i] !== NONE) timeUs = f.timeUs[i]!;
       const end = f.offset[i]! + f.size[i]!;
       chunks.push({ timeUs, bytes: this.bytes.subarray(from, end) });
       from = end;
     }
-    if (from < this.bytes.length) chunks.push({ timeUs: timeUs ?? 0, bytes: this.bytes.subarray(from) });
+    if (from < this.bytes.length) chunks.push({ timeUs, bytes: this.bytes.subarray(from) });
     return chunks;
+  }
+
+  // The state a straight play of the chunks has before the first one later than timeUs, where
+  // playback resumes after a discontinuity at it.
+  resumeState(timeUs: number): StreamState {
+    const times = this.resume.timeUs;
+    let lo = 0;
+    let hi = times.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (times[mid]! <= timeUs) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo < times.length ? this.resume.state[lo]! : this.resume.end;
   }
 
   private payloadAt(frame: number): number | undefined {
@@ -391,8 +422,8 @@ export function readLog(bytes: Uint8Array): ReadLogResult {
   const refusal = headerRefusal(found.start);
   if (refusal) return { ok: false, reason: refusal };
   const segment = bytes.subarray(0, found.segmentEnd);
-  const builder = new Builder();
-  const stream = new LogStream({ header: found.start, start: 'file', onFrame: (frame) => builder.add(frame) });
+  const stream: LogStream = new LogStream({ header: found.start, start: 'file', onFrame: (frame) => builder.add(frame, stream.state) });
+  const builder = new Builder(stream.state);
   stream.push(segment);
   stream.finish();
   builder.finish();

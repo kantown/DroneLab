@@ -1,5 +1,6 @@
 import { CONTRACT_MESSAGE_TABLE, decodeMessage, type LogStart, type Message } from '@dronelab/protocol';
 
+import type { LogModel } from './log/read';
 import { LogStream, type LogReport, type StreamFrame } from './log/stream';
 import type { ByteSource } from './transport';
 
@@ -24,8 +25,12 @@ export interface LinkOptions {
   // The header readLog found, as playback from a file has it. Without one the link waits for a
   // header copy, holding what it cannot decode yet.
   header?: LogStart;
+  // The log the source plays as its chunks, from the start: the link takes its header, and after a
+  // discontinuity at t reads on in the state a straight play has before the first chunk later than
+  // t, so a seek changes nothing it delivers.
+  log?: LogModel;
   // Whether the bytes start at a log's start, where its first frame is sequence 0. By default when
-  // given a header.
+  // given a header or a log.
   fileStart?: boolean;
   // How long a frame waits for a header copy.
   holdUs?: number;
@@ -38,9 +43,11 @@ export class Link {
   private readonly stopListening: () => void;
 
   constructor(source: ByteSource, options: LinkOptions = {}) {
+    const { log } = options;
+    const header = log?.start ?? options.header;
     this.stream = new LogStream({
-      header: options.header,
-      start: (options.fileStart ?? options.header !== undefined) ? 'file' : 'baseline',
+      header,
+      start: (options.fileStart ?? header !== undefined) ? 'file' : 'baseline',
       holdUs: options.holdUs,
       onFrame: (frame) => this.deliver(frame),
       onRestart: (header) => this.each((listener) => listener.onRestart?.(header)),
@@ -48,7 +55,8 @@ export class Link {
     this.stopListening = source.listen({
       onBytes: (bytes) => this.stream.push(bytes),
       onDiscontinuity: (timeUs) => {
-        this.stream.reset(timeUs);
+        if (log) this.stream.resume(log.resumeState(timeUs));
+        else this.stream.reset(timeUs);
         this.each((listener) => listener.onDiscontinuity?.(timeUs));
       },
       onEnd: () => {

@@ -166,7 +166,15 @@ describe('LogWriter and readLog', () => {
     writer.close();
     expect(() => writer.append({ type: MESSAGE_TYPE_RESET }, 6)).toThrow(/closed/);
     expect(() => new LogWriter(logStart(), 0)).toThrow(/positive/);
+    expect(() => new LogWriter(logStart(), Infinity)).toThrow(/finite/);
     expect(() => new LogWriter(logStart(), 1)).not.toThrow();
+  });
+
+  it('returns the same bytes when closed again', () => {
+    const writer = new LogWriter(logStart());
+    writer.append({ type: MESSAGE_TYPE_RESET }, 5);
+    const bytes = writer.close();
+    expect(writer.close()).toBe(bytes);
   });
 
   it('writes a header and its copy for a log with no frames', () => {
@@ -321,6 +329,12 @@ describe('the report', () => {
     expect(result.report.gaps).toEqual([{ sequence: f.sequence + 1, lost: 1 }]);
     expect(result.model.frame(at).status).toBe('wrongLength');
     expect(result.model.tick(result.model.indexOfTick(result.model.frame(at - 1).tick!)).output).toBeUndefined();
+  });
+
+  it('drops a LOG_START too short to read, and reads the log', () => {
+    const result = readLog(concat(rawFrame(MESSAGE_TYPE_LOG_START, 0, 0, new Uint8Array(10)), bytes));
+    expect(result.ok && result.report.wrongLength).toBe(1);
+    expect(result.ok && result.model.tickCount).toBe(600);
   });
 
   it('counts an unknown type and skips it', () => {
@@ -517,6 +531,13 @@ describe('chunks', () => {
     expect(chunks[20]!.timeUs).toBe(frames[20]!.timestampUs);
     expect(chunks.at(-1)).toEqual({ timeUs: frames.at(-1)!.timestampUs, bytes: garbage });
     expect(read(bytes).model.chunks().length).toBe(frames.length);
+  });
+
+  it('give the frames before the first with a time of its own that time', () => {
+    const bytes = simLog({ ticks: 3 });
+    const { model } = read(concat(rawFrame(MESSAGE_TYPE_FLIGHT_OUTPUT, 0, 900_000, new Uint8Array(3)), bytes));
+    expect(model.frame(0).status).toBe('wrongLength');
+    expect(model.chunks().map((c) => c.timeUs)).toEqual([0, ...framesOf(bytes).map((f) => f.timestampUs)]);
   });
 
   it('give a frame without a time of its own the time before it, even when that is 0', () => {

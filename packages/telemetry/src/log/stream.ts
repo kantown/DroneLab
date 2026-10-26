@@ -140,11 +140,29 @@ const TICK_BIT = { [MESSAGE_TYPE_SENSOR_FRAME]: 1, [MESSAGE_TYPE_FLIGHT_OUTPUT]:
 const INPUT = 1;
 const OUTPUT = 2;
 
+// What a straight play carries from one frame to the next, besides its report.
+export interface StreamState {
+  // The highest sequence, or undefined until a baseline comes.
+  sequence: number | undefined;
+  // Unwrapped, where the clock stands.
+  timeUs: number | undefined;
+  lastInput: number | undefined;
+  // The last tick a frame was accepted for, and which of its frames came.
+  entry: number | undefined;
+  filled: number;
+}
+
+type TickState = Pick<StreamState, 'lastInput' | 'entry' | 'filled'>;
+
 // Ticks go up by one through a log and never repeat; a tick's input, output and truth come together.
-class Ticks {
-  private lastInput: number | undefined;
-  private entry: number | undefined;
-  private filled = 0;
+class Ticks implements TickState {
+  lastInput: number | undefined;
+  entry: number | undefined;
+  filled = 0;
+
+  constructor(state?: TickState) {
+    if (state) ({ lastInput: this.lastInput, entry: this.entry, filled: this.filled } = state);
+  }
 
   // Whether the frame belongs to the tick it names, counting what it shows on the way. The last
   // input is never past the entry, so an input at or before it is caught here or as the entry's
@@ -219,6 +237,11 @@ export class LogStream {
     return this.header;
   }
 
+  get state(): StreamState {
+    const { lastInput, entry, filled } = this.ticks;
+    return { sequence: this.sequence.highest, timeUs: this.timestamps.timeUs, lastInput, entry, filled };
+  }
+
   // The header's description, once every chunk of it has come and it hashes to the header's
   // contract.
   get description(): string | undefined {
@@ -250,13 +273,26 @@ export class LogStream {
   // A discontinuity: the bytes that follow may start mid-frame, and the report starts again. The
   // header stays.
   reset(nearUs?: number): void {
+    this.clear();
+    this.sequence.reset('baseline');
+    this.timestamps.reset(nearUs);
+    this.ticks = new Ticks();
+  }
+
+  // A discontinuity in the playback of a log, after which the stream reads on as a straight play
+  // does from the state it had there. The report starts again.
+  resume(state: StreamState): void {
+    this.clear();
+    this.sequence.highest = state.sequence;
+    this.timestamps.reset(state.timeUs);
+    this.ticks = new Ticks(state);
+  }
+
+  private clear() {
     this.report = emptyReport();
     this.parser = new FrameParser();
     this.position = 0;
     this.tail = 0;
-    this.sequence.reset('baseline');
-    this.timestamps.reset(nearUs === undefined ? undefined : Math.floor(nearUs));
-    this.ticks = new Ticks();
     this.held = [];
   }
 
@@ -291,7 +327,7 @@ export class LogStream {
     this.report.frames++;
     if (this.report.refusal !== undefined) return;
     if (this.header) {
-      this.process(frame, offset, false);
+      this.process(frame, offset);
       return;
     }
     this.tail += size;
@@ -311,8 +347,8 @@ export class LogStream {
     this.dropHeld(frame.timestampUs);
     const held = this.held;
     this.held = [];
-    for (const h of held) this.process(h.frame, h.offset, true);
-    this.process(frame, offset, true);
+    for (const h of held) this.process(h.frame, h.offset);
+    this.process(frame, offset);
   }
 
   private hold(held: Held) {
@@ -330,8 +366,7 @@ export class LogStream {
     }
   }
 
-  // `released`: held before the header came, its bytes already counted in the tail.
-  private process(frame: Frame, offset: number, released: boolean) {
+  private process(frame: Frame, offset: number) {
     const report = this.report;
     const size = FRAME_HEADER_SIZE + frame.payload.length + FRAME_CRC_SIZE;
     const emit = (status: FrameStatus, extra: Partial<StreamFrame> = {}) =>
@@ -341,7 +376,7 @@ export class LogStream {
     if (verdict === 'wrongLength' || verdict === 'unknown') {
       if (verdict === 'wrongLength') report.wrongLength++;
       else report.unknownType++;
-      if (!released) this.tail += size;
+      this.tail += size;
       emit(verdict);
       return;
     }
