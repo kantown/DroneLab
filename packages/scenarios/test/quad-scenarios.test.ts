@@ -8,6 +8,7 @@ import {
   FLIGHT_FLAG_NO_HEADING,
   FLIGHT_FLAG_NO_POSITION,
   FLIGHT_FLAG_UNALIGNED,
+  FLIGHT_MODE_MISSION,
   FLIGHT_MODE_POSITION,
   SENSOR_FRESH_BARO,
   SENSOR_FRESH_GPS,
@@ -15,7 +16,7 @@ import {
   type ControlTarget,
   type EstimatorParams,
 } from '@dronelab/flight-wasm';
-import { defaultQuadParams, geodeticFromNed, hoverCommand, type Quat, type Vec3 } from '@dronelab/physics';
+import { defaultQuadParams, geodeticFromNed, hoverCommand, nedFromGeodetic, type Quat, type Vec3 } from '@dronelab/physics';
 import {
   dipoleField,
   hmc5883lMagParams,
@@ -27,13 +28,14 @@ import {
   type GpsParams,
   type ImuParams,
 } from '@dronelab/sim-sensors';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import {
   createQuadSim,
   evaluateQuadRun,
   quadHover,
   quadRollRecovery,
+  quadSquareMission,
   runQuadScenario,
   tiltErrorRad,
   tiltRad,
@@ -436,4 +438,31 @@ it('reproduces a live session, given setpoints, retuned, kicked and given a gyro
   expect(recorded).not.toEqual(await run(scenario));
   // Same core: the replay also proves reset clears what the run built up.
   expect(runQuadScenario(scenario, core, live.events)).toEqual(recorded);
+});
+
+describe('square mission', () => {
+  const origin = quadSquareMission.origin!;
+
+  it('is four waypoints 20 m apart, 5 m above home, flown in MISSION, told the declination at its origin', () => {
+    const corners = quadSquareMission.mission!.map((w) => nedFromGeodetic(origin, { ...w, altitudeM: origin.altitudeM }));
+    expect(corners.map(({ x, y }) => [x, y])).toEqual(
+      [
+        [20, 0],
+        [20, 20],
+        [0, 20],
+        [0, 0],
+      ].map(([x, y]) => [expect.closeTo(x!, 6), expect.closeTo(y!, 6)]),
+    );
+    expect(quadSquareMission.mission!.every((w) => w.altitudeM === 5)).toBe(true);
+    expect(quadSquareMission.target.mode).toBe(FLIGHT_MODE_MISSION);
+    expect(quadSquareMission.flight.attitude.declinationRad).toBe(dipoleField(origin.latitudeRad, origin.longitudeRad).declinationRad);
+  });
+
+  it('reads all three navigation sensors and gives the core its mission, which it holds level without a position estimate', async () => {
+    const samples = await run(quadSquareMission);
+    const fresh = samples.reduce((bits, s) => bits | s.sensors.fresh, 0);
+    expect(fresh).toBe(SENSOR_FRESH_GPS | SENSOR_FRESH_BARO | SENSOR_FRESH_MAG);
+    expect(samples.every((s) => s.output.missionIndex === 0)).toBe(true);
+    expect(evaluateQuadRun(samples, quadSquareMission.criteria)).toEqual(passes);
+  });
 });

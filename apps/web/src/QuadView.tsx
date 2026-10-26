@@ -6,7 +6,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 import { formatSigned, nearestIndex } from './chart';
 import { headingDeg } from './heading';
-import { createQuadScene, type Pose, type Preset, type QuadScene, type SceneColors } from './scene';
+import { sceneNavigation, shownSample, type MapRun } from './map';
+import { createQuadScene, type Pose, type Preset, type QuadScene, type SceneColors, type SceneNavigation } from './scene';
 import { SeriesTable } from './QuadCharts';
 import './view.css';
 
@@ -42,6 +43,8 @@ function sceneColors(el: Element): SceneColors {
     hub: css(el, '--text-muted', '#898781'),
     track: css(el, '--text-secondary', '#52514e'),
     grid: css(el, '--axis', '#c3c2b7'),
+    route: css(el, '--text-secondary', '#52514e'),
+    target: css(el, '--quad-slot-2', '#eb6834'),
   };
 }
 
@@ -55,9 +58,11 @@ interface Stage {
   view: QuadScene;
   camera: PerspectiveCamera;
   controls: OrbitControls;
-  // Places the model and its track, and keeps the camera on the model as it moves.
-  show(pose: Pose, track: readonly QuadSample[]): void;
+  // Places the model, its track and what it navigates to, and keeps the camera on the model as it moves.
+  show(pose: Pose, track: readonly QuadSample[], navigation: SceneNavigation | undefined): void;
   frame(preset: Preset): void;
+  // Frames the view from behind again at the next draw, once what it shows is placed.
+  reframe(): void;
 }
 
 export interface QuadViewProps {
@@ -66,10 +71,12 @@ export interface QuadViewProps {
   controlDtS: number;
   vehicle: QuadParams;
   initial: QuadInitial;
+  // For a run with a place: the waypoints, the route and the target are drawn as the map draws them.
+  navigation?: Omit<MapRun, 'samples' | 'initial'>;
   createRenderer?: CreateRenderer;
 }
 
-export function QuadView({ samples, hoverS, controlDtS, vehicle, initial, createRenderer = webGlRenderer }: QuadViewProps) {
+export function QuadView({ samples, hoverS, controlDtS, vehicle, initial, navigation, createRenderer = webGlRenderer }: QuadViewProps) {
   const container = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [stage, setStage] = useState<Stage | null>(null);
@@ -100,10 +107,12 @@ export function QuadView({ samples, hoverS, controlDtS, vehicle, initial, create
     const camera = new PerspectiveCamera(FOV_DEG, 16 / 9, 0.1, 100);
     const controls = new OrbitControls(camera, canvas.current);
     let measured = false;
+    let placed = false;
     let framed = false;
 
     const draw = () => {
-      if (!measured) return;
+      // The container can be measured before the first show, which places the model and its waypoints.
+      if (!measured || !placed) return;
       // Framed at the first draw that knows the view's shape, from behind as a pilot would see it.
       if (!framed) {
         controls.target.copy(view.frame(camera, 'behind'));
@@ -137,10 +146,12 @@ export function QuadView({ samples, hoverS, controlDtS, vehicle, initial, create
       view,
       camera,
       controls,
-      show(next, track) {
+      show(next, track, navigation) {
         const before = view.quad.position.clone();
         view.show(next);
         view.setTrack(track.map((s) => s.positionM));
+        if (navigation) view.setNavigation(navigation);
+        placed = true;
         const moved = view.quad.position.clone().sub(before);
         camera.position.add(moved);
         controls.target.add(moved);
@@ -149,6 +160,9 @@ export function QuadView({ samples, hoverS, controlDtS, vehicle, initial, create
       frame(preset) {
         controls.target.copy(view.frame(camera, preset));
         draw();
+      },
+      reframe() {
+        framed = false;
       },
     });
 
@@ -162,9 +176,23 @@ export function QuadView({ samples, hoverS, controlDtS, vehicle, initial, create
     };
   }, [createRenderer, armM, startAltitudeM]);
 
+  const flown = useMemo(
+    () => navigation && sceneNavigation({ ...navigation, samples, initial }, shownSample(samples, hoverS)),
+    [navigation, samples, initial, hoverS],
+  );
+
+  // Another run, picked or imported, is framed afresh with its waypoints; a reset or an edit keeps
+  // the camera where it was put.
+  const framedRun = useRef({ initial, mission: navigation?.mission });
   useEffect(() => {
-    stage?.show(pose, samples);
-  }, [stage, pose, samples]);
+    if (!stage) return;
+    const run = { initial, mission: navigation?.mission };
+    if (run.initial !== framedRun.current.initial || run.mission !== framedRun.current.mission) {
+      framedRun.current = run;
+      stage.reframe();
+    }
+    stage.show(pose, samples, flown);
+  }, [stage, pose, samples, flown, initial, navigation?.mission]);
 
   const altitudeM = -pose.positionM.z;
   const readout = shown
@@ -194,6 +222,18 @@ export function QuadView({ samples, hoverS, controlDtS, vehicle, initial, create
           <span className="key view-track" />
           Track
         </li>
+        {navigation && (
+          <>
+            <li>
+              <span className="key view-route" />
+              Waypoints and route
+            </li>
+            <li>
+              <span className="key view-target" />
+              Target
+            </li>
+          </>
+        )}
       </ul>
       <div ref={container} className="view-stage">
         <canvas ref={canvas} role="img" aria-label={`The quad in 3D. ${readout}: ${where}.`} hidden={error !== null} />

@@ -32,7 +32,7 @@ function marker(className: string, title: string, rotates = false) {
   return new Marker({ element, rotationAlignment: rotates ? 'map' : 'auto' });
 }
 
-export const maplibreSurface: CreateMapSurface = (container, { bounds, theme, onError }) => {
+export const maplibreSurface: CreateMapSurface = (container, { bounds, theme, onError, onClick, onWaypointMoved }) => {
   let map: Map;
   try {
     map = new Map({
@@ -86,11 +86,27 @@ export const maplibreSurface: CreateMapSurface = (container, { bounds, theme, on
     });
     if (latest) setLines(latest);
   });
+  map.on('click', ({ lngLat, originalEvent }) => {
+    // A click on a marker reaches the map too.
+    if (originalEvent.target instanceof Element && originalEvent.target.closest('.maplibregl-marker')) return;
+    onClick([lngLat.lng, lngLat.lat]);
+  });
   map.on('error', ({ error }) => {
     onError(error.message);
     // A style that never loaded draws nothing, overlays included.
     if (!styled) map.setStyle(blankStyle(colors), { diff: false });
   });
+
+  const waypointMarker = (index: number) => {
+    const m = marker('map-waypoint', '');
+    m.on('dragend', () => {
+      const { lng, lat } = m.getLngLat();
+      const drawn = latest?.waypoints[index]?.at;
+      if (drawn) m.setLngLat(drawn);
+      onWaypointMoved(index, [lng, lat]);
+    });
+    return m;
+  };
 
   // Added once, not every draw: adding again takes the element out and back in, which ends a drag.
   const onMap = new Set<Marker>();
@@ -117,7 +133,8 @@ export const maplibreSurface: CreateMapSurface = (container, { bounds, theme, on
       place(home, overlays.home);
       place(target, overlays.target);
       overlays.waypoints.forEach((w, i) => {
-        const m = (waypoints[i] ??= marker('map-waypoint', ''));
+        const m = (waypoints[i] ??= waypointMarker(i));
+        m.setDraggable(overlays.editable);
         const element = m.getElement();
         element.textContent = String(i + 1);
         element.title = `Waypoint ${i + 1}, ${w.altitudeM.toFixed(1)} m above home${w.next ? ', flown next' : ''}`;

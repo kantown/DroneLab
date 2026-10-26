@@ -40,6 +40,11 @@ export function isaPressurePa(altitudeM: number): number {
   return SEA_LEVEL_PA * (1 - (LAPSE_K_M * altitudeM) / SEA_LEVEL_K) ** EXPONENT;
 }
 
+// The altitude a pressure stands for in the same atmosphere, as an altimeter set to standard reads it.
+export function isaAltitudeM(pressurePa: number): number {
+  return (SEA_LEVEL_K / LAPSE_K_M) * (1 - (pressurePa / SEA_LEVEL_PA) ** (1 / EXPONENT));
+}
+
 // One normal per reading, outage or not, so the stream does not depend on when one ran.
 export function createBarometer(seed: number): Barometer {
   const rng = createRng(seed);

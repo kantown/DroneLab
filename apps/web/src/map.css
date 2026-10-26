@@ -119,3 +119,30 @@
 .key.map-key-route {
   background: repeating-linear-gradient(90deg, var(--text-secondary) 0 4px, transparent 4px 7px);
 }
+
+.gains.map-tools {
+  margin: 16px 0 0;
+}
+
+.map-waypoints {
+  margin: 8px 0 0;
+  padding-left: 28px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.map-waypoints li {
+  margin: 4px 0;
+}
+
+.map-waypoints li.next::marker {
+  color: var(--quad-slot-2);
+  font-weight: 600;
+}
+
+.map-waypoints .restore-gains {
+  min-height: 28px;
+  margin: 0 0 0 12px;
+  padding: 0 10px;
+}

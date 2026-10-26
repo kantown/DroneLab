@@ -220,3 +220,31 @@
 .readout .group-start {
   margin-top: 8px;
 }
+
+.gains.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 16px;
+}
+
+.gains.choices label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 24px;
+}
+
+.gains.choices input {
+  margin: 0;
+  accent-color: var(--series-p);
+}
+
+.outage {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}

@@ -1,5 +1,5 @@
-/* Truth, target and estimate in categorical slots 1-3 on every plot, and the four motors in slots
-   1-4, in the dataviz reference palette's fixed order, validated against the light and dark
+/* Truth, target and estimate in categorical slots 1-3 on every plot, a sensor in slot 4, and the four
+   motors in slots 1-4, in the dataviz reference palette's fixed order, validated against the light and dark
    surfaces. Light slots 3 and 4 are below 3:1 on the surface, so every plot ships a table view. */
 :root {
   --quad-slot-1: #2a78d6;
@@ -48,6 +48,7 @@
   --series: var(--quad-slot-3);
 }
 
+.series-quad-sensor,
 .series-motor-rear-left {
   --series: var(--quad-slot-4);
 }

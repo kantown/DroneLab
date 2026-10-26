@@ -1,8 +1,8 @@
-import type { FlightParams } from '@dronelab/flight-wasm';
-import { defaultQuadParams, hoverCommand } from '@dronelab/physics';
-import { idealImuParams } from '@dronelab/sim-sensors';
+import { FLIGHT_MODE_MISSION, type FlightParams } from '@dronelab/flight-wasm';
+import { defaultQuadParams, geodeticFromNed, hoverCommand, type Geodetic } from '@dronelab/physics';
+import { dipoleField, hmc5883lMagParams, idealImuParams, ms5611BaroParams, neoM8GpsParams } from '@dronelab/sim-sensors';
 
-import { angleFlightParams, angleTarget, type AngleFlightParams, type QuadScenario } from './quad';
+import { angleFlightParams, angleTarget, type AngleFlightParams, type QuadScenario, type QuadWaypoint } from './quad';
 
 const DEG = Math.PI / 180;
 
@@ -69,4 +69,63 @@ export const quadRollRecovery: QuadScenario = Object.freeze({
     ...quadHover.initial,
     attitude: Object.freeze({ w: Math.cos(10 * DEG), x: Math.sin(10 * DEG), y: 0, z: 0 }),
   }),
+});
+
+// Pole Mokotowskie, a park in Warsaw.
+const squareOrigin: Geodetic = Object.freeze({ latitudeRad: 52.2132 * DEG, longitudeRad: 20.9936 * DEG, altitudeM: 105 });
+
+const corner = (northM: number, eastM: number): QuadWaypoint => {
+  const { latitudeRad, longitudeRad } = geodeticFromNed(squareOrigin, { x: northM, y: eastM, z: 0 });
+  return Object.freeze({ latitudeRad, longitudeRad, altitudeM: 5 });
+};
+
+// Starting points, none measured on a run yet. Each loop at about a quarter of the bandwidth of the
+// one it drives (docs/milestones/m4.md): velocity 1.5 rad/s and position 0.4 1/s; vertical speed 3
+// rad/s, behind only the motor lag, and altitude 0.75 1/s. The filter time constants are
+// ArduCopter's before its EKF.
+const navigationFlight: FlightParams = deepFrozen({
+  ...m3Flight,
+  attitude: {
+    ...m3Flight.attitude,
+    magKp: 0.1,
+    magMinHorizontalUt: 5,
+    declinationRad: dipoleField(squareOrigin.latitudeRad, squareOrigin.longitudeRad).declinationRad,
+    magOffsetUt: { x: 0, y: 0, z: 0 },
+    magTimeoutS: 0.5,
+    compensatedKp: 0.3,
+  },
+  position: { horizontalTauS: 2.5, verticalTauS: 5, gpsTimeoutS: 0.5, baroTimeoutS: 0.2, accelerationCutoffHz: 2 },
+  navigation: {
+    positionKp: 0.4,
+    velocity: { kp: 1.5, ki: 0.3, kd: 0, iLimit: 1, outLimit: 4 },
+    altitudeKp: 0.75,
+    climb: { kp: 3, ki: 1, kd: 0, iLimit: 2, outLimit: 5 },
+    hoverThrottle: hoverCommand(defaultQuadParams),
+    minCollective: 0.05,
+    maxSpeedMS: 5,
+    maxClimbMS: 2,
+    maxDescentMS: 1,
+    maxDescentAccelerationMS2: 3,
+    // g tan 25° is 4.6 m/s², above the velocity loop's output limit.
+    maxTiltRad: 25 * DEG,
+    headingKp: 1,
+    maxYawRateRadS: 60 * DEG,
+    acceptanceRadiusM: 1,
+  },
+});
+
+// Four waypoints 20 m apart, 5 m above home, flown in MISSION from the release, with a GPS, a
+// barometer and a magnetometer. Judged on M3's checks until navigation runs get their own: without
+// a position estimate the core holds it level at the hover throttle.
+export const quadSquareMission: QuadScenario = Object.freeze({
+  ...quadHover,
+  name: 'square mission',
+  durationS: 30,
+  target: Object.freeze({ ...quadHover.target, mode: FLIGHT_MODE_MISSION }),
+  flight: navigationFlight,
+  origin: squareOrigin,
+  gps: Object.freeze({ seed: 1, params: neoM8GpsParams }),
+  baro: Object.freeze({ seed: 2, params: ms5611BaroParams }),
+  mag: Object.freeze({ seed: 3, params: hmc5883lMagParams }),
+  mission: Object.freeze([corner(20, 0), corner(20, 20), corner(0, 20), corner(0, 0)]) as QuadWaypoint[],
 });

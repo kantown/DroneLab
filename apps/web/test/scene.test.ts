@@ -1,12 +1,37 @@
 import { multiply, normalize, rotate, type Vec3 } from '@dronelab/physics';
-import { Box3, BufferGeometry, DirectionalLight, HemisphereLight, Light, LineBasicMaterial, Material, Mesh, MeshBasicMaterial, PerspectiveCamera, Vector3 } from 'three';
+import {
+  Box3,
+  BufferGeometry,
+  DirectionalLight,
+  HemisphereLight,
+  Light,
+  LineBasicMaterial,
+  LineDashedMaterial,
+  Material,
+  Mesh,
+  MeshBasicMaterial,
+  PerspectiveCamera,
+  Vector3,
+  type Object3D,
+  type SphereGeometry,
+  type TorusGeometry,
+} from 'three';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createQuadScene, MOTORS, sceneQuaternion, sceneVector, type Pose, type Preset, type SceneColors } from '../src/scene';
 import { about } from './quad-samples';
 
 const ARM_M = 0.2;
-const COLORS: SceneColors = { clockwise: '#2a78d6', counterClockwise: '#eb6834', nose: '#0b0b0b', hub: '#898781', track: '#52514e', grid: '#c3c2b7' };
+const COLORS: SceneColors = {
+  clockwise: '#2a78d6',
+  counterClockwise: '#eb6834',
+  nose: '#0b0b0b',
+  hub: '#898781',
+  track: '#52514e',
+  grid: '#c3c2b7',
+  route: '#6b6a65',
+  target: '#d95926',
+};
 const level: Pose = { positionM: { x: 0, y: 0, z: 0 }, attitude: { w: 1, x: 0, y: 0, z: 0 } };
 
 const worldOf = (scene: ReturnType<typeof createQuadScene>, name: string) => {
@@ -108,6 +133,89 @@ describe('the track', () => {
     expect([positions.getX(2), positions.getY(2), positions.getZ(2)]).toEqual([2, 2, 4]);
     scene.setTrack([]);
     expect(scene.track.geometry.getAttribute('position').count).toBe(0);
+  });
+});
+
+describe('the navigation', () => {
+  const waypoints: Vec3[] = [
+    { x: 20, y: 0, z: -5 },
+    { x: 20, y: 20, z: -6 },
+  ];
+  const colour = (object: Object3D | undefined) => ((object as Mesh).material as MeshBasicMaterial).color.getHexString();
+
+  it('puts a sphere at each waypoint and the route through them, in the route’s colour', () => {
+    const scene = createQuadScene(ARM_M, 0, COLORS);
+    scene.setNavigation({ waypoints, target: null });
+    expect(scene.waypoints.children.map((w) => [w.name, w.position.toArray()])).toEqual([
+      ['waypoint-1', [20, 5, 0]],
+      ['waypoint-2', [20, 6, 20]],
+    ]);
+    const route = scene.route.geometry.getAttribute('position');
+    expect([route.count, route.getX(1), route.getY(1), route.getZ(1)]).toEqual([2, 20, 6, 20]);
+    expect(scene.route.material).toBeInstanceOf(LineDashedMaterial);
+    expect(scene.route.geometry.getAttribute('lineDistance').getX(1)).toBeCloseTo(Math.hypot(20, 1), 6);
+    expect([colour(scene.waypoints.children[0]), colour(scene.route), colour(scene.target)]).toEqual(['6b6a65', '6b6a65', 'd95926']);
+    scene.recolor({ ...COLORS, route: '#111111', target: '#222222' });
+    expect([colour(scene.waypoints.children[1]), colour(scene.route), colour(scene.target)]).toEqual(['111111', '111111', '222222']);
+  });
+
+  it('rings the target, and hides it in a mode without one', () => {
+    const scene = createQuadScene(ARM_M, 0, COLORS);
+    expect(scene.target.visible).toBe(false);
+    scene.setNavigation({ waypoints, target: { x: -3, y: 4, z: -2 } });
+    expect([scene.target.visible, scene.target.position.toArray()]).toEqual([true, [-3, 2, 4]]);
+    // Flat around the point.
+    expect(new Vector3(0, 0, 1).applyEuler(scene.target.rotation).y).toBeCloseTo(-1, 12);
+    scene.setNavigation({ waypoints: [], target: null });
+    expect([scene.target.visible, scene.waypoints.children.length, scene.route.geometry.getAttribute('position').count]).toEqual([false, 0, 0]);
+  });
+
+  it('frames the waypoints and the target with the model, inside the near and far planes', () => {
+    for (const target of [null, { x: -120, y: -40, z: -10 }]) {
+      const scene = createQuadScene(ARM_M, 0, COLORS);
+      scene.show(level);
+      scene.setNavigation({ waypoints, target });
+      const camera = new PerspectiveCamera(50, 16 / 9);
+      scene.frame(camera, 'behind');
+      camera.updateMatrixWorld();
+      for (const p of [...waypoints, ...(target ? [target] : [])]) {
+        const { x, y, z } = sceneVector(p).project(camera);
+        expect(Math.max(Math.abs(x), Math.abs(y), Math.abs(z))).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+
+  it('keeps the waypoints a share of the view high from afar, the target’s ring twice that, and at their size close to', () => {
+    const scene = createQuadScene(ARM_M, 0, COLORS);
+    scene.setNavigation({ waypoints, target: { x: -3, y: 4, z: -2 } });
+    const camera = new PerspectiveCamera(50, 16 / 9);
+    const radiusM = (marker: Object3D) => ((marker as Mesh).geometry as SphereGeometry | TorusGeometry).parameters.radius * marker.scale.x;
+    const span = (marker: Object3D) => radiusM(marker) / (camera.position.distanceTo(marker.position) * Math.tan((25 * Math.PI) / 180));
+    camera.position.set(0, 500, 0);
+    scene.clip(camera, new Vector3());
+    expect([...scene.waypoints.children, scene.target].map(span)).toEqual([expect.closeTo(0.03, 9), expect.closeTo(0.03, 9), expect.closeTo(0.06, 9)]);
+
+    const first = scene.waypoints.children[0]!;
+    camera.position.copy(first.position).add(new Vector3(0, 1, 0));
+    scene.clip(camera, first.position);
+    expect(first.scale.toArray()).toEqual([1, 1, 1]);
+    expect(radiusM(first)).toBeCloseTo(ARM_M * 0.6, 12);
+  });
+
+  it('disposes the waypoints’ geometry with the scene, though none is left to draw it', () => {
+    const scene = createQuadScene(ARM_M, 0, COLORS);
+    scene.setNavigation({ waypoints, target: null });
+    const shared = vi.spyOn((scene.waypoints.children[0] as Mesh).geometry, 'dispose');
+    scene.setNavigation({ waypoints: [], target: null });
+    scene.dispose();
+    expect(shared).toHaveBeenCalledOnce();
+  });
+
+  it('disposes the old route when the navigation is replaced', () => {
+    const scene = createQuadScene(ARM_M, 0, COLORS);
+    const old = vi.spyOn(scene.route.geometry, 'dispose');
+    scene.setNavigation({ waypoints, target: null });
+    expect(old).toHaveBeenCalledOnce();
   });
 });
 
@@ -230,9 +338,10 @@ describe('the scene', () => {
     expect(lights.some((l) => l instanceof DirectionalLight && l.intensity > 0)).toBe(true);
   });
 
-  it('disposes every geometry and material it made', () => {
+  it('disposes every geometry and material it made, the waypoints’ shared one once', () => {
     const scene = createQuadScene(ARM_M, 0, COLORS);
     scene.setTrack([{ x: 0, y: 0, z: 0 }]);
+    scene.setNavigation({ waypoints: [{ x: 1, y: 0, z: 0 }, { x: 2, y: 0, z: 0 }], target: { x: 0, y: 1, z: 0 } });
     const geometries = new Set<BufferGeometry>();
     const materials = new Set<Material>();
     scene.scene.traverse((object) => {

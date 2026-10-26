@@ -10,12 +10,15 @@ import {
   HemisphereLight,
   Line,
   LineBasicMaterial,
+  LineDashedMaterial,
   LineSegments,
   Mesh,
   MeshLambertMaterial,
   PerspectiveCamera,
   Quaternion,
   Scene,
+  SphereGeometry,
+  TorusGeometry,
   Vector3,
   type Material,
 } from 'three';
@@ -39,6 +42,16 @@ export interface SceneColors {
   hub: string;
   track: string;
   grid: string;
+  // The waypoints and the line between them.
+  route: string;
+  target: string;
+}
+
+export interface SceneNavigation {
+  // World NED from the origin.
+  waypoints: readonly Vec3[];
+  // Where POSITION or MISSION flies; null in the other modes.
+  target: Vec3 | null;
 }
 
 // Quad X: front-left and rear-right spin clockwise seen from above, front-right and rear-left
@@ -58,19 +71,27 @@ const ABOVE_TILT_RAD = 0.01;
 const BEHIND_ELEVATION_RAD = (25 * Math.PI) / 180;
 const FRAME_MARGIN = 1.15;
 const MIN_REACH_ARMS = 5;
+// The least share of the view's height a waypoint spans however far off the camera is, as the map's
+// markers keep their size at any zoom; the target's ring twice that.
+const MARKER_MIN_VIEW = 0.03;
 
 export interface QuadScene {
   scene: Scene;
   quad: Group;
   track: Line;
   grid: LineSegments;
+  waypoints: Group;
+  route: Line;
+  target: Mesh;
   // The model to the pose, and the grid under it.
   show(pose: Pose): void;
   setTrack(positions: readonly Vec3[]): void;
+  setNavigation(navigation: SceneNavigation): void;
   // Points the camera at the model from the preset's side, far enough back to frame it and its track,
   // and returns the point it looks at.
   frame(camera: PerspectiveCamera, preset: Preset): Vector3;
-  // Near and far planes around the model, its track and the grid, from wherever the camera now is.
+  // Near and far planes around the model, its track and the grid, from wherever the camera now is,
+  // and the waypoints and target sized to stay in sight from there.
   clip(camera: PerspectiveCamera, target: Vector3): void;
   recolor(colors: SceneColors): void;
   dispose(): void;
@@ -95,7 +116,11 @@ export function createQuadScene(armM: number, startAltitudeM: number, colors: Sc
     hub: new MeshLambertMaterial(),
     track: new LineBasicMaterial(),
     grid: new LineBasicMaterial({ transparent: true, opacity: 0.8 }),
+    // Dashed, as on the map, apart from the track in the same colour.
+    route: new LineDashedMaterial({ dashSize: 0.5, gapSize: 0.3 }),
+    target: new MeshLambertMaterial(),
   } satisfies Record<keyof SceneColors, Material & { color: { set(color: string): void } }>;
+  const waypointMaterial = new MeshLambertMaterial();
 
   const quad = new Group();
   quad.name = 'quad';
@@ -130,30 +155,51 @@ export function createQuadScene(armM: number, startAltitudeM: number, colors: Sc
   grid.name = 'grid';
   grid.position.y = startAltitudeM;
 
+  // As drawn close to; from afar, clip scales it up to MARKER_MIN_VIEW.
+  const waypointRadiusM = armM * 0.6;
+  const waypointGeometry = new SphereGeometry(waypointRadiusM, 16, 12);
+  let navigationPoints: Vector3[] = [];
+  const waypoints = new Group();
+  waypoints.name = 'waypoints';
+  const route = new Line(new BufferGeometry(), materials.route);
+  route.name = 'route';
+  route.frustumCulled = false;
+  const target = new Mesh(new TorusGeometry(2 * waypointRadiusM, armM * 0.12, 8, 32), materials.target);
+  target.name = 'target';
+  // Flat, around the point flown to.
+  target.rotation.x = Math.PI / 2;
+  target.visible = false;
+
   const sky = new HemisphereLight(0xffffff, 0x777777, 2.2);
   const sun = new DirectionalLight(0xffffff, 1.6);
   sun.position.set(-3, 6, 2);
-  scene.add(quad, track, grid, sky, sun);
+  scene.add(quad, track, grid, waypoints, route, target, sky, sun);
 
   const recolor = (next: SceneColors) => {
     for (const key of Object.keys(materials) as (keyof SceneColors)[]) materials[key].color.set(next[key]);
+    waypointMaterial.color.set(next.route);
   };
   recolor(colors);
 
-  // Out to the farthest point of the model or its track, from the model's centre; at least a few arm
-  // lengths, so the grid shows around a model that has not moved yet.
+  // Out to the farthest point of the model, its track, the waypoints or the target, from the model's
+  // centre; at least a few arm lengths, so the grid shows around a model that has not moved yet.
   const reach = () => {
     let r = armM * MIN_REACH_ARMS;
-    for (const p of trackPoints) r = Math.max(r, p.distanceTo(quad.position));
+    for (const p of [...trackPoints, ...navigationPoints]) r = Math.max(r, p.distanceTo(quad.position));
     return r;
   };
 
-  const clip = (camera: PerspectiveCamera, target: Vector3) => {
-    const distance = camera.position.distanceTo(target);
+  const clip = (camera: PerspectiveCamera, focus: Vector3) => {
+    const distance = camera.position.distanceTo(focus);
     const r = reach();
     camera.near = Math.max(0.01, Math.min(distance / 100, (distance - r) / 2));
-    camera.far = distance + Math.max(r, GRID_REACH_M + target.distanceTo(grid.position)) + 1;
+    camera.far = distance + Math.max(r, GRID_REACH_M + focus.distanceTo(grid.position)) + 1;
     camera.updateProjectionMatrix();
+    const tanHalf = Math.tan((camera.fov * Math.PI) / 360);
+    for (const marker of [...waypoints.children, target]) {
+      const leastM = camera.position.distanceTo(marker.position) * tanHalf * MARKER_MIN_VIEW;
+      marker.scale.setScalar(Math.max(1, leastM / waypointRadiusM));
+    }
   };
 
   return {
@@ -161,6 +207,9 @@ export function createQuadScene(armM: number, startAltitudeM: number, colors: Sc
     quad,
     track,
     grid,
+    waypoints,
+    route,
+    target,
     show(pose) {
       quad.position.copy(sceneVector(pose.positionM));
       quad.quaternion.copy(sceneQuaternion(pose.attitude));
@@ -172,6 +221,22 @@ export function createQuadScene(armM: number, startAltitudeM: number, colors: Sc
       trackPoints = positions.map(sceneVector);
       track.geometry.dispose();
       track.geometry = new BufferGeometry().setFromPoints(trackPoints);
+    },
+    setNavigation(navigation) {
+      const points = navigation.waypoints.map(sceneVector);
+      waypoints.clear();
+      points.forEach((p, i) => {
+        const marker = new Mesh(waypointGeometry, waypointMaterial);
+        marker.name = `waypoint-${i + 1}`;
+        marker.position.copy(p);
+        waypoints.add(marker);
+      });
+      route.geometry.dispose();
+      route.geometry = new BufferGeometry().setFromPoints(points);
+      route.computeLineDistances();
+      target.visible = navigation.target !== null;
+      if (navigation.target) target.position.copy(sceneVector(navigation.target));
+      navigationPoints = navigation.target ? [...points, target.position.clone()] : points;
     },
     frame(camera, preset) {
       const target = quad.position.clone();
@@ -199,10 +264,13 @@ export function createQuadScene(armM: number, startAltitudeM: number, colors: Sc
     clip,
     recolor,
     dispose() {
+      // The waypoints share one.
+      const geometries = new Set([waypointGeometry]);
       scene.traverse((object) => {
-        if (object instanceof Mesh || object instanceof Line) object.geometry.dispose();
+        if (object instanceof Mesh || object instanceof Line) geometries.add(object.geometry);
       });
-      for (const material of Object.values(materials)) material.dispose();
+      for (const geometry of geometries) geometry.dispose();
+      for (const material of [...Object.values(materials), waypointMaterial]) material.dispose();
       sun.dispose();
     },
   };

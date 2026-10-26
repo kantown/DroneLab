@@ -1,5 +1,5 @@
 import type { FlightCore, FlightParams } from '@dronelab/flight-wasm';
-import type { ImuParams } from '@dronelab/sim-sensors';
+import type { BaroParams, GpsParams, ImuParams, MagParams } from '@dronelab/sim-sensors';
 import {
   createQuadSim,
   type QuadEvent,
@@ -8,6 +8,7 @@ import {
   type QuadScenario,
   type QuadSim,
   type QuadTarget,
+  type QuadWaypoint,
 } from '@dronelab/scenarios';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -16,7 +17,13 @@ interface Snapshot {
   events: readonly QuadEventAt[];
   params: FlightParams;
   imuParams: ImuParams;
+  // Undefined for a sensor the scenario leaves out.
+  gpsParams: GpsParams | undefined;
+  baroParams: BaroParams | undefined;
+  magParams: MagParams | undefined;
   target: QuadTarget;
+  // The waypoints last loaded.
+  mission: readonly QuadWaypoint[];
   // Whether the next tick reads the vehicle held.
   held: boolean;
   tick: number;
@@ -57,7 +64,11 @@ export function useQuadSim(scenario: QuadScenario, core: FlightCore | null): Qua
         events: events.current.list,
         params: s.params,
         imuParams: s.imuParams,
+        gpsParams: s.gpsParams,
+        baroParams: s.baroParams,
+        magParams: s.magParams,
         target: s.target,
+        mission: s.mission,
         held: s.held,
         tick: s.tick,
         done: s.done,

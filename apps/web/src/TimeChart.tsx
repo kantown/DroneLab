@@ -30,6 +30,8 @@ export interface TimeSeries<S extends Timed = AxisSampleBase> {
   label: string;
   // In the unit the chart shows; NaN where the series has no value, which leaves a gap.
   value(sample: S): number;
+  // For an angle wrapped into one turn: the line breaks where it wraps.
+  period?: number;
 }
 
 // A vertical line at a controller tick.
@@ -87,7 +89,13 @@ export function TimeChartView<S extends Timed>(props: TimeChartViewProps<S>) {
 
   const pathCache = useRef<SeriesPaths | null>(null);
   const lines = useMemo(() => {
-    pathCache.current = extendPaths(pathCache.current, data, x, y);
+    pathCache.current = extendPaths(
+      pathCache.current,
+      data,
+      x,
+      y,
+      series.map((line) => line.period),
+    );
     return series.map((line, k) => ({ key: line.key, d: pathCache.current?.d[k] ?? '' }));
   }, [data, series, x, y]);
   const geometry = { ...scales, lines };
