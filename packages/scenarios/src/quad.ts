@@ -783,13 +783,13 @@ function frozenCopy(event: QuadEvent): QuadEvent {
   }
 }
 
-function coreTarget(target: QuadTarget): ControlTarget {
+export function coreTarget(target: QuadTarget): ControlTarget {
   const { rollRad, pitchRad, yawRateRadS, throttle, mode, climbRateMS, altitudeM, headingRad } = target;
   const [latitudeBam, longitudeBam] = [toBinaryAngle(target.latitudeRad), toBinaryAngle(target.longitudeRad)];
   return { rollRad, pitchRad, yawRateRadS, throttle, mode, climbRateMS, latitudeBam, longitudeBam, altitudeM, headingRad };
 }
 
-function coreWaypoint({ latitudeRad, longitudeRad, altitudeM }: QuadWaypoint): Waypoint {
+export function coreWaypoint({ latitudeRad, longitudeRad, altitudeM }: QuadWaypoint): Waypoint {
   return { latitudeBam: toBinaryAngle(latitudeRad), longitudeBam: toBinaryAngle(longitudeRad), altitudeM };
 }
 

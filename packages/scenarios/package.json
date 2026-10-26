@@ -8,6 +8,7 @@
   "dependencies": {
     "@dronelab/flight-wasm": "workspace:*",
     "@dronelab/physics": "workspace:*",
-    "@dronelab/sim-sensors": "workspace:*"
+    "@dronelab/sim-sensors": "workspace:*",
+    "@dronelab/telemetry": "workspace:*"
   }
 }
