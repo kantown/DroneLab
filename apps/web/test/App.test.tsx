@@ -103,6 +103,7 @@ it('retunes the running loop from the gains panel and keeps the retune through R
   fireEvent.click(button('Run to end'));
   const retuned = tableRows('Roll table (every 0.1 s)');
   expect(retuned).not.toEqual(scenarioRun);
+  expect(kp.disabled).toBe(false);
 
   fireEvent.click(button('Reset'));
   expect(kp.value).toBe('0.03');

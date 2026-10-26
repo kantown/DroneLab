@@ -276,7 +276,7 @@ it("offers the recording's IMU and setpoint as the scenario ones during a replay
   fireEvent.click(button('Run to end'));
   expect(screen.getByText('The run has ended; Reset replays the recorded IMU too.')).toBeTruthy();
   expect(screen.getByText('The run has ended; Reset replays the recorded setpoints.')).toBeTruthy();
-  expect(screen.getByText('The run has ended; Reset replays the recording, and a replay or re-run compared as B pins what these gains change.')).toBeTruthy();
+  expect(screen.getByText('The run has ended; Reset replays the recording, and a replay or re-run compared as B flies these gains from its start.')).toBeTruthy();
 });
 
 it('replays the recording again from Reset', async () => {
@@ -322,7 +322,7 @@ it('says Reset replays the recording, and goes back to the built-in scenario on 
   await renderApp();
   await importAndRun(await quadFile([], { ...quadRollRecovery, name: 'tilted recovery' }));
   await screen.findByText('Replay matches recording');
-  expect(screen.getByText('The run has ended; Reset replays the recording, and a replay or re-run compared as B pins what these gains change.')).toBeTruthy();
+  expect(screen.getByText('The run has ended; Reset replays the recording, and a replay or re-run compared as B flies these gains from its start.')).toBeTruthy();
 
   fireEvent.click(button('Close replay'));
   expect(screen.getByRole('heading', { name: 'Roll recovery' })).toBeTruthy();

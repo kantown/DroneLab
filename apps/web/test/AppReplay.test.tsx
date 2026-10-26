@@ -161,6 +161,19 @@ it('names the tick and field of a flipped output, and jumps the timeline there',
   expect(time()).toMatch(/^t = 1\.200 s \//);
 });
 
+it('drops a check whose A goes before it finishes', async () => {
+  const waiting: (() => void)[] = [];
+  render(<App scenario={SHORT} nextChunk={(next) => waiting.push(next)} />);
+  await screen.findByRole('button', { name: 'Run to end' });
+  fireEvent.change(screen.getByLabelText('Recording file'), { target: { files: [logFile(new Uint8Array(plain), 'a.dlog')] } });
+  await screen.findByRole('heading', { name: 'a.dlog' });
+  fireEvent.click(button('Check replay'));
+  await waitFor(() => expect(waiting).toHaveLength(1));
+  fireEvent.click(button('Close replay'));
+  while (waiting.length > 0) act(() => waiting.shift()!());
+  expect(status()).not.toMatch('Replay check');
+});
+
 it('reads a log with a sequence gap as incomplete after the last whole tick before it', async () => {
   await play(rewrite(plain, ({ type, payload }) => (type === MESSAGE_TYPE_SENSOR_FRAME && tickOf(payload) === 500 ? null : payload)));
   fireEvent.click(button('Check replay'));
@@ -221,7 +234,7 @@ it('draws the replay with a pinned gain over A, diverging', async () => {
   retuneRollKp();
   pickB('pinned');
   fireEvent.click(button('Compare'));
-  await waitFor(() => expect(status()).toMatch('Comparing with B, the replay with rollRate.kp = 0.09'));
+  await waitFor(() => expect(status()).toMatch('Comparing with B, the replay with roll rate kp = 0.09 s/rad'));
   expect(document.querySelectorAll('path.run-b').length).toBeGreaterThan(0);
   fireEvent.click(screen.getByRole('tab', { name: 'Compare' }));
   expect(differing()).toBeGreaterThan(0);
@@ -232,7 +245,7 @@ it('flies the scenario again with the pinned gain and draws it over A', async ()
   retuneRollKp();
   pickB('rerun');
   fireEvent.click(button('Compare'));
-  await waitFor(() => expect(status()).toMatch('Comparing with B, a re-run with rollRate.kp = 0.09'));
+  await waitFor(() => expect(status()).toMatch('Comparing with B, a re-run with roll rate kp = 0.09 s/rad'));
   expect(document.querySelectorAll('path.run-b').length).toBeGreaterThan(0);
   fireEvent.click(screen.getByRole('tab', { name: 'Compare' }));
   // Flown, not replayed: its truth is its own, and departs from A's.
@@ -241,6 +254,48 @@ it('flies the scenario again with the pinned gain and draws it over A', async ()
     .filter((row) => row.querySelector('th')?.textContent?.startsWith('truth.attitude'));
   expect(truth.length).toBeGreaterThan(0);
   expect(truth.some((row) => row.querySelector('td:last-child')?.textContent !== 'none')).toBe(true);
+});
+
+it('flies what Tuning shows from the start, though it is the scenario’s gains A was retuned from', async () => {
+  render(<App scenario={SHORT} />);
+  await screen.findByRole('button', { name: 'Run to end' });
+  retuneRollKp();
+  fireEvent.click(button('Run to end'));
+  fireEvent.click(button('Scenario gains'));
+  for (const [kind, name] of [
+    ['pinned', 'the replay'],
+    ['rerun', 'a re-run'],
+  ] as const) {
+    pickB(kind);
+    fireEvent.click(button('Compare'));
+    await waitFor(() => expect(status()).toMatch(`Comparing with B, ${name} with roll rate kp = 0.06 s/rad`));
+    fireEvent.click(screen.getByRole('tab', { name: 'Compare' }));
+    expect(differing()).toBeGreaterThan(0);
+  }
+});
+
+it('stops a generated B when a file B is picked meanwhile', async () => {
+  const waiting: (() => void)[] = [];
+  await flyToEnd(SHORT, (next) => waiting.push(next));
+  retuneRollKp();
+  pickB('pinned');
+  fireEvent.click(button('Compare'));
+  await waitFor(() => expect(waiting).toHaveLength(1));
+  fireEvent.change(screen.getByLabelText('Comparison file'), { target: { files: [logFile(new Uint8Array(plain), 'b.dlog')] } });
+  await waitFor(() => expect(status()).toMatch('Comparing with B, b.dlog'));
+  while (waiting.length > 0) act(() => waiting.shift()!());
+  expect(status()).toMatch('Comparing with B, b.dlog');
+});
+
+it('clears a generated B with its A', async () => {
+  await flyToEnd();
+  fireEvent.change(screen.getByLabelText('Recording file'), { target: { files: [logFile(new Uint8Array(plain), 'x.dlog')] } });
+  await screen.findByRole('heading', { name: 'x.dlog' });
+  fireEvent.click(button('Compare'));
+  await waitFor(() => expect(status()).toMatch('Comparing with B, the replay through this core'));
+  fireEvent.click(button('Close replay'));
+  expect(status()).not.toMatch('Comparing with B');
+  expect(document.querySelectorAll('path.run-b')).toHaveLength(0);
 });
 
 it('yields to the page between chunks, its progress advancing', async () => {

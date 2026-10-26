@@ -1,3 +1,4 @@
+import { MESSAGES } from '@dronelab/flight-wasm';
 import { createQuadRecording, quadRunToLog, type QuadReplayCheck, type QuadScenario } from '@dronelab/scenarios';
 import type { LogReport } from '@dronelab/telemetry';
 import { useId, useRef, useState, type ChangeEvent } from 'react';
@@ -268,6 +269,7 @@ function CheckIcon({ result }: { result: NonNullable<OpenLoopStatus['check']> })
 }
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const OWN_MESSAGES = new Set(MESSAGES.map(({ name }) => name));
 
 // Everything the reader counted, frame layer first: none of it stops a log from playing.
 export function logFindings(report: LogReport): string[] {
@@ -305,7 +307,8 @@ export function logFindings(report: LogReport): string[] {
   listed(contract.unknownFields, 'fields the log adds, which this page does not read');
   listed(contract.changedFields, 'fields of another kind in the log, not read');
   for (const [name, n] of Object.entries(contract.unreadMessages)) {
-    found.push(`${count(n, 'frame')} of ${name.replace(/^MESSAGE_TYPE_/, '')}, which this page reads otherwise, skipped`);
+    const how = OWN_MESSAGES.has(name) ? 'which this page reads otherwise' : 'a message this page does not know';
+    found.push(`${count(n, 'frame')} of ${name.replace(/^MESSAGE_TYPE_/, '')}, ${how}, skipped`);
   }
   const unknown = Object.entries({ ...contract.unknownValues, ...contract.unknownBits });
   if (unknown.length > 0) found.push(`values this page does not know, left out: ${unknown.map(([name, n]) => `${name} ${n}`).join(', ')}`);

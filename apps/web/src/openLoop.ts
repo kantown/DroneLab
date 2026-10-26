@@ -1,6 +1,6 @@
 import type { FlightCore, FlightParams } from '@dronelab/flight-wasm';
 import { createQuadSim, quadRunToLog, type QuadEventAt, type QuadScenario } from '@dronelab/scenarios';
-import { replayOpenLoop, type Fields, type LogModel, type Pinned, type ReplayDivergence, type ReplayResult } from '@dronelab/telemetry';
+import { replayOpenLoop, type Fields, type LogModel, type ReplayDivergence, type ReplayResult } from '@dronelab/telemetry';
 
 import { runLogInput } from './runLog';
 
@@ -64,8 +64,9 @@ export function runInChunks<R>(job: Promise<ChunkedJob<R>>, schedule: Schedule, 
   };
 }
 
-export function replayJob(log: LogModel, core: FlightCore, pins?: Pinned<FlightParams>): ChunkedJob<ReplayResult> {
-  const replay = replayOpenLoop(log, core, pins && { pinned: pins });
+// `flight`, when given, in place of every PARAMS the log holds, so the replay flies it from its start.
+export function replayJob(log: LogModel, core: FlightCore, flight?: FlightParams): ChunkedJob<ReplayResult> {
+  const replay = replayOpenLoop(log, core, flight && { pinned: flight });
   return {
     step: (ticks) => replay.step(ticks),
     get progress() {
@@ -73,37 +74,6 @@ export function replayJob(log: LogModel, core: FlightCore, pins?: Pinned<FlightP
     },
     result: () => replay.result,
   };
-}
-
-export function pinned<T>(value: T, pins: Pinned<T>): T {
-  const out = { ...value } as Record<string, unknown>;
-  for (const [key, part] of Object.entries(pins)) {
-    if (part === undefined) continue;
-    out[key] = typeof part === 'object' ? pinned(out[key], part as Pinned<unknown>) : part;
-  }
-  return out as T;
-}
-
-// What `tuned` changes from `base`, a log's PARAMS: the log holds f32s, and the page doubles it parsed.
-export function pinsOf<T extends object>(tuned: T, base: Fields<T> | undefined): Pinned<T> {
-  const pins: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(tuned)) {
-    const from = (base as Record<string, unknown> | undefined)?.[key];
-    if (typeof value === 'object' && value !== null) {
-      const inner = pinsOf(value as object, from as Fields<object> | undefined);
-      if (Object.keys(inner).length > 0) pins[key] = inner;
-    } else if (typeof value !== 'number' || typeof from !== 'number' || !Object.is(Math.fround(value), Math.fround(from))) {
-      pins[key] = value;
-    }
-  }
-  return pins as Pinned<T>;
-}
-
-// `rollRate.kp = 0.03`, each pinned field.
-export function pinText(pins: object, prefix = ''): string[] {
-  return Object.entries(pins).flatMap(([key, part]): string[] =>
-    typeof part === 'object' && part !== null ? pinText(part as object, `${prefix}${key}.`) : [`${prefix}${key} = ${String(part)}`],
-  );
 }
 
 // The log's first PARAMS whole, in the shape of `template`; undefined when the log lacks a field.
@@ -122,10 +92,10 @@ export interface Rerun {
   events: readonly QuadEventAt[];
 }
 
-// A's scenario and events flown again on `core`, every PARAMS with the pinned fields: the log's bytes.
-export function rerunJob({ scenario, events }: Rerun, core: FlightCore, pins: Pinned<FlightParams>): ChunkedJob<Uint8Array> {
-  const flown = { ...scenario, flight: pinned(scenario.flight, pins) };
-  const schedule = events.map((at): QuadEventAt => (at.event.kind === 'params' ? { tick: at.tick, event: { kind: 'params', flight: pinned(at.event.flight, pins) } } : at));
+// A's scenario and events flown again on `core` with `flight` in place of every PARAMS: the log's bytes.
+export function rerunJob({ scenario, events }: Rerun, core: FlightCore, flight: FlightParams): ChunkedJob<Uint8Array> {
+  const flown = { ...scenario, flight };
+  const schedule = events.map((at): QuadEventAt => (at.event.kind === 'params' ? { tick: at.tick, event: { kind: 'params', flight } } : at));
   const sim = createQuadSim(flown, core, schedule);
   const of = Math.round(flown.durationS / flown.controlDtS) + 1;
   return {

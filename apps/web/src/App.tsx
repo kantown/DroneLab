@@ -27,7 +27,7 @@ import { KickControl } from './KickControl';
 import { logRunOf, type LogRun } from './logRun';
 import { LogRunView } from './LogRunView';
 import { keepMission } from './map';
-import { nextTask, pinsOf, pinText, replayJob, rerunJob, verdictText, wholeParams, type Rerun, type Schedule } from './openLoop';
+import { nextTask, replayJob, rerunJob, verdictText, wholeParams, type Rerun, type Schedule } from './openLoop';
 import { QuadCharts, type ChartCompare } from './QuadCharts';
 import { isAxisRecording } from './recordingFile';
 import { RecordingPanel } from './RecordingPanel';
@@ -37,7 +37,7 @@ import { SetpointPanel } from './SetpointPanel';
 import { Tabs } from './Tabs';
 import { periodClock } from './tickClock';
 import { LogProgress, RunProgress, Timeline } from './Timeline';
-import { keepTunedGains, TuningPanel } from './TuningPanel';
+import { gainsApart, keepTunedGains, TuningPanel } from './TuningPanel';
 import { useLogPlayback } from './useLogPlayback';
 import { useOpenLoop } from './useOpenLoop';
 import { useQuadSim } from './useQuadSim';
@@ -60,14 +60,9 @@ async function loadWasm(): Promise<ArrayBuffer> {
 }
 
 const REPLAY = 'the replay through this core';
-const LIVE_RETUNE = 'The run has ended; Reset starts over with these gains, and a replay or re-run compared as B pins what they change.';
-const REPLAY_RETUNE = 'The run has ended; Reset replays the recording, and a replay or re-run compared as B pins what these gains change.';
-const LOG_RETUNE = 'A log’s gains fly nothing here: a replay compared as B pins what these change from the log’s first.';
-
-const withPins = (run: string, pins: object) => {
-  const pinned = pinText(pins);
-  return pinned.length === 0 ? `${run}, nothing pinned` : `${run} with ${pinned.join(', ')}`;
-};
+const LIVE_RETUNE = 'The run has ended; Reset starts over with these gains, and a replay or re-run compared as B flies them from its start.';
+const REPLAY_RETUNE = 'The run has ended; Reset replays the recording, and a replay or re-run compared as B flies these gains from its start.';
+const LOG_RETUNE = 'A log’s gains fly nothing here: a replay compared as B flies these from its start.';
 
 const NO_WAYPOINTS: readonly QuadWaypoint[] = [];
 
@@ -191,8 +186,9 @@ export function App({
   const [viewed, setViewed] = useState<ImportedAxisRecording | null>(null);
   // A log plays over the live run or a replay as a viewed file does, and replaces a viewed file.
   const [log, setLog] = useState<LogRun | null>(null);
-  // Drawn dashed over the run shown, A, and compared with it, until it is removed.
-  const [compared, setCompared] = useState<RunB | null>(null);
+  // Drawn dashed over the run shown, A, and compared with it, until it is removed. A B the page made of
+  // an A, `of`, goes with that A.
+  const [chosenB, setChosenB] = useState<{ b: RunB; of?: unknown } | null>(null);
   const [hoverS, setHoverS] = useState<number | null>(null);
   // Null until a tab is picked: the map for a run with a place, the 3D view for one without.
   const [view, setView] = useState<View | null>(null);
@@ -273,6 +269,7 @@ export function App({
     let model: LogModel | undefined;
     return () => (model ??= runLogModel(input));
   }, [viewed, log, finished, scenario, core]);
+  const compared = chosenB && (chosenB.of === undefined || chosenB.of === logA) ? chosenB.b : null;
   const columnsA = useMemo(() => (compared && logA ? logA().columns : null), [compared, logA]);
   const comparison = useMemo(() => compared && columnsA && compareRuns(columnsA, compared.run.model.columns), [compared, columnsA]);
   // The live run's log starts at its tick 0, its period the header's f32.
@@ -296,11 +293,17 @@ export function App({
   }, []);
 
   const openLoop = useOpenLoop(logA, nextChunk);
-  const logParams = useMemo(() => log && wholeParams(scenario.flight, log.model.params[0]?.value), [log, scenario.flight]);
-  // What Tuning changes from A's first PARAMS.
-  const pinsFrom = (model: LogModel) => {
-    const tuned = log ? (retunedLog ?? logParams) : (retunedRun ?? finished?.params);
-    return tuned ? pinsOf(tuned, model.params[0]?.value) : {};
+  const logParams = useMemo(() => (log ? wholeParams(scenario.flight, log.model.params[0]?.value) : undefined), [log, scenario.flight]);
+  const chooseB = (b: RunB | null) => {
+    openLoop.stopB();
+    setChosenB(b && { b });
+  };
+  const madeB = (b: RunB) => setChosenB({ b, of: logA });
+  // What Tuning shows, which B flies from its start, named by the gains A flew otherwise.
+  const tunedRun = (run: string, model: LogModel) => {
+    const flight = log ? (retunedLog ?? logParams) : (retunedRun ?? finished?.params);
+    const apart = flight ? gainsApart(flight, model.params.map(({ value }) => value)) : [];
+    return { flight, name: apart.length === 0 ? `${run} with A’s gains` : `${run} with ${apart.join(', ')}` };
   };
   const rerun: Rerun | null = !log && finished ? { scenario, events: finished.events } : null;
   const checkReplay = (thenCompare: boolean) => {
@@ -308,29 +311,37 @@ export function App({
     const done = (result: ReplayResult) => {
       openLoop.checked(result);
       const b = thenCompare && runBOfReplay(result, REPLAY);
-      if (b) setCompared(b);
+      if (b) madeB(b);
     };
     const { check } = openLoop.status;
     if (check) return done(check);
     const model = logA();
-    openLoop.run(`Checking ${REPLAY}`, async () => replayJob(model, await newCore()), done);
+    openLoop.run({ what: `Checking ${REPLAY}`, forB: thenCompare, make: async () => replayJob(model, await newCore()), done });
   };
   const comparePinned = () => {
     if (!logA) return;
     const model = logA();
-    const pins = pinsFrom(model);
-    const name = withPins('the replay', pins);
-    openLoop.run(`Running ${name}`, async () => replayJob(model, await newCore(), pins), (result) => {
-      const b = runBOfReplay(result, name);
-      if (b) setCompared(b);
-      else openLoop.fail(verdictText(result, runA.startUs));
+    const { flight, name } = tunedRun('the replay', model);
+    openLoop.run({
+      what: `Running ${name}`,
+      forB: true,
+      make: async () => replayJob(model, await newCore(), flight),
+      done: (result) => {
+        const b = runBOfReplay(result, name);
+        if (b) madeB(b);
+        else openLoop.fail(verdictText(result, runA.startUs));
+      },
     });
   };
   const compareRerun = () => {
-    if (!logA || !rerun) return;
-    const pins = pinsFrom(logA());
-    const name = withPins('a re-run', pins);
-    openLoop.run(`Flying ${name}`, async () => rerunJob(rerun, await newCore(), pins), (bytes) => setCompared(runBOfLog({ fileName: name, ...readRunLog(bytes) })));
+    if (!logA || !rerun || !finished) return;
+    const { flight = finished.params, name } = tunedRun('a re-run', logA());
+    openLoop.run({
+      what: `Flying ${name}`,
+      forB: true,
+      make: async () => rerunJob(rerun, await newCore(), flight),
+      done: (bytes) => madeB(runBOfLog({ fileName: name, ...readRunLog(bytes) })),
+    });
   };
   const compare = useMemo<ChartCompare | undefined>(
     () =>
@@ -572,8 +583,8 @@ export function App({
               }}
               onClose={() => (log ? setLog(null) : viewed ? setViewed(null) : setReplay(null))}
               compared={compared}
-              onCompare={setCompared}
-              onRemoveCompared={() => setCompared(null)}
+              onCompare={chooseB}
+              onRemoveCompared={() => chooseB(null)}
               openLoop={
                 viewed
                   ? undefined
