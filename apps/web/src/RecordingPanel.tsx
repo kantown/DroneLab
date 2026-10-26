@@ -1,9 +1,11 @@
-import { createQuadRecording, type QuadReplayCheck, type QuadScenario } from '@dronelab/scenarios';
+import { CORE_PLATFORM_NATIVE, CORE_PLATFORM_STM32, CORE_PLATFORM_UNKNOWN, CORE_PLATFORM_WASM, type CorePlatform, type FlightCore } from '@dronelab/flight-wasm';
+import { createQuadRecording, quadRunToLog, type QuadLogInput, type QuadRecording, type QuadReplayCheck, type QuadScenario } from '@dronelab/scenarios';
 import type { LogReport } from '@dronelab/telemetry';
 import { useRef, useState, type ChangeEvent } from 'react';
 
-import { readImportedFile, type ImportedLog } from './logFile';
-import { downloadJson, isAxisRecording, recordingFileName, type ImportedRecording } from './recordingFile';
+import { readImportedFile, recordingFileHash, type ImportedLog } from './logFile';
+import { downloadBytes, downloadJson, isAxisRecording, logFileName, recordingFileName, type ImportedRecording } from './recordingFile';
+import { SIM_ID } from './simId';
 import type { LiveQuadSim } from './useQuadSim';
 import './run-tools.css';
 
@@ -17,21 +19,52 @@ interface RecordingPanelProps {
   // A log played back, shown over any recording until it is closed.
   log?: ImportedLog | null;
   onImportLog?(log: ImportedLog): void;
+  // The core running the live run, which a log of the run names.
+  core?: Pick<FlightCore, 'coreId' | 'sourceId' | 'platform'> | null;
   onClose(): void;
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function RecordingPanel({ scenario, live, imported, check, onImport, log = null, onImportLog, onClose }: RecordingPanelProps) {
+const PLATFORMS = [CORE_PLATFORM_NATIVE, CORE_PLATFORM_WASM, CORE_PLATFORM_STM32] as const;
+const corePlatform = (platform: number): CorePlatform => PLATFORMS.find((known) => known === platform) ?? CORE_PLATFORM_UNKNOWN;
+
+// A replay's log is its recording's, the session the hash of the file it was read from; the live
+// run's names the core that runs it.
+function logInput(
+  scenario: QuadScenario,
+  live: RecordingPanelProps['live'],
+  recording: QuadRecording | null,
+  core: RecordingPanelProps['core'],
+): QuadLogInput | undefined {
+  if (recording) {
+    const recordingHash = recordingFileHash(recording);
+    return recordingHash === undefined ? undefined : { ...recording, fromRecording: true, recordingHash };
+  }
+  return core ? { scenario, events: live.events, samples: live.samples, coreId: core.coreId, sourceId: core.sourceId, platform: corePlatform(core.platform), simId: SIM_ID } : undefined;
+}
+
+export function RecordingPanel({ scenario, live, imported, check, onImport, log = null, onImportLog, core, onClose }: RecordingPanelProps) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
   // Export writes the live run, which the page does not show while a recording is viewed or a log plays.
   const viewing = imported !== null && isAxisRecording(imported);
   const covered = viewing || log !== null;
+  const toLog = covered ? undefined : logInput(scenario, live, imported && !isAxisRecording(imported) ? imported : null, core);
 
   const exportRun = () => {
     try {
       downloadJson(JSON.stringify(createQuadRecording(scenario, live)), recordingFileName(scenario.name));
+      setProblem(null);
+    } catch (e) {
+      setProblem(`Export failed: ${message(e)}`);
+    }
+  };
+
+  const exportLog = () => {
+    if (!toLog) return;
+    try {
+      downloadBytes(quadRunToLog(toLog), logFileName(scenario.name, new Date()));
       setProblem(null);
     } catch (e) {
       setProblem(`Export failed: ${message(e)}`);
@@ -58,13 +91,16 @@ export function RecordingPanel({ scenario, live, imported, check, onImport, log 
       <header>
         <h2 id="recording-title">Recording</h2>
         <p className="subtitle">
-          Save the finished run as JSON, or load one to replay it on this flight core. A log (.dlog) plays back, and a single-axis run loads
-          for viewing.
+          Save the finished run as JSON or as a log (.dlog), or load either: a JSON run replays on this flight core, a log plays back, and a
+          single-axis run loads for viewing.
         </p>
       </header>
       <div className="recording-actions">
         <button type="button" onClick={exportRun} disabled={!live.done || covered}>
           Export run
+        </button>
+        <button type="button" onClick={exportLog} disabled={!live.done || !toLog}>
+          Export log
         </button>
         <button type="button" onClick={() => fileInput.current?.click()}>
           Import recording…

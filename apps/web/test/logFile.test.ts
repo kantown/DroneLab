@@ -3,7 +3,9 @@ import { createHash } from 'node:crypto';
 import { readLog } from '@dronelab/telemetry';
 import { describe, expect, it, vi } from 'vitest';
 
-import { importPath, LOG_IMPORT_LIMIT_BYTES, readImportedFile, sha256Id } from '../src/logFile';
+import { importPath, LOG_IMPORT_LIMIT_BYTES, readImportedFile, recordingFileHash, sha256Id } from '../src/logFile';
+import { parseRecording } from '../src/recordingFile';
+import { axisRecording } from './axis-runs';
 import { flightSamples, logFile, tickMessages, tickViews, writeLog } from './logs';
 
 const bytes = (text: string) => new TextEncoder().encode(text);
@@ -122,5 +124,28 @@ describe('sha256Id', () => {
     const b = bytes('{"version":3}');
     expect(await sha256Id(a)).toBe(await sha256Id(a.slice()));
     expect(await sha256Id(a)).not.toBe(await sha256Id(b));
+  });
+});
+
+describe('recordingFileHash', () => {
+  const json = JSON.stringify(axisRecording());
+  const hashOf = async (text: string, name = 'run.json') => {
+    const read = await readImportedFile(new File([text], name));
+    if (read.path !== 'json') throw new Error('not read as JSON');
+    return recordingFileHash(read.recording);
+  };
+
+  it('is the sha256Id of the file a recording was read from, whatever its extension', async () => {
+    expect(await hashOf(json)).toBe(createHash('sha256').update(json).digest().readUInt32BE(0));
+    expect(await hashOf(`\n${json}`, 'run.txt')).toBe(createHash('sha256').update(`\n${json}`).digest().readUInt32BE(0));
+  });
+
+  it('gives the same file the same hash, and one a byte longer another', async () => {
+    expect(await hashOf(json, 'again.json')).toBe(await hashOf(json));
+    expect(await hashOf(`${json} `)).not.toBe(await hashOf(json));
+  });
+
+  it('knows no hash of a recording not read from a file', () => {
+    expect(recordingFileHash(parseRecording(JSON.parse(json)))).toBeUndefined();
   });
 });

@@ -35,11 +35,22 @@ export interface ImportedLog {
 
 export type ImportedFile = { path: 'json'; recording: ImportedRecording } | { path: 'log'; log: ImportedLog };
 
+// Kept beside each recording read here rather than in it, so a recording stays what its JSON parses to.
+const fileHashes = new WeakMap<ImportedRecording, number>();
+
+// Of the file the recording was read from: a log of the recording takes it as its session.
+export const recordingFileHash = (recording: ImportedRecording): number | undefined => fileHashes.get(recording);
+
 // Throws with what is wrong with the file. The JSON path is the one the page always had.
 export async function readImportedFile(file: File): Promise<ImportedFile> {
   const lower = file.name.toLowerCase();
   const head = lower.endsWith('.json') || lower.endsWith('.dlog') ? new Uint8Array() : new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer());
-  if (importPath(file.name, head) === 'json') return { path: 'json', recording: parseRecording(JSON.parse(await file.text())) };
+  if (importPath(file.name, head) === 'json') {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const recording = parseRecording(JSON.parse(new TextDecoder().decode(bytes)));
+    fileHashes.set(recording, await sha256Id(bytes));
+    return { path: 'json', recording };
+  }
   if (file.size > LOG_IMPORT_LIMIT_BYTES) {
     throw new Error(`the log is ${(file.size / MB).toFixed(1)} MB, over the ${LOG_IMPORT_LIMIT_BYTES / MB} MB a log may be`);
   }

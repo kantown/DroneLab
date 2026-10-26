@@ -77,6 +77,8 @@ export interface MapViewProps {
   toolsIn?: Element | null;
   // What the samples' positions are: a log without truth gives the estimate in their place.
   track?: 'truth' | 'estimate';
+  // False for a run nothing can edit, a log: no tools at all, not even disabled ones.
+  tools?: boolean;
   createSurface?: CreateMapSurface;
 }
 
@@ -93,6 +95,7 @@ export function MapView({
   onStartAt,
   toolsIn,
   track = 'truth',
+  tools: showTools = true,
   createSurface = maplibreSurface,
 }: MapViewProps) {
   const id = useId();
@@ -305,7 +308,7 @@ export function MapView({
           </p>
         )}
       </div>
-      {toolsIn ? createPortal(tools, toolsIn) : tools}
+      {showTools && (toolsIn ? createPortal(tools, toolsIn) : tools)}
     </div>
   );
 }

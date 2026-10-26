@@ -51,8 +51,9 @@ export function downloadJson(json: string, fileName: string) {
   download(new Blob([json], { type: 'application/json' }), fileName);
 }
 
-export function downloadBytes(bytes: Uint8Array<ArrayBuffer>, fileName: string) {
-  download(new Blob([bytes], { type: 'application/octet-stream' }), fileName);
+export function downloadBytes(bytes: Uint8Array, fileName: string) {
+  // A copy, as a Blob takes no view that may be of a SharedArrayBuffer.
+  download(new Blob([bytes.slice()], { type: 'application/octet-stream' }), fileName);
 }
 
 function download(blob: Blob, fileName: string) {

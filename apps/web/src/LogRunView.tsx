@@ -89,6 +89,7 @@ export function LogRunView({ playback, vehicle, hoverS, onHover }: LogRunViewPro
                         target={target}
                         mission={mission}
                         track={run.truth ? 'truth' : 'estimate'}
+                        tools={false}
                       />
                     </Suspense>
                   </ViewBoundary>

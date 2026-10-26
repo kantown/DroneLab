@@ -406,6 +406,7 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
               live={live}
               imported={viewed ?? replay}
               check={replayCheck}
+              core={core}
               log={log}
               onImportLog={(imported) => {
                 setViewed(null);

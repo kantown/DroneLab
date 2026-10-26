@@ -1,16 +1,18 @@
 // @vitest-environment happy-dom
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
 import { createFlightCore, MESSAGE_TYPE_ARM, MESSAGE_TYPE_DISARM } from '@dronelab/flight-wasm';
 import { fromBinaryAngle } from '@dronelab/physics';
-import { createQuadRecording, createQuadSim, quadRollRecovery, type QuadSample } from '@dronelab/scenarios';
+import { createQuadRecording, createQuadSim, quadRollRecovery, quadScenarioHash, type QuadSample } from '@dronelab/scenarios';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { App } from '../src/App';
 import { runLines, type MapOverlays } from '../src/map';
-import { tickSamples } from '../src/tickView';
+import { hex32 } from '../src/LogRunView';
+import { sampleTickView, tickSamples } from '../src/tickView';
 import { axisRecording } from './axis-runs';
 import { fakeFrames } from './frames';
 import { DT_S, flightSamples, logFile, logStart, tickMessages, tickViews, withoutTruth, writeLog, type LogEntry } from './logs';
@@ -51,9 +53,37 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
+const pick = (file: File) => fireEvent.change(screen.getByLabelText('Recording file'), { target: { files: [file] } });
+
+// What the page downloads.
+function downloads() {
+  const done: { blob: Blob; fileName: string }[] = [];
+  const blobs = new Map<string, Blob>();
+  vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+    const url = `blob:${blobs.size}`;
+    blobs.set(url, blob as Blob);
+    return url;
+  });
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    const blob = blobs.get(this.getAttribute('href') ?? '');
+    if (blob) done.push({ blob, fileName: this.download });
+  });
+  return done;
+}
+
+const facts = () =>
+  Object.fromEntries(
+    within(screen.getByRole('complementary', { name: 'Log' }))
+      .getAllByRole('term')
+      .map((term) => [term.textContent, term.nextElementSibling?.textContent]),
+  );
+
+const SHORT = { ...quadRollRecovery, durationS: 2 };
 const time = () => within(screen.getByRole('group', { name: 'Timeline' })).getByText(/^t = /).textContent;
 
 async function importLog(bytes: Uint8Array<ArrayBuffer>, name = 'flight.dlog') {
@@ -61,6 +91,8 @@ async function importLog(bytes: Uint8Array<ArrayBuffer>, name = 'flight.dlog') {
   await screen.findByRole('button', { name: 'Run to end' });
   fireEvent.change(screen.getByLabelText('Recording file'), { target: { files: [logFile(bytes, name)] } });
   await screen.findByRole('heading', { name });
+  // The import lands outside act, so the playback's first frame may be asked for a little later.
+  await waitFor(() => expect(frames.pending).toBe(1));
 }
 
 it('plays an imported log on the bar’s timeline over the live run, which waits, until it is closed', async () => {
@@ -153,4 +185,82 @@ it('replaces a single-axis file being viewed, so closing the log goes back to th
   fireEvent.click(button('Close replay'));
   expect(screen.getByRole('heading', { name: 'Square mission' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: /^Close/ })).toBeNull();
+});
+
+it('offers nothing that edits or drives the sim while a log plays, and all of it again once the log is closed', async () => {
+  await importLog(withTruth);
+  await within(screen.getByRole('region', { name: 'Views' })).findByRole('region', { name: 'Map' });
+  const editors = () => ['radio', 'checkbox', 'spinbutton', 'textbox'].flatMap((role) => screen.queryAllByRole(role));
+  expect(editors()).toEqual([]);
+  expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual([
+    'Pause',
+    'Step 2 ms',
+    'Reset',
+    'Run to end',
+    'Export run',
+    'Export log',
+    'Import recording…',
+    'Close replay',
+  ]);
+
+  fireEvent.click(button('Close replay'));
+  expect(await screen.findByRole('radio', { name: 'Add a waypoint' })).toBeTruthy();
+  expect(button('Kick')).toBeTruthy();
+  expect(editors().length).toBeGreaterThan(30);
+});
+
+it('exports the finished live run as a log, which imports to the same views and names the core that ran it', async () => {
+  const saved = downloads();
+  render(<App scenario={SHORT} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Run to end' }));
+  await waitFor(() => expect(button('Export log').disabled).toBe(false));
+  const live = seen.quadViews.at(-1)!.samples;
+  expect(live).toHaveLength(1001);
+
+  fireEvent.click(button('Export log'));
+  expect(saved).toHaveLength(1);
+  const [{ blob, fileName }] = saved as [(typeof saved)[number]];
+  expect(fileName).toMatch(/^roll-recovery-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\dZ\.dlog$/);
+  pick(new File([blob], fileName));
+  await screen.findByRole('heading', { name: fileName });
+  fireEvent.click(button('Run to end'));
+  await waitFor(() => expect(seen.quadViews.at(-1)?.samples).toHaveLength(live.length));
+  const played = seen.quadViews.at(-1)!.samples;
+  for (let tick = 0; tick < live.length; tick += 50) {
+    expect(played[tick]).toEqual(tickSamples(sampleTickView(live[tick]!, tick, SHORT.controlDtS), { startUs: 0 }).scene);
+  }
+
+  const core = await createFlightCore(wasm);
+  expect(facts()).toMatchObject({
+    From: 'the sim',
+    Core: `${hex32(core.coreId)} on WASM`,
+    'Core sources': hex32(core.sourceId),
+    Scenario: hex32(quadScenarioHash(SHORT)),
+    Truth: 'yes',
+  });
+  expect(screen.getByRole('status').textContent).toMatch(/^Playing the log .+: \d+ frames, 1001 ticks\.Every frame read intact and in order\.$/);
+});
+
+it('exports an imported recording as a log of an unknown core, its session the hash of the file', async () => {
+  const saved = downloads();
+  const sim = createQuadSim(SHORT, await createFlightCore(wasm));
+  while (!sim.done) sim.step();
+  const file = JSON.stringify(createQuadRecording(SHORT, sim));
+  render(<App />);
+  await screen.findByRole('button', { name: 'Run to end' });
+  pick(new File([file], 'run.json'));
+  await screen.findByRole('heading', { name: 'Roll recovery' });
+  fireEvent.click(button('Run to end'));
+  await waitFor(() => expect(button('Export log').disabled).toBe(false));
+
+  fireEvent.click(button('Export log'));
+  const [{ blob, fileName }] = saved as [(typeof saved)[number]];
+  pick(new File([blob], fileName));
+  await screen.findByRole('heading', { name: fileName });
+  expect(facts()).toMatchObject({
+    Core: 'unknown on WASM',
+    'Core sources': 'unknown',
+    Session: hex32(createHash('sha256').update(file).digest().readUInt32BE(0)),
+    Scenario: hex32(quadScenarioHash(SHORT)),
+  });
 });
