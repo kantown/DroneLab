@@ -181,7 +181,7 @@ describe('replayOpenLoop', () => {
     const stepped = replayOpenLoop(read.model, await flightCore());
     for (let ticks = 1; ticks <= TICKS; ticks++) {
       stepped.step(1);
-      expect(stepped.progress.ticks).toBe(ticks);
+      expect(stepped.progress).toEqual({ ticks, of: TICKS });
     }
   });
 
@@ -235,6 +235,22 @@ describe('replayOpenLoop', () => {
       expect(otherCore.start.sessionId).not.toBe(sessionId);
       const otherSession = replayOpenLoop(modelOf(base, { ...start, sessionId: start.sessionId + 1 }), await flightCore()).run().log!;
       expect(otherSession.start.sessionId).not.toBe(sessionId);
+    });
+
+    it('is a session apart from a replay with other pins, even when the first PARAMS comes out the same', async () => {
+      const recorded = modelOf(withParamsChange);
+      const plain = (await replay(recorded)).log!;
+      const pinned = (await replay(recorded, { pinned: { angleKp: PARAMS.angleKp } })).log!;
+      expect(pinned.params[0]!.value).toEqual(plain.params[0]!.value);
+      const both = readLog(concat(plain.bytes, pinned.bytes));
+      if (!both.ok) throw new Error(both.reason);
+      expect(both.report.restarts).toBe(1);
+      const reordered = (await replay(recorded, { pinned: { rollRate: { kp: 0.09, ki: 0.5 }, angleKp: 5 } })).log!;
+      const ordered = (await replay(recorded, { pinned: { angleKp: 5, rollRate: { ki: 0.5, kp: 0.09 } } })).log!;
+      expect(reordered.start.sessionId).toBe(ordered.start.sessionId);
+      const roll = (await replay(recorded, { pinned: { rollRate: { kp: PARAMS.rollRate.kp } } })).log!;
+      const pitch = (await replay(recorded, { pinned: { pitchRate: { kp: PARAMS.pitchRate.kp } } })).log!;
+      expect(roll.start.sessionId).not.toBe(pitch.start.sessionId);
     });
   });
 
@@ -363,6 +379,12 @@ describe('replayOpenLoop', () => {
       ])('still get the full comparison when losing %s', async (_, lost) => {
         const model = losing(...lost());
         expect(model.frameCount).toBe(frames.length - lost().length);
+        expect(await verdictOf(model)).toEqual({ kind: 'match', ticks: LONG_TICKS });
+      });
+
+      it('need no description under this contract: a chunk lost from every copy still replays', async () => {
+        const model = losing(...starts.map((start) => start + 2));
+        expect(model.description).toBeUndefined();
         expect(await verdictOf(model)).toEqual({ kind: 'match', ticks: LONG_TICKS });
       });
 
@@ -521,6 +543,21 @@ describe('replayOpenLoop', () => {
       }
     });
 
+    it('ends with every update it counted made, for a log that lost an input', async () => {
+      const lost = rearranged(writeLog(base, coreStart()), (frames) => frames.filter((frame) => !(frame.type === MESSAGE_TYPE_SENSOR_FRAME && frame.timestampUs === 320 * DT_US)));
+      const replay = replayOpenLoop(read(lost), await flightCore());
+      expect(replay.progress).toEqual({ ticks: 0, of: TICKS - 1 });
+      replay.run();
+      expect(replay.done).toBe(true);
+      expect(replay.progress).toEqual({ ticks: TICKS - 1, of: TICKS - 1 });
+    });
+
+    it('counts no updates for a refused log', async () => {
+      const replay = replayOpenLoop(modelOf(without(base, callIndex(base, MESSAGE_TYPE_RESET, 0))), await flightCore());
+      expect(replay.done).toBe(true);
+      expect(replay.progress).toEqual({ ticks: 0, of: 0 });
+    });
+
     it('makes no update for a step of none', async () => {
       const { spy, seen } = await spied();
       const replay = replayOpenLoop(modelOf(base), spy);
@@ -562,6 +599,16 @@ describe('replayLayoutDifference', () => {
   const field = (struct: string, name: string, replacement?: ContractDescription['structs'][string]['fields'][number]) => (d: ContractDescription) => {
     d.structs[struct]!.fields = d.structs[struct]!.fields.flatMap((f) => (f[0] !== name ? [f] : replacement ? [replacement] : []));
   };
+  const renamed = (struct: string, name: string, message: string, key: 'payload' | 'item') => (d: ContractDescription) => {
+    d.structs[name] = d.structs[struct]!;
+    delete d.structs[struct];
+    d.messages[message]![key] = name;
+  };
+  // As a contract that changed a field would have them: the structs holding it and its message.
+  const resized = (d: ContractDescription, by: number, structs: readonly string[], message: string) => {
+    for (const struct of structs) d.structs[struct]!.size += by;
+    d.messages[message]!.size! += by;
+  };
 
   it('finds none in the generated description', () => {
     expect(replayLayoutDifference(OWN_DESCRIPTION)).toBeUndefined();
@@ -589,13 +636,62 @@ describe('replayLayoutDifference', () => {
     ['a flag added', (d: ContractDescription) => void (d.flagSets.SensorFresh!.SENSOR_FRESH_RANGE = 3), 'SENSOR_FRAME: sensors.fresh holds SensorFresh, whose values differ'],
     ['a flag set missing', (d: ContractDescription) => void delete d.flagSets.SensorFresh, 'SENSOR_FRAME: sensors.fresh holds SensorFresh, whose values differ'],
     ['an enum value renumbered', (d: ContractDescription) => void (d.enums.FlightMode!.FLIGHT_MODE_MISSION = 4), 'CONTROL_TARGET: mode holds FlightMode, whose values differ'],
-    ['a field added', (d: ContractDescription) => void (d.structs.SensorFrame!.fields = [...d.structs.SensorFrame!.fields, ['range_m', 'f32', 60]]), 'SENSOR_FRAME: sensors.range_m is in the log, not in the core'],
+    [
+      'a field added, with the sizes it grows',
+      (d: ContractDescription) => {
+        d.structs.SensorFrame!.fields = [...d.structs.SensorFrame!.fields, ['range_m', 'f32', 64]];
+        resized(d, 4, ['SensorFrame', 'TickInput'], 'MESSAGE_TYPE_SENSOR_FRAME');
+      },
+      'SENSOR_FRAME: sensors.range_m is in the log, not in the core',
+    ],
+    [
+      'a field inserted, moving the ones after it',
+      (d: ContractDescription) => {
+        d.structs.SensorFrame!.fields = [
+          ['gyro_rad_s', 'Vec3', 0],
+          ['accel_m_s2', 'Vec3', 12],
+          ['mag_ut', 'Vec3', 24],
+          ['range_m', 'f32', 36],
+          ['pressure_pa', 'f32', 40],
+          ['gps', 'GpsFix', 44],
+          ['fresh', 'u32', 64, 'SensorFresh'],
+        ];
+        resized(d, 4, ['SensorFrame', 'TickInput'], 'MESSAGE_TYPE_SENSOR_FRAME');
+      },
+      'SENSOR_FRAME: sensors.range_m is in the log, not in the core',
+    ],
+    [
+      'a field removed, with the sizes it shrinks',
+      (d: ContractDescription) => {
+        field('ControlTarget', 'heading_rad')(d);
+        resized(d, -4, ['ControlTarget'], 'MESSAGE_TYPE_CONTROL_TARGET');
+      },
+      'CONTROL_TARGET: heading_rad is not in the log',
+    ],
+    [
+      'a field before any size',
+      (d: ContractDescription) => {
+        field('SensorFrame', 'fresh', ['fresh', 'i32', 60, 'SensorFresh'])(d);
+        d.structs.GpsFix!.size = 24;
+      },
+      'SENSOR_FRAME: sensors.fresh is i32 in the log, u32 in the core',
+    ],
+    [
+      'the innermost of the sizes',
+      (d: ContractDescription) => {
+        d.structs.GpsFix!.size = 24;
+        resized(d, 4, ['SensorFrame', 'TickInput'], 'MESSAGE_TYPE_SENSOR_FRAME');
+      },
+      'SENSOR_FRAME: sensors.gps is 24 bytes in the log, 20 in the core',
+    ],
     ['a struct of another size', (d: ContractDescription) => void (d.structs.GpsFix!.size = 24), 'SENSOR_FRAME: sensors.gps is 24 bytes in the log, 20 in the core'],
     ['a payload of another size', (d: ContractDescription) => void (d.structs.TickInput!.size = 76), 'SENSOR_FRAME: TickInput is 76 bytes in the log, 72 in the core'],
     ['a struct missing', (d: ContractDescription) => void delete d.structs.GpsFix, 'SENSOR_FRAME: the log has no struct GpsFix'],
     ['a message size', (d: ContractDescription) => void (d.messages.MESSAGE_TYPE_FLIGHT_OUTPUT!.size = 192), 'FLIGHT_OUTPUT: its size is 192 in the log, 188 in the core'],
-    ['a message payload', (d: ContractDescription) => void (d.messages.MESSAGE_TYPE_PARAMS!.payload = 'Params'), 'PARAMS: its payload is Params in the log, FlightParams in the core'],
-    ['a message reserved', (d: ContractDescription) => void (d.messages.MESSAGE_TYPE_RESET = { id: 5, reserved: true }), 'RESET: its size is undefined in the log, 0 in the core'],
+    ['a payload struct renamed', renamed('FlightParams', 'Params', 'MESSAGE_TYPE_PARAMS', 'payload'), 'PARAMS: its payload is Params in the log, FlightParams in the core'],
+    ['a message reserved', (d: ContractDescription) => void (d.messages.MESSAGE_TYPE_RESET = { id: 5, reserved: true }), 'RESET: its reserved is true in the log, undefined in the core'],
+    ['an item struct renamed', renamed('Waypoint', 'Point', 'MESSAGE_TYPE_MISSION_LOAD', 'item'), 'MISSION_LOAD: its item is Point in the log, Waypoint in the core'],
+    ['an item size', (d: ContractDescription) => void (d.messages.MESSAGE_TYPE_MISSION_LOAD!.itemSize = 16), 'MISSION_LOAD: its itemSize is 16 in the log, 12 in the core'],
     ['a message missing', (d: ContractDescription) => void delete d.messages.MESSAGE_TYPE_RESET, 'RESET: the log has no such message'],
     ['the most items', (d: ContractDescription) => void (d.messages.MESSAGE_TYPE_MISSION_LOAD!.maxItems = 16), 'MISSION_LOAD: its maxItems is 16 in the log, 32 in the core'],
     ['an item field', field('Waypoint', 'altitude_m', ['altitude_m', 'f32', 12]), 'MISSION_LOAD: altitude_m is at byte 12 in the log, 8 in the core'],

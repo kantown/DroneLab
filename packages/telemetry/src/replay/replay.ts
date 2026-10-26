@@ -27,7 +27,8 @@ import {
 } from '@dronelab/protocol';
 
 import { OWN_DESCRIPTION, leaves, readLeaf, type ContractDescription } from '../log/description';
-import { readLog, type LogModel } from '../log/read';
+import { LogReader, type LogModel } from '../log/read';
+import { HEADER_INTERVAL_US } from '../log/stream';
 import { LogWriter } from '../log/writer';
 import { comparableEnd } from './gaps';
 import { replayLayoutDifference } from './layout';
@@ -97,6 +98,16 @@ function pin<T>(value: T, pinned: Pinned<T> | undefined): T {
   return out as T;
 }
 
+// The pinned fields as sorted `path=value` lines.
+function pinLines(pinned: object, prefix = ''): string[] {
+  return Object.entries(pinned)
+    .flatMap(([key, part]): string[] => {
+      if (part === undefined) return [];
+      return typeof part === 'object' ? pinLines(part as object, `${prefix}${key}.`) : [`${prefix}${key}=${String(part)}`];
+    })
+    .sort();
+}
+
 function u32(value: number): Uint8Array {
   const bytes = new Uint8Array(4);
   new DataView(bytes.buffer).setUint32(0, value, true);
@@ -136,6 +147,15 @@ function refusal(model: LogModel): string | undefined {
   return 'the log has no input to replay';
 }
 
+function inputCount(model: LogModel): number {
+  let count = 0;
+  for (let i = 0; i < model.frameCount; i++) {
+    const frame = model.frame(i);
+    if (frame.type === MESSAGE_TYPE_SENSOR_FRAME && frame.status === 'accepted') count++;
+  }
+  return count;
+}
+
 // Runs a log's calls through a fresh core, in their order, and checks each recorded output against
 // the replayed one of its tick, with Object.is: as strict as comparing bits. A stepper over ticks,
 // so the page can run it in chunks.
@@ -146,6 +166,10 @@ export class OpenLoopReplay {
   private readonly zeroSignsLost: boolean;
   // Outputs from this frame on are replayed but never judged.
   private readonly end: number;
+  // The updates a whole run makes.
+  private readonly inputs: number;
+  // The replayed run is read as it is written, so that finishing it reads nothing more.
+  private readonly reader: LogReader;
   private readonly writer: LogWriter;
   private frame = 0;
   private target: ControlTarget | undefined;
@@ -166,16 +190,19 @@ export class OpenLoopReplay {
     this.data = new DataView(model.bytes.buffer, model.bytes.byteOffset, model.bytes.byteLength);
     this.zeroSignsLost = (model.start.flags & LOG_FLAG_ZERO_SIGNS_LOST) !== 0;
     this.end = comparableEnd(model);
-    this.writer = new LogWriter(this.replayStart());
+    this.inputs = this.refused === undefined ? inputCount(model) : 0;
+    const start = this.replayStart();
+    this.reader = new LogReader(start);
+    this.writer = new LogWriter(start, HEADER_INTERVAL_US, (frame) => this.reader.push(frame));
   }
 
   get done(): boolean {
     return this.refused !== undefined || this.frame >= this.model.frameCount;
   }
 
-  // The updates made, of the log's ticks.
+  // The updates made, of those a whole run makes.
   get progress(): { ticks: number; of: number } {
-    return { ticks: this.updates, of: this.model.tickCount };
+    return { ticks: this.updates, of: this.inputs };
   }
 
   // Makes up to `ticks` more updates, with the calls and the output check that go with each.
@@ -202,9 +229,8 @@ export class OpenLoopReplay {
     if (this.refused !== undefined) return { verdict: { kind: 'refused', reason: this.refused }, expectation: this.expectation };
     if (!this.done) throw new Error('the replay has ticks left to run');
     if (!this.finished) {
-      const read = readLog(this.writer.close());
-      if (!read.ok) throw new Error(`the replayed run's log does not read back: ${read.reason}`);
-      this.finished = { verdict: this.verdict(), expectation: this.expectation, log: read.model };
+      const { model } = this.reader.finish(this.writer.close());
+      this.finished = { verdict: this.verdict(), expectation: this.expectation, log: model };
     }
     return this.finished;
   }
@@ -270,12 +296,18 @@ export class OpenLoopReplay {
   }
 
   // The replayed run's header: the log's, under this reader's contract, with this core's identity,
-  // exact zero signs, and its own session, so it never reads as a copy of the log's.
+  // exact zero signs, and its own session, so it never reads as a copy of the log's or of another
+  // replay's with other pins.
   private replayStart(): LogStart {
     const start = this.model.start;
     const params = this.firstParams();
     const sessionId = fnv1a32(
-      concat(encodeMessage({ type: MESSAGE_TYPE_LOG_START, payload: start }), u32(this.core.coreId), params ? encodeMessage({ type: MESSAGE_TYPE_PARAMS, payload: params }) : new Uint8Array()),
+      concat(
+        encodeMessage({ type: MESSAGE_TYPE_LOG_START, payload: start }),
+        u32(this.core.coreId),
+        params ? encodeMessage({ type: MESSAGE_TYPE_PARAMS, payload: params }) : new Uint8Array(),
+        new TextEncoder().encode(pinLines(this.options.pinned ?? {}).join('\n')),
+      ),
     );
     return {
       ...start,

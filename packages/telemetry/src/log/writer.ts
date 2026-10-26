@@ -41,6 +41,8 @@ export class LogWriter {
   constructor(
     private readonly start: LogStart,
     private readonly intervalUs = HEADER_INTERVAL_US,
+    // Each frame as it is written, header copies included, so a reader can follow the log.
+    private readonly onFrame?: (frame: Uint8Array) => void,
   ) {
     if (!(intervalUs > 0 && Number.isFinite(intervalUs))) throw new Error(`the header interval must be positive and finite, got ${intervalUs} µs`);
   }
@@ -79,7 +81,9 @@ export class LogWriter {
   }
 
   private write(message: Message, timeUs: number) {
-    this.frames.push(encodeFrame(message.type, this.sequence, timeUs % U32, encodeMessage(message)));
+    const frame = encodeFrame(message.type, this.sequence, timeUs % U32, encodeMessage(message));
+    this.frames.push(frame);
+    this.onFrame?.(frame);
     this.sequence = (this.sequence + 1) % U32;
     this.lastUs = timeUs;
   }
