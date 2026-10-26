@@ -101,6 +101,15 @@ export const navScenario: QuadScenario = {
     { latitudeRad: 0.9001, longitudeRad: 0.3, altitudeM: 10 },
     { latitudeRad: 0.9001, longitudeRad: 0.3002, altitudeM: 15 },
   ],
+  criteria: {
+    ...quadScenario.criteria,
+    maxPositionErrorM: 47,
+    maxAltitudeErrorM: 48,
+    maxEstimateErrorRad: 0.49,
+    maxClimbMS: 50,
+    maxAltitudeOvershootM: 51,
+    mission: { maxLegS: 52, maxOvershootM: 53 },
+  },
 };
 
 const HOME = { latitudeBam: 123_456_789, longitudeBam: -987_654_321 };

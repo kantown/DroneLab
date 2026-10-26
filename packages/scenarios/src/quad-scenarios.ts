@@ -1,8 +1,8 @@
-import { FLIGHT_MODE_MISSION, type FlightParams } from '@dronelab/flight-wasm';
+import { FLIGHT_MODE_ALTITUDE, FLIGHT_MODE_MISSION, FLIGHT_MODE_POSITION, type FlightParams } from '@dronelab/flight-wasm';
 import { defaultQuadParams, geodeticFromNed, hoverCommand, type Geodetic } from '@dronelab/physics';
-import { dipoleField, hmc5883lMagParams, idealImuParams, ms5611BaroParams, neoM8GpsParams } from '@dronelab/sim-sensors';
+import { dipoleField, hmc5883lMagParams, idealImuParams, mpu6050ImuParams, ms5611BaroParams, neoM8GpsParams } from '@dronelab/sim-sensors';
 
-import { angleFlightParams, angleTarget, type AngleFlightParams, type QuadScenario, type QuadWaypoint } from './quad';
+import { angleFlightParams, angleTarget, type AngleFlightParams, type QuadEvent, type QuadEventAt, type QuadScenario, type QuadTarget, type QuadWaypoint } from './quad';
 
 const DEG = Math.PI / 180;
 
@@ -79,26 +79,54 @@ const corner = (northM: number, eastM: number): QuadWaypoint => {
   return Object.freeze({ latitudeRad, longitudeRad, altitudeM: 5 });
 };
 
-// The starting values of the M4 Decisions that slice 5 flew in closed loop, none measured on this
-// mission yet: the filter at 2.5 s and 5 s, each loop at about a quarter of the bandwidth of the one
-// it drives (velocity 1.5 rad/s and position 0.4 1/s; vertical speed 3 rad/s, behind only the motor
-// lag, and altitude 0.75 1/s).
+// Measured on the scenarios below over sensor seeds 0 to 9; the M4 Decisions' starting values where
+// nothing better was measured.
 const navigationFlight: FlightParams = deepFrozen({
   ...m3Flight,
   attitude: {
     ...m3Flight.attitude,
+    // Between 0.25 and 1 nothing measured changes by 0.01 m or 0.01 deg.
     magKp: 0.5,
     magMinHorizontalUt: 5,
     declinationRad: dipoleField(squareOrigin.latitudeRad, squareOrigin.longitudeRad).declinationRad,
     magOffsetUt: { x: 0, y: 0, z: 0 },
     magTimeoutS: 0.1,
-    compensatedKp: 2,
+    // The GPS acceleration, differenced from fixes 0.1 s apart, is noisy. At the starting value of 2
+    // its noise tilted the estimate by up to 1.55 deg in the hold and 2.99 deg on the fast leg, and
+    // the long GPS outage began 3.91 deg off. At M3's 0.12: 0.14, 0.38 and 0.35 deg; 0.06 gains at
+    // most 0.12 deg more for an error that decays half as fast. M3's gain already meets M3's bound
+    // with the shared ki.
+    compensatedKp: 0.12,
   },
-  position: { horizontalTauS: 2.5, verticalTauS: 5, gpsTimeoutS: 0.5, baroTimeoutS: 0.2, accelerationCutoffHz: 2 },
+  position: {
+    // Each fix's 0.5 m of white noise reaches the velocity estimate through 3 / tau^2. At 2.5 s the
+    // hold tilts by up to 6.75 deg, at 5 s 2.87 deg and at 7.5 s 2.03 deg, while an accelerometer or
+    // tilt error leaves an error growing as tau^2, which the sim, without vibration, does not show.
+    // The 2 s GPS outage drifts 1.08, 0.91 and 0.76 m. A compass error tolerated grows with tau: the
+    // uncalibrated compass circles from an 11 uT hard iron at 2.5 s, from 12 uT at 5 s.
+    horizontalTauS: 5,
+    // 3 s and 7.5 s each move the altitude held by 0.01 m.
+    verticalTauS: 5,
+    gpsTimeoutS: 0.5,
+    baroTimeoutS: 0.2,
+    // The fast leg's estimate stays within 0.55 deg at 1 Hz, 0.38 deg at 2 Hz and 0.33 deg at 4 Hz,
+    // the last near the 5 Hz Nyquist rate of the fixes.
+    accelerationCutoffHz: 2,
+  },
   navigation: {
+    // 0.5 flies the square in 26 s rather than 36 s, at a third of the velocity loop's bandwidth
+    // rather than a quarter; 0.3 takes 47 s.
     positionKp: 0.4,
+    // ki = kp * c / m puts the PI's zero on the drag pole, so a setpoint step sees no slow pole: the
+    // square's legs after the first take 8.5 to 9.3 s, against 11.0 to 11.9 s at ki = 1. Entering
+    // the mode primes away the P term, so the first leg follows the integral: 14.0 s, 15.5 s at
+    // ki = 0.25.
     velocity: { kp: 1.5, ki: 0.5, kd: 0, iLimit: 3, outLimit: 5 },
+    // At 1 the 5 m step climbs at 1.98 m/s against the 2 m/s limit; at 0.5 it reaches only 1.48 m/s
+    // and settles 3 s later.
     altitudeKp: 0.75,
+    // ki = kp * c / m as for the velocity: the step settles within 0.1 m by 10.7 s, 12.3 s at
+    // ki = 2.5, which would take off to 4.8 m by 6.5 s rather than 9.8 s.
     climb: { kp: 3, ki: 1, kd: 0, iLimit: 5, outLimit: 6 },
     hoverThrottle: hoverCommand(defaultQuadParams),
     minCollective: 0.1,
@@ -107,29 +135,152 @@ const navigationFlight: FlightParams = deepFrozen({
     maxDescentMS: 1,
     maxDescentAccelerationMS2: 5,
     maxTiltRad: 35 * DEG,
+    // 1 and 3 change nothing measured, the square's turns being held to maxYawRateRadS.
     headingKp: 2,
     maxYawRateRadS: 1,
     acceptanceRadiusM: 1,
   },
 });
 
-// Four waypoints 20 m apart, 5 m above home, flown in MISSION from the release, with a GPS, a
-// barometer and a magnetometer: it reaches the last and ends within its acceptance radius, on the
-// core's estimate. In MISSION the navigation sets the tilt and the yaw rate, not the target, so the
-// checks only bound them loosely, past the navigation's 35° and 1 rad/s limits; slice 8 measures
-// what a mission flight should be held to.
-export const quadSquareMission: QuadScenario = Object.freeze({
-  ...quadHover,
+const at = (tS: number, event: QuadEvent): QuadEventAt => deepFrozen({ tick: Math.round(tS / quadHover.controlDtS), event });
+
+// From the release at the origin, with an MPU6050 and the three navigation sensors.
+const navigation = (scenario: Pick<QuadScenario, 'name' | 'durationS' | 'target' | 'criteria'> & Partial<QuadScenario>): QuadScenario =>
+  Object.freeze({
+    ...quadHover,
+    flight: navigationFlight,
+    imu: Object.freeze({ seed: 0, params: mpu6050ImuParams }),
+    origin: squareOrigin,
+    gps: Object.freeze({ seed: 1, params: neoM8GpsParams }),
+    baro: Object.freeze({ seed: 2, params: ms5611BaroParams }),
+    mag: Object.freeze({ seed: 3, params: hmc5883lMagParams }),
+    ...scenario,
+  });
+
+const holdTarget: QuadTarget = Object.freeze({ ...quadHover.target, mode: FLIGHT_MODE_POSITION, ...corner(0, 0), headingRad: 0 });
+
+// Released at the origin, it climbs to 5 m and holds there, reaching 4.8 m by 9.8 s, and is judged
+// from 15 s. It flies where the GPS says, so it is off by the GPS's error: a drift of 2.06 m on each
+// axis, so within 3.5 of its sigmas but for 0.2 % of the time. Worst measured from 15 s: 5.40 m off,
+// 0.07 m in altitude, a tilt of 2.87 deg and a yaw rate of 0.13 deg/s.
+export const quadPositionHold: QuadScenario = navigation({
+  name: 'position hold',
+  durationS: 45,
+  target: holdTarget,
+  criteria: Object.freeze({
+    settledFromS: 15,
+    maxTiltErrorRad: 4 * DEG,
+    maxYawRateErrorRadS: 0.5 * DEG,
+    maxPositionErrorM: 3.5 * neoM8GpsParams.driftSigmaM,
+    maxAltitudeErrorM: 0.15,
+  }),
+});
+
+// In ALTITUDE, level: it holds where it is released, climbs at the 2 m/s limit from 5 s to 7.5 s,
+// and holds the 5 m higher target it leaves. Worst measured: 1.81 m/s, an overshoot of 0.06 m,
+// within 0.1 m of where it ends by 10.7 s, a tilt of 0.10 deg and a yaw rate of 0.03 deg/s.
+export const quadAltitudeStep: QuadScenario = navigation({
+  name: 'altitude step',
+  durationS: 20,
+  target: Object.freeze({ ...quadHover.target, mode: FLIGHT_MODE_ALTITUDE }),
+  criteria: Object.freeze({
+    settledFromS: 2,
+    maxTiltErrorRad: 0.5 * DEG,
+    maxYawRateErrorRadS: 0.5 * DEG,
+    maxClimbMS: navigationFlight.navigation.maxClimbMS,
+    maxAltitudeOvershootM: 0.15,
+  }),
+});
+
+export const quadAltitudeStepSchedule: readonly QuadEventAt[] = Object.freeze([
+  at(5, { kind: 'setpoint', target: { ...quadAltitudeStep.target, climbRateMS: navigationFlight.navigation.maxClimbMS } }),
+  at(7.5, { kind: 'setpoint', target: quadAltitudeStep.target }),
+]);
+
+// Four waypoints 20 m apart, 5 m above home, flown in MISSION from the release. In MISSION the
+// navigation sets the tilt and the yaw rate, so the checks bound them against level and 0. Worst
+// measured: the legs 14.0 s (the climb in it), 8.5, 8.5 and 9.3 s, all four by 37.2 s, 1.78 m past
+// a waypoint, a tilt of 27.5 deg and a yaw rate of 60.8 deg/s.
+export const quadSquareMission: QuadScenario = navigation({
   name: 'square mission',
-  // Over sensor seeds 0 to 9 the last leg starts at 22 to 29 s, and at 40 s the estimate is within
-  // 0.84 m of the last waypoint.
-  durationS: 40,
-  criteria: Object.freeze({ settledFromS: 2, maxTiltErrorRad: 45 * DEG, maxYawRateErrorRadS: 1.5 }),
+  durationS: 45,
+  criteria: Object.freeze({
+    settledFromS: 2,
+    maxTiltErrorRad: navigationFlight.navigation.maxTiltRad,
+    maxYawRateErrorRadS: 75 * DEG,
+    mission: Object.freeze({ maxLegS: 18, maxOvershootM: 2.5 }),
+  }),
   target: Object.freeze({ ...quadHover.target, mode: FLIGHT_MODE_MISSION }),
-  flight: navigationFlight,
-  origin: squareOrigin,
-  gps: Object.freeze({ seed: 1, params: neoM8GpsParams }),
-  baro: Object.freeze({ seed: 2, params: ms5611BaroParams }),
-  mag: Object.freeze({ seed: 3, params: hmc5883lMagParams }),
   mission: Object.freeze([corner(20, 0), corner(20, 20), corner(0, 20), corner(0, 0)]) as QuadWaypoint[],
+});
+
+const gpsOutage = (outage: boolean): QuadEvent => ({ kind: 'gps', params: { ...neoM8GpsParams, outage } });
+const magOutage = (outage: boolean): QuadEvent => ({ kind: 'mag', params: { ...hmc5883lMagParams, outage } });
+
+// The position hold without fixes from 20 s to 22 s. NO_POSITION is set from 20.4 s, the GPS
+// timeout after the last fix, and the quad holds level, its altitude and heading held, until the
+// first fix at 22 s resets the estimate. Worst measured: a drift of 0.91 m, then from 27 s the estimate
+// within 1.38 m of the target, as the hold has it within 1.42 m; the hold's checks all pass.
+export const quadGpsOutage: QuadScenario = navigation({
+  name: 'GPS outage',
+  durationS: 45,
+  target: holdTarget,
+  criteria: quadPositionHold.criteria,
+});
+
+export const quadGpsOutageSchedule: readonly QuadEventAt[] = Object.freeze([at(20, gpsOutage(true)), at(22, gpsOutage(false))]);
+
+// The position hold without a field from 20 s to 30 s. NO_HEADING is set from 20.09 s, the
+// magnetometer timeout after the last field: it levels within 0.5 s and then holds level with a yaw
+// rate of 0. The first field snaps the heading, which turns the quad at up to 1.86 deg/s. Worst
+// measured: within 0.31 deg of level at up to 0.09 deg/s, a drift of 1.27 m, then from 35 s the
+// estimate within 1.50 m of the target.
+export const quadCompassOutage: QuadScenario = navigation({
+  name: 'compass outage',
+  durationS: 45,
+  target: holdTarget,
+  criteria: Object.freeze({ ...quadPositionHold.criteria, maxYawRateErrorRadS: 3 * DEG }),
+});
+
+export const quadCompassOutageSchedule: readonly QuadEventAt[] = Object.freeze([at(20, magOutage(true)), at(30, magOutage(false))]);
+
+// The position hold without fixes from 20 s to 80 s: the estimator falls back to M3's kp, and the
+// quad holds level, drifting. Worst measured: the tilt estimate within 0.35 deg throughout, a drift
+// of 1.73 m by 80 s, then a tilt of 4.18 deg flying back to where the first fix puts it.
+export const quadLongGpsOutage: QuadScenario = navigation({
+  name: 'long GPS outage',
+  durationS: 100,
+  target: holdTarget,
+  criteria: Object.freeze({ ...quadPositionHold.criteria, maxTiltErrorRad: 6 * DEG, maxEstimateErrorRad: 0.75 * DEG }),
+});
+
+export const quadLongGpsOutageSchedule: readonly QuadEventAt[] = Object.freeze([at(20, gpsOutage(true)), at(80, gpsOutage(false))]);
+
+// The position hold with a 13 uT hard iron across the frame that the params do not know: 69 % of
+// the 18.9 uT horizontal field at the origin, so the heading is 39 deg off when level. The hold
+// spirals out until the quad circles at the tilt limit, the toilet bowl of a bad compass. It does not
+// pass; worst measured from 150 s, the estimate 16.4 to 43.2 m from the target at up to 14.3 m/s,
+// 1.5 to 1.6 turns every 30 s.
+export const quadUncalibratedCompass: QuadScenario = navigation({
+  name: 'uncalibrated compass',
+  durationS: 180,
+  target: holdTarget,
+  mag: Object.freeze({ seed: 3, params: Object.freeze({ ...hmc5883lMagParams, offsetUt: Object.freeze({ x: 0, y: 13, z: 0 }) }) }),
+  criteria: quadPositionHold.criteria,
+});
+
+// 150 m north at up to 10 m/s, the tilt at up to 25.9 deg. With the acceleration compensated, the
+// tilt estimate stays within 0.38 deg; on M3's correction alone the thrust axis pulls it 6.60 to
+// 7.08 deg off.
+export const quadFastLeg: QuadScenario = navigation({
+  name: 'fast leg',
+  durationS: 40,
+  target: Object.freeze({ ...holdTarget, ...corner(150, 0) }),
+  flight: deepFrozen({ ...navigationFlight, navigation: { ...navigationFlight.navigation, maxSpeedMS: 10 } }),
+  criteria: Object.freeze({
+    settledFromS: 2,
+    maxTiltErrorRad: navigationFlight.navigation.maxTiltRad,
+    maxYawRateErrorRadS: 1 * DEG,
+    maxEstimateErrorRad: 0.75 * DEG,
+  }),
 });

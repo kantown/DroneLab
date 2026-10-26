@@ -361,7 +361,11 @@ const boolean = (path: string, value: unknown) => [path, value, `${path} must be
 
 // Each one tampers with one path of a valid recording of navRun: events 0 to 4 are the gps, baro,
 // mag, mission and setpoint events.
+const NAVIGATION_CRITERIA = ['maxPositionErrorM', 'maxAltitudeErrorM', 'maxEstimateErrorRad', 'maxClimbMS', 'maxAltitudeOvershootM'];
 const NAVIGATION_PATH_ERRORS: (readonly [string, unknown, string | RegExp])[] = [
+  ...at('scenario.criteria', NAVIGATION_CRITERIA).map((path) => finiteNumber(path, null)),
+  ['scenario.criteria.mission', 1, 'scenario.criteria.mission must be an object, got 1'],
+  ...at('scenario.criteria.mission', ['maxLegS', 'maxOvershootM']).map((path) => finiteNumber(path, undefined)),
   ...at('scenario.origin', ['latitudeRad', 'longitudeRad', 'altitudeM']).map((path) => finiteNumber(path, null)),
   finiteNumber('scenario.gps.seed', undefined),
   ['scenario.gps.params', null, 'scenario.gps.params must be an object, got null'],
@@ -437,6 +441,11 @@ describe('parseQuadRecording of a navigation run', () => {
     );
     const parsed = parseQuadRecording(bare).scenario;
     expect(Object.keys(parsed).filter((key) => ['origin', 'gps', 'baro', 'mag', 'mission'].includes(key))).toEqual([]);
+  });
+
+  it('takes criteria without the navigation checks', () => {
+    const bare = [...NAVIGATION_CRITERIA, 'mission'].reduce((value, key) => edit(value, `scenario.criteria.${key}`, undefined), json(recording));
+    expect(parseQuadRecording(bare).scenario.criteria).toEqual(scenario.criteria);
   });
 
   it.each(NAVIGATION_PATH_ERRORS)('rejects %s = %s', (path, value, message) => {
@@ -638,6 +647,8 @@ describe('a file the M3 core recorded', () => {
       ['scenario.origin', { latitudeRad: 0.5, longitudeRad: 0, altitudeM: 0 }],
       ['scenario.gps', { seed: 1, params: neoM8GpsParams }],
       ['scenario.mission', []],
+      ['scenario.criteria.maxPositionErrorM', 1],
+      ['scenario.criteria.mission', { maxLegS: 1, maxOvershootM: 1 }],
       ['scenario.target.mode', FLIGHT_MODE_POSITION],
       ['scenario.flight.position', { horizontalTauS: 1 }],
       ['samples[0].sensors', { fresh: 7 }],
