@@ -1,5 +1,6 @@
 import {
   CONTRACT_HASH,
+  CORE_PLATFORM_WASM,
   encodeMessage,
   fnv1a32,
   LOG_FLAG_ORIGIN,
@@ -35,19 +36,19 @@ import { LogWriter } from '@dronelab/telemetry';
 import { coreTarget, coreWaypoint, type QuadEvent, type QuadEventAt, type QuadSample, type QuadScenario, type QuadWaypoint } from './quad';
 import type { QuadRecordingVersion } from './quad-recording';
 
-// A run as the sim made it, or as a recording holds it. The ids are the caller's: the headless
+// A run as the sim made it, or as a recording holds it. The hashes are the caller's: the headless
 // packages hash nothing, so the page computes the sim id and the recording's hash.
 export type QuadLogInput = {
   scenario: QuadScenario;
   // Applied before the update of their tick; one at samples.length is a running sim's next tick.
   events: readonly QuadEventAt[];
   samples: readonly QuadSample[];
-  coreId: number;
-  sourceId: number;
-  platform: CorePlatform;
 } & (
   | {
       fromRecording?: false;
+      coreId: number;
+      sourceId: number;
+      platform: CorePlatform;
       // First 32 bits of the SHA-256 of the physics, sim-sensors and scenarios sources.
       simId: number;
     }
@@ -56,8 +57,21 @@ export type QuadLogInput = {
       version: QuadRecordingVersion;
       // First 32 bits of the SHA-256 of the recording's JSON file.
       recordingHash: number;
+      // A recording never held the identity of the core that made it.
+      coreId?: never;
+      sourceId?: never;
+      platform?: never;
     }
 );
+
+interface LogCore {
+  coreId: number;
+  sourceId: number;
+  platform: CorePlatform;
+}
+
+// An unknown core, on the only platform that records JSON.
+const RECORDED_CORE: LogCore = Object.freeze({ coreId: 0, sourceId: 0, platform: CORE_PLATFORM_WASM });
 
 const SENSOR_MARKERS = { imu: MARKER_KIND_IMU, gps: MARKER_KIND_GPS, baro: MARKER_KIND_BARO, mag: MARKER_KIND_MAG } as const;
 
@@ -71,27 +85,28 @@ export function quadRunToLog(input: QuadLogInput): Uint8Array {
   if (input.fromRecording && input.version !== 2) {
     throw new Error(`a version ${input.version} recording cannot become a log: it lacks the navigation fields`);
   }
-  checkU32(input.coreId, 'coreId');
-  checkU32(input.sourceId, 'sourceId');
+  const core = input.fromRecording
+    ? RECORDED_CORE
+    : { coreId: checkU32(input.coreId, 'coreId'), sourceId: checkU32(input.sourceId, 'sourceId'), platform: input.platform };
   const sessionId = input.fromRecording
     ? checkU32(input.recordingHash, 'recordingHash')
-    : hashOf({ scenario, events, coreId: input.coreId, simId: checkU32(input.simId, 'simId') });
+    : hashOf({ scenario, events, coreId: core.coreId, simId: checkU32(input.simId, 'simId') });
   checkEvents(events, samples.length);
 
-  const writer = new LogWriter(logStart(input, sessionId));
+  const writer = new LogWriter(logStart(scenario, core, sessionId, input.fromRecording === true));
   const write = (message: Message, tick: number) => writer.append(message, Math.round(tick * scenario.controlDtS * 1e6));
   write({ type: MESSAGE_TYPE_PARAMS, payload: scenario.flight }, 0);
   write({ type: MESSAGE_TYPE_RESET }, 0);
   write(missionLoad(scenario.mission ?? [], 0), 0);
 
+  const release = samples.findIndex((sample) => !sample.held);
   let next = 0;
   const writeEvents = (tick: number) => {
     for (; events[next]?.tick === tick; next++) {
-      const message = eventMessage(events[next]!.event, tick);
+      const message = eventMessage(events[next]!.event, tick, release !== -1 && tick >= release);
       if (message) write(message, tick);
     }
   };
-  const release = samples.findIndex((sample) => !sample.held);
   let target: Uint8Array | undefined;
   samples.forEach((sample, tick) => {
     writeEvents(tick);
@@ -117,20 +132,20 @@ export function quadScenarioHash(scenario: QuadScenario): number {
   return hashOf(scenario);
 }
 
-function logStart(input: QuadLogInput, sessionId: number): LogStart {
-  const { origin } = input.scenario;
+function logStart(scenario: QuadScenario, core: LogCore, sessionId: number, fromRecording: boolean): LogStart {
+  const { origin } = scenario;
   let flags = origin ? LOG_FLAG_ORIGIN : 0;
-  if (input.fromRecording) flags |= LOG_FLAG_ZERO_SIGNS_LOST;
+  if (fromRecording) flags |= LOG_FLAG_ZERO_SIGNS_LOST;
   return {
     formatVersion: LOG_FORMAT_VERSION,
     contractHash: CONTRACT_HASH,
-    coreId: input.coreId,
-    sourceId: input.sourceId,
+    coreId: core.coreId,
+    sourceId: core.sourceId,
     sessionId,
-    platform: input.platform,
+    platform: core.platform,
     source: LOG_SOURCE_SIM,
-    scenarioHash: quadScenarioHash(input.scenario),
-    controlDtS: input.scenario.controlDtS,
+    scenarioHash: quadScenarioHash(scenario),
+    controlDtS: scenario.controlDtS,
     originLatitudeBam: origin ? toBinaryAngle(origin.latitudeRad) : 0,
     originLongitudeBam: origin ? toBinaryAngle(origin.longitudeRad) : 0,
     originAltitudeM: origin?.altitudeM ?? 0,
@@ -138,14 +153,15 @@ function logStart(input: QuadLogInput, sessionId: number): LogStart {
   };
 }
 
-function eventMessage(event: QuadEvent, tick: number): Message | undefined {
+function eventMessage(event: QuadEvent, tick: number, released: boolean): Message | undefined {
   switch (event.kind) {
     case 'params':
       return { type: MESSAGE_TYPE_PARAMS, payload: event.flight };
     case 'mission':
       return missionLoad(event.waypoints, event.current);
+    // Held, the sim drops a kick: there is nothing to push.
     case 'kick':
-      return { type: MESSAGE_TYPE_MARKER, payload: { tick, kind: MARKER_KIND_KICK, deltaBodyRateRadS: event.deltaBodyRateRadS } };
+      return released ? { type: MESSAGE_TYPE_MARKER, payload: { tick, kind: MARKER_KIND_KICK, deltaBodyRateRadS: event.deltaBodyRateRadS } } : undefined;
     // The core gets the setpoint with the tick's update.
     case 'setpoint':
       return undefined;

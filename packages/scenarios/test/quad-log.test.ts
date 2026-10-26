@@ -52,6 +52,7 @@ import { DESCRIPTION_BYTES, emptyReport, HEADER_INTERVAL_US, readLog } from '@dr
 import { describe, expect, it } from 'vitest';
 
 import {
+  coreTarget,
   createQuadRecording,
   createQuadSim,
   parseQuadRecording,
@@ -76,6 +77,7 @@ import {
   type QuadLogInput,
   type QuadScenario,
   type QuadSim,
+  type QuadTarget,
 } from '../src/index';
 
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
@@ -217,7 +219,7 @@ async function liveLog(entry: SuiteRun, ids: Partial<QuadLogInput> = {}) {
 
 async function recordedLog(entry: SuiteRun, recordingHash = RECORDING_HASH) {
   const { sim } = await spiedRun(entry);
-  return quadRunToLog({ scenario: entry.scenario, events: sim.events, samples: sim.samples, ...IDS, fromRecording: true, version: 2, recordingHash });
+  return quadRunToLog({ scenario: entry.scenario, events: sim.events, samples: sim.samples, fromRecording: true, version: 2, recordingHash });
 }
 
 interface DecodedFrame {
@@ -364,6 +366,31 @@ describe('the log is the core trace', () => {
   });
 });
 
+describe('targets', () => {
+  it('a target is written when a change reaches the core: one smaller than a float32 or a binary angle step is none', async () => {
+    const sim = createQuadSim(quadHover, await createFlightCore(wasm));
+    const base = quadHover.target;
+    const steps: [number, Partial<QuadTarget>][] = [
+      [5, { altitudeM: 8 }],
+      [10, { altitudeM: 8 + 1e-15 }],
+      [15, { altitudeM: 8 + 1e-15, latitudeRad: base.latitudeRad + 1e-12 }],
+      [20, { altitudeM: 9 }],
+    ];
+    for (const [tick, change] of steps) {
+      while (sim.tick < tick) sim.step();
+      sim.apply({ kind: 'setpoint', target: { ...base, ...change } });
+    }
+    while (sim.tick < 25) sim.step();
+    expect(sim.samples[10]!.target.altitudeM).not.toBe(sim.samples[5]!.target.altitudeM);
+    const { model } = read(quadRunToLog({ scenario: quadHover, events: sim.events, samples: sim.samples, ...IDS, simId: SIM_ID }));
+    expect(model.targets.map(({ tick, value }) => [tick, value.altitudeM])).toEqual([
+      [0, Math.fround(base.altitudeM)],
+      [5, 8],
+      [20, 9],
+    ]);
+  });
+});
+
 describe('determinism', () => {
   it('two runs of one scenario give byte-identical logs', async () => {
     const logs = await Promise.all(
@@ -403,11 +430,26 @@ describe('plumbing', () => {
     expect(await session(SIM_ID + 1)).not.toBe(start.sessionId);
   });
 
-  it('a recording sets the zero-sign flag and its hash is the session id', async () => {
+  it('a recording sets the zero-sign flag, its hash is the session id, and its core is unknown on WASM', async () => {
     const live = startOf(await liveLog(EDITED));
     expect(live.flags & LOG_FLAG_ZERO_SIGNS_LOST).toBe(0);
-    expect(startOf(await recordedLog(EDITED))).toEqual({ ...live, sessionId: RECORDING_HASH, flags: LOG_FLAG_ORIGIN | LOG_FLAG_ZERO_SIGNS_LOST });
+    expect(startOf(await recordedLog(EDITED))).toEqual({
+      ...live,
+      coreId: 0,
+      sourceId: 0,
+      platform: CORE_PLATFORM_WASM,
+      sessionId: RECORDING_HASH,
+      flags: LOG_FLAG_ORIGIN | LOG_FLAG_ZERO_SIGNS_LOST,
+    });
     expect(startOf(await recordedLog(EDITED, 0)).sessionId).toBe(0);
+  });
+
+  it('a recording takes no core identity: a caller that slips one in still gets an unknown core', async () => {
+    const { sim } = await spiedRun(HOVER);
+    const smuggled = { scenario: quadHover, events: sim.events, samples: sim.samples, fromRecording: true, version: 2, recordingHash: 1, ...IDS } as const;
+    // @ts-expect-error A recording never held the identity of the core that made it.
+    const start = startOf(quadRunToLog(smuggled));
+    expect([start.coreId, start.sourceId, start.platform]).toEqual([0, 0, CORE_PLATFORM_WASM]);
   });
 
   it('a scenario without an origin has none in LogStart', async () => {
@@ -456,12 +498,12 @@ describe('sessions', () => {
 });
 
 describe('from JSON', () => {
-  it('the run, recorded as JSON and converted, differs only in the zero-sign flag, the session id and zeros that lost their sign', async () => {
+  it('the run, recorded as JSON and converted, differs only in the zero-sign flag, the session id, the unknown core and zeros that lost their sign', async () => {
     const { sim } = await spiedRun(EDITED);
-    const live = decodeLog(await liveLog(EDITED));
+    const live = decodeLog(await liveLog(EDITED, { platform: CORE_PLATFORM_WASM }));
     const json = JSON.stringify(createQuadRecording(quadSquareMission, { events: sim.events, samples: sim.samples }));
     const recording = parseQuadRecording(JSON.parse(json));
-    const converted = decodeLog(quadRunToLog({ ...recording, ...IDS, fromRecording: true, recordingHash: RECORDING_HASH }));
+    const converted = decodeLog(quadRunToLog({ ...recording, fromRecording: true, recordingHash: RECORDING_HASH }));
     expect(converted.length).toBe(live.length);
     const named = new Set<string>();
     let lostSigns = 0;
@@ -472,11 +514,17 @@ describe('from JSON', () => {
         else named.add(`type ${frame.message.type}${path}: ${String(a)} vs ${String(b)}`);
       }),
     );
-    expect([...named].sort()).toEqual(['LOG_START.message.payload.flags', 'LOG_START.message.payload.sessionId']);
+    expect([...named].sort()).toEqual([
+      'LOG_START.message.payload.coreId',
+      'LOG_START.message.payload.flags',
+      'LOG_START.message.payload.sessionId',
+      'LOG_START.message.payload.sourceId',
+    ]);
     expect(lostSigns).toBeGreaterThan(0);
     const starts = [live, converted].map((frames) => frames[0]!.message as Extract<Message, { type: typeof MESSAGE_TYPE_LOG_START }>);
     expect(starts[1]!.payload.flags).toBe(starts[0]!.payload.flags | LOG_FLAG_ZERO_SIGNS_LOST);
     expect(starts[1]!.payload.sessionId).toBe(RECORDING_HASH);
+    expect([starts[1]!.payload.coreId, starts[1]!.payload.sourceId]).toEqual([0, 0]);
   });
 });
 
@@ -502,6 +550,37 @@ describe('markers', () => {
     expect(decodeLog(await liveLog(EDITED)).filter(({ message }) => message.type === MESSAGE_TYPE_MARKER).length).toBe(model.markers.length);
   });
 
+  it('a kick while held is no marker: the sim drops it', async () => {
+    const sim = createQuadSim(quadHover, await createFlightCore(wasm), [{ tick: 1, event: kick }]);
+    while (sim.held) sim.step();
+    const released = sim.tick;
+    sim.apply(kick);
+    while (sim.tick < released + 5) sim.step();
+    expect(sim.samples[2]!.bodyRateRadS).toEqual({ x: 0, y: 0, z: 0 });
+    expect(sim.samples[released + 1]!.bodyRateRadS.x).toBeGreaterThan(0.5 * KICK_RAD_S.x);
+    const { model } = read(quadRunToLog({ scenario: quadHover, events: sim.events, samples: sim.samples, ...IDS, simId: SIM_ID }));
+    expect(model.markers.map(({ tick, kind }) => [tick, kind])).toEqual([
+      [released, MARKER_KIND_KICK],
+      [released, MARKER_KIND_RELEASE],
+    ]);
+  });
+
+  it('marks a kick from the release on, and one pending after it', async () => {
+    const { sim } = await spiedRun(HOVER);
+    const release = releaseOf(sim);
+    const samples = sim.samples.slice(0, release + 2);
+    const kicks = [0, 4, release - 1, release, release + 1, release + 2].map((tick) => ({ tick, event: kick }));
+    const { model } = read(quadRunToLog({ scenario: quadHover, events: kicks, samples, ...IDS, simId: SIM_ID }));
+    expect(model.markers.map(({ tick, kind }) => [tick, kind])).toEqual([
+      [release, MARKER_KIND_KICK],
+      [release, MARKER_KIND_RELEASE],
+      [release + 1, MARKER_KIND_KICK],
+      [release + 2, MARKER_KIND_KICK],
+    ]);
+    const held = quadRunToLog({ scenario: quadHover, events: kicks.slice(0, 3), samples: samples.slice(0, release), ...IDS, simId: SIM_ID });
+    expect(read(held).model.markers).toEqual([]);
+  });
+
   it('a run still held has no release', async () => {
     const { sim } = await spiedRun(HOVER);
     const held = quadRunToLog({ scenario: quadHover, events: [], samples: sim.samples.slice(0, releaseOf(sim)), ...IDS, simId: SIM_ID });
@@ -514,7 +593,7 @@ describe('recordings', () => {
   it('a version 1 recording is refused with a message', async () => {
     const recording = parseQuadRecording(JSON.parse(await readFile(new URL('./quad-run-v1.json', import.meta.url), 'utf8')));
     expect(recording.version).toBe(1);
-    expect(() => quadRunToLog({ ...recording, coreId: 0, sourceId: 0, platform: CORE_PLATFORM_WASM, fromRecording: true, recordingHash: 1 })).toThrow(
+    expect(() => quadRunToLog({ ...recording, fromRecording: true, recordingHash: 1 })).toThrow(
       'a version 1 recording cannot become a log: it lacks the navigation fields',
     );
   });
@@ -528,7 +607,7 @@ describe('input', () => {
       expect(() => quadRunToLog({ ...input, coreId: bad })).toThrow(`coreId must be a whole number in [0, 2^32), got ${bad}`);
       expect(() => quadRunToLog({ ...input, sourceId: bad })).toThrow('sourceId must be');
       expect(() => quadRunToLog({ ...input, simId: bad })).toThrow('simId must be');
-      expect(() => quadRunToLog({ ...input, fromRecording: true, version: 2, recordingHash: bad })).toThrow('recordingHash must be');
+      expect(() => quadRunToLog({ scenario: quadHover, events: sim.events, samples: sim.samples, fromRecording: true, version: 2, recordingHash: bad })).toThrow('recordingHash must be');
     }
     expect(startOf(quadRunToLog({ ...input, coreId: 2 ** 32 - 1, sourceId: 0, simId: 0 })).coreId).toBe(2 ** 32 - 1);
   });
@@ -542,7 +621,7 @@ describe('input', () => {
     expect(() => quadRunToLog({ ...input, events: at(-1) })).toThrow('events[0].tick must be');
     expect(() => quadRunToLog({ ...input, events: at(2.5) })).toThrow('events[0].tick must be');
     expect(() => quadRunToLog({ ...input, events: at(n + 1) })).toThrow('events[0].tick must be');
-    expect(read(quadRunToLog({ ...input, events: at(0, 4, 4, n) })).model.markers.map(({ tick }) => tick)).toEqual([0, 4, 4, releaseOf(sim), n]);
+    expect(read(quadRunToLog({ ...input, events: at(0, 4, 4, n) })).report.frames).toBeGreaterThan(0);
   });
 });
 
@@ -561,7 +640,8 @@ describe('size', () => {
     const ticks = sim.samples.length;
     // The first, one at each 10 s mark the frames reach, and the last.
     const headers = 2 + Math.floor(timeUs(ticks - 1) / HEADER_INTERVAL_US);
-    const targets = sim.samples.filter((s, i) => i === 0 || differences(s.target, sim.samples[i - 1]!.target).length > 0).length;
+    const encoded = sim.samples.map((s) => encodeMessage({ type: MESSAGE_TYPE_CONTROL_TARGET, payload: coreTarget(s.target) }).join());
+    const targets = encoded.filter((bytes, i) => i === 0 || bytes !== encoded[i - 1]).length;
     const starts = frame(MESSAGE_TYPE_PARAMS) + frame(MESSAGE_TYPE_RESET) + frame(MESSAGE_TYPE_MISSION_LOAD, LONGEST.scenario.mission?.length ?? 0);
     expect([ticks, headers, targets]).toEqual([90_001, 20, 1]);
     expect(frame(MESSAGE_TYPE_SENSOR_FRAME) + frame(MESSAGE_TYPE_FLIGHT_OUTPUT) + frame(MESSAGE_TYPE_SIM_TRUTH)).toBe(390);
