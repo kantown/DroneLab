@@ -24,9 +24,9 @@ import {
 } from '@dronelab/flight-wasm';
 import { geodeticFromNed, toBinaryAngle, type Geodetic } from '@dronelab/physics';
 import type { QuadSample } from '@dronelab/scenarios';
-import { headerMessages, type TickView } from '@dronelab/telemetry';
+import { headerMessages } from '@dronelab/telemetry';
 
-import { sampleTickView } from './sampleTickView';
+import { sampleTickView, type SimTickView } from './sampleTickView';
 import { about, quadSample } from './quad-samples';
 
 export const DT_S = 0.002;
@@ -97,7 +97,7 @@ export type LogEntry = { message: Message; timeUs: number } | { raw: number; tim
 
 // The calls a run of these ticks makes: the target when it changes, then each tick's input, output
 // and, unless left out, truth.
-export function tickMessages(views: readonly TickView[], { truth = true } = {}): LogEntry[] {
+export function tickMessages(views: readonly SimTickView[], { truth = true } = {}): LogEntry[] {
   const out: LogEntry[] = [];
   let target: ControlTarget | undefined;
   for (const { tick, timeUs, dtS, sensors, target: next, output, truth: state } of views) {
@@ -155,7 +155,7 @@ export function frameOffsets(bytes: Uint8Array): number[] {
 
 export const logFile = (bytes: Uint8Array<ArrayBuffer>, name = 'flight.dlog') => new File([bytes], name);
 
-export function withoutTruth(view: TickView): TickView {
+export function withoutTruth(view: SimTickView): SimTickView {
   const copy = { ...view };
   delete copy.truth;
   return copy;

@@ -11,12 +11,12 @@ import {
 } from '@dronelab/flight-wasm';
 import { fromBinaryAngle } from '@dronelab/physics';
 import type { QuadEventAt, QuadInitial, QuadSample, QuadTarget, QuadWaypoint } from '@dronelab/scenarios';
-import type { Change, LogMarker, LogModel, LogReport, TickView, TimedChunk } from '@dronelab/telemetry';
+import type { Change, Fields, LogMarker, LogModel, LogReport, TickView, TimedChunk } from '@dronelab/telemetry';
 
 import type { ImportedLog } from './logFile';
 import { posed } from './map';
 import { LogClock } from './tickClock';
-import { MISSING_TARGET, quadTarget, tickSamples, type LogPlace } from './tickView';
+import { filler, MISSING_TARGET, NAN_VEC, quadTarget, tickSamples, type LogPlace } from './tickView';
 import type { TimelineMarker } from './Timeline';
 
 export interface LogRun extends LogPlace {
@@ -39,7 +39,7 @@ export interface LogRun extends LogPlace {
   markers: readonly TimelineMarker[];
 }
 
-const MARKERS: Record<LogMarker['kind'], Omit<TimelineMarker, 'timeS'>> = {
+const MARKERS: Record<NonNullable<LogMarker['kind']>, Omit<TimelineMarker, 'timeS'>> = {
   [MARKER_KIND_RELEASE]: { kind: 'release', label: 'Release' },
   [MARKER_KIND_KICK]: { kind: 'kick', label: 'Kick' },
   [MARKER_KIND_IMU]: { kind: 'sensor', label: 'IMU change' },
@@ -50,11 +50,13 @@ const MARKERS: Record<LogMarker['kind'], Omit<TimelineMarker, 'timeS'>> = {
   disarm: { kind: 'disarm', label: 'DISARM' },
 };
 
-const quadWaypoint = ({ latitudeBam, longitudeBam, altitudeM }: Waypoint): QuadWaypoint => ({
-  latitudeRad: fromBinaryAngle(latitudeBam),
-  longitudeRad: fromBinaryAngle(longitudeBam),
-  altitudeM,
-});
+// Each waypoint the log places whole: the views draw no part of one.
+const quadWaypoints = (waypoints: readonly Fields<Waypoint>[]): QuadWaypoint[] =>
+  waypoints.flatMap(({ latitudeBam, longitudeBam, altitudeM }) =>
+    latitudeBam === undefined || longitudeBam === undefined || altitudeM === undefined
+      ? []
+      : [{ latitudeRad: fromBinaryAngle(latitudeBam), longitudeRad: fromBinaryAngle(longitudeBam), altitudeM }],
+  );
 
 function hasTruth(model: LogModel): boolean {
   for (let i = 0; i < model.frameCount; i++) {
@@ -71,15 +73,18 @@ function split<T>(changes: readonly Change<T>[], firstTick: number) {
   return { start: changes[at - 1]?.value, later: changes.slice(at) };
 }
 
+const fillVec = filler(NAN_VEC);
+
 function logEvents(model: LogModel, firstTick: number): QuadEventAt[] {
   const events: QuadEventAt[] = [
     ...split(model.targets, firstTick).later.map(({ tick, value }): QuadEventAt => ({ tick, event: { kind: 'setpoint', target: quadTarget(value) } })),
     ...split(model.missions, firstTick).later.map(
-      ({ tick, value }): QuadEventAt => ({ tick, event: { kind: 'mission', waypoints: value.waypoints.map(quadWaypoint), current: value.current } }),
+      // A load without its current waypoint starts at the first.
+      ({ tick, value }): QuadEventAt => ({ tick, event: { kind: 'mission', waypoints: quadWaypoints(value.waypoints), current: value.current ?? 0 } }),
     ),
     ...model.markers.flatMap((marker): QuadEventAt[] =>
       marker.kind === MARKER_KIND_KICK && marker.tick !== undefined && marker.deltaBodyRateRadS
-        ? [{ tick: marker.tick, event: { kind: 'kick', deltaBodyRateRadS: marker.deltaBodyRateRadS } }]
+        ? [{ tick: marker.tick, event: { kind: 'kick', deltaBodyRateRadS: fillVec(marker.deltaBodyRateRadS) } }]
         : [],
     ),
   ];
@@ -112,9 +117,10 @@ export function logRunOf({ fileName, model, report }: ImportedLog): LogRun {
     clock,
     initial: first && posed(first) ? { positionM: first.positionM, attitude: first.attitude } : LEVEL,
     target: target ? quadTarget(target) : MISSING_TARGET,
-    mission: split(model.missions, clock.firstTick).start?.waypoints.map(quadWaypoint) ?? [],
+    mission: quadWaypoints(split(model.missions, clock.firstTick).start?.waypoints ?? []),
     events: logEvents(model, clock.firstTick),
-    markers: model.markers.map((marker) => ({ timeS: (marker.timeUs - startUs) / 1e6, ...MARKERS[marker.kind] })),
+    // One of a kind this reader does not know says nothing it could label.
+    markers: model.markers.flatMap(({ timeUs, kind }) => (kind === undefined ? [] : [{ timeS: (timeUs - startUs) / 1e6, ...MARKERS[kind] }])),
   };
 }
 

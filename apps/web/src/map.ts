@@ -118,7 +118,10 @@ export function runLines(samples: readonly QuadSample[], controlDtS: number, ori
   const every = Math.max(1, Math.round(TRACK_PERIOD_S / controlDtS));
   const placed = samples.filter(posed);
   const track = placed.filter((_, i) => i % every === 0 || i === placed.length - 1).map((s) => fromNed(origin, s.positionM));
-  const fixes = samples.filter((s) => s.sensors.fresh & SENSOR_FRESH_GPS).map(({ sensors: { gps } }) => lngLat(gps.latitudeRad, gps.longitudeRad));
+  // A fix the log lacks the place of is not drawn.
+  const fixes = samples
+    .filter(({ sensors: { fresh, gps } }) => fresh & SENSOR_FRESH_GPS && Number.isFinite(gps.latitudeRad + gps.longitudeRad))
+    .map(({ sensors: { gps } }) => lngLat(gps.latitudeRad, gps.longitudeRad));
   return { track, fixes };
 }
 
@@ -142,10 +145,11 @@ export function shownSample(samples: readonly QuadSample[], hoverS: number | nul
   return { index: nearestIndex(samples.map((s) => s.tS), hoverS), hovered: true };
 }
 
-// The core reports home as zero until it has one.
+// The core reports home as zero until it has one; a log that lacks it has NaN there.
 export function homeOf(output: QuadOutput): Geodetic | undefined {
-  if (output.homeLatitudeRad === 0 && output.homeLongitudeRad === 0) return undefined;
-  return { latitudeRad: output.homeLatitudeRad, longitudeRad: output.homeLongitudeRad, altitudeM: 0 };
+  const { homeLatitudeRad: latitudeRad, homeLongitudeRad: longitudeRad } = output;
+  if ((latitudeRad === 0 && longitudeRad === 0) || !Number.isFinite(latitudeRad + longitudeRad)) return undefined;
+  return { latitudeRad, longitudeRad, altitudeM: 0 };
 }
 
 export interface InForce {
@@ -173,9 +177,10 @@ export function inForce(run: Pick<MapRun, 'samples' | 'events' | 'target' | 'mis
   return { mission, next: shown && loaded ? shown.output.missionIndex : start, target };
 }
 
-// Where POSITION or MISSION flies, as `points` place the mission; null in the other modes.
+// Where POSITION or MISSION flies, as `points` place the mission; null in the other modes, and for a
+// target a log does not place whole.
 function flownTo<P>({ target, next }: InForce, points: readonly P[], place: (target: QuadTarget) => P): P | null {
-  if (target.mode === FLIGHT_MODE_POSITION) return place(target);
+  if (target.mode === FLIGHT_MODE_POSITION) return Number.isFinite(target.latitudeRad + target.longitudeRad + target.altitudeM) ? place(target) : null;
   if (target.mode === FLIGHT_MODE_MISSION) return points[next] ?? null;
   return null;
 }

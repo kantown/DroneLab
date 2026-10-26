@@ -14,7 +14,6 @@ import {
 } from '@dronelab/flight-wasm';
 import { toBinaryAngle } from '@dronelab/physics';
 import type { QuadOutput, QuadSample, QuadTarget } from '@dronelab/scenarios';
-import type { TickView } from '@dronelab/telemetry';
 
 // Through the log's own encoding, so every value is the one a log of the run holds.
 const logged = <M extends Message>(message: M) => decodeMessage(message.type, encodeMessage(message)) as M;
@@ -55,9 +54,20 @@ function simTruth(sample: QuadSample, tick: number): SimTruth {
   };
 }
 
+// A tick view of a log under this contract: every struct it has is whole.
+export interface SimTickView {
+  tick: number;
+  timeUs: number;
+  dtS?: number;
+  sensors?: SensorFrame;
+  target?: ControlTarget;
+  output?: FlightOutput;
+  truth?: SimTruth;
+}
+
 // A sim sample as its log holds it: the time to whole µs, f32 values, binary angles for latitudes and
 // longitudes (docs/milestones/m5.md, Playback). So a run and its log compare equal.
-export function sampleTickView(sample: QuadSample, tick: number, controlDtS: number): TickView {
+export function sampleTickView(sample: QuadSample, tick: number, controlDtS: number): SimTickView {
   const input = logged({ type: MESSAGE_TYPE_SENSOR_FRAME, payload: { tick, dtS: controlDtS, sensors: sensorFrame(sample) } }).payload;
   return {
     tick,

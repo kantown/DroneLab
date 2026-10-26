@@ -1,14 +1,21 @@
 import { FLIGHT_MODE_ANGLE, SIM_TRUTH_FLAG_HELD } from '@dronelab/flight-wasm';
 import { fromBinaryAngle, geodeticFromNed, nedFromGeodetic, toBinaryAngle } from '@dronelab/physics';
-import { readLog, type TickView } from '@dronelab/telemetry';
+import { readLog, type Fields, type TickView } from '@dronelab/telemetry';
 import { describe, expect, it } from 'vitest';
 
+import { homeOf, runLines, shownOverlays, shownSample } from '../src/map';
 import { MISSING_TARGET, quadTarget, tickSamples } from '../src/tickView';
 import { DT_S, flightSamples, ORIGIN, tickMessages, tickViews, withoutTruth, writeLog } from './logs';
 import { quadSample } from './quad-samples';
 import { sampleTickView } from './sampleTickView';
 
 const f32 = Math.fround;
+
+function without<T extends object>(value: T, ...keys: (keyof T)[]): Fields<T> {
+  const copy: Partial<T> = { ...value };
+  for (const key of keys) delete copy[key];
+  return copy as Fields<T>;
+}
 
 describe('sampleTickView', () => {
   it('times tick 9 at 18000 µs, where 9 × 0.002 s is 0.018000000000000002 s', () => {
@@ -125,9 +132,35 @@ describe('tickSamples', () => {
     expect(chart.target).toBe(MISSING_TARGET);
     expect(chart.target.mode).not.toBe(FLIGHT_MODE_ANGLE);
     expect(Object.values(chart.imu.gyroRadS).every(Number.isNaN)).toBe(true);
-    expect(chart.sensors).toMatchObject({ pressurePa: 0, fresh: 0, gps: { latitudeRad: 0, longitudeRad: 0 } });
-    expect(chart.output).toMatchObject({ flags: 0, homeLatitudeRad: 0, homeLongitudeRad: 0 });
+    expect(chart.sensors).toMatchObject({ pressurePa: 0, fresh: 0 });
+    expect(chart.output.flags).toBe(0);
+    expect(homeOf(chart.output)).toBeUndefined();
     expect(Number.isNaN(chart.output.motorFrontLeft)).toBe(true);
     expect(Number.isNaN(chart.output.missionIndex)).toBe(true);
+  });
+
+  it('draws nothing for each field a log under another contract lacks, and the rest as it has them', () => {
+    // Tick 25 has a GPS fix.
+    const whole = views[25]!;
+    const view: TickView = {
+      ...whole,
+      target: without(whole.target!, 'latitudeBam'),
+      sensors: { ...whole.sensors, gps: { longitudeBam: whole.sensors!.gps.longitudeBam } },
+      output: { ...without(whole.output!, 'homeLongitudeBam', 'motorFrontLeft'), attitude: { w: 1 } },
+      truth: without(whole.truth!, 'flags', 'positionM'),
+    };
+    const { chart } = tickSamples(view, { ...place, truth: true, releaseTick: 26 });
+    expect(chart.target).toEqual({ ...quadTarget(whole.target!), latitudeRad: NaN });
+    const map = { samples: [chart], events: [], origin: ORIGIN, initial: chart, target: chart.target, mission: [] };
+    expect(shownOverlays(map, shownSample(map.samples, null)).target).toBeNull();
+    expect(chart.output).toEqual({ ...tickSamples(whole, place).chart.output, motorFrontLeft: NaN, homeLongitudeRad: NaN, attitude: { w: 1, x: NaN, y: NaN, z: NaN } });
+    expect(homeOf(chart.output)).toBeUndefined();
+    expect(chart.sensors.gps).toEqual({ latitudeRad: NaN, longitudeRad: fromBinaryAngle(whole.sensors!.gps.longitudeBam), velocityMS: { x: NaN, y: NaN, z: NaN } });
+    expect(runLines([chart], DT_S, ORIGIN).fixes).toEqual([]);
+    expect(chart.positionM).toEqual({ x: NaN, y: NaN, z: NaN });
+    expect(chart.attitude).toBe(whole.truth!.attitude);
+    // Without its flags, truth is held until the release marker.
+    expect(chart.held).toBe(true);
+    expect(tickSamples(view, { ...place, truth: true, releaseTick: 25 }).chart.held).toBe(false);
   });
 });
