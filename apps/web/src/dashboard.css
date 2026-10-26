@@ -316,6 +316,11 @@ details.verdict-chip {
     flex-basis: 100%;
     flex-wrap: nowrap;
   }
+
+  /* The scrubber takes a line of its own under the buttons. */
+  .app-bar .timeline.timeline-scrubbed {
+    flex-wrap: wrap;
+  }
 }
 
 /* A phone: the scenario and the verdict over the timeline, its time on two lines where one is too
@@ -386,4 +391,31 @@ details.verdict-chip {
   .dashboard {
     padding-top: 16px;
   }
+}
+
+.log-facts h3 {
+  margin: 0 0 12px;
+  font-size: 15px;
+}
+
+.log-facts dl {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.log-facts dl > div {
+  display: grid;
+  grid-template-columns: 7.5em minmax(0, 1fr);
+  gap: 12px;
+}
+
+.log-facts dt {
+  color: var(--text-secondary);
+}
+
+.log-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }

@@ -22,6 +22,8 @@ import { BUILT_IN, NO_EVENTS, SQUARE_MISSION, type Choice } from './builtIn';
 import { formatDeg } from './chart';
 import { ImuPanel, keepTunedImu } from './ImuPanel';
 import { KickControl } from './KickControl';
+import { logRunOf, type LogRun } from './logRun';
+import { LogRunView } from './LogRunView';
 import { keepMission } from './map';
 import { QuadCharts } from './QuadCharts';
 import { isAxisRecording } from './recordingFile';
@@ -29,8 +31,9 @@ import { RecordingPanel } from './RecordingPanel';
 import { keepTunedSensors, SensorPanel } from './SensorPanel';
 import { SetpointPanel } from './SetpointPanel';
 import { Tabs } from './Tabs';
-import { RunProgress, Timeline } from './Timeline';
+import { LogProgress, RunProgress, Timeline } from './Timeline';
 import { keepTunedGains, TuningPanel } from './TuningPanel';
+import { useLogPlayback } from './useLogPlayback';
 import { useQuadSim } from './useQuadSim';
 import { useReplay } from './useReplay';
 import { useTimeline } from './useTimeline';
@@ -160,6 +163,8 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
   // and the one underneath waits paused until the file is closed, its tools hidden but keeping what
   // was typed in them.
   const [viewed, setViewed] = useState<ImportedAxisRecording | null>(null);
+  // A log plays over the live run or a replay as a viewed file does, and replaces a viewed file.
+  const [log, setLog] = useState<LogRun | null>(null);
   const [hoverS, setHoverS] = useState<number | null>(null);
   // Null until a tab is picked: the map for a run with a place, the 3D view for one without.
   const [view, setView] = useState<View | null>(null);
@@ -183,11 +188,13 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
 
   const { live, error: simError } = useQuadSim(scenario, core, schedule);
   const replayCheck = useReplay(live, replay);
+  const playback = useLogPlayback(log);
+  const covered = viewed !== null || log !== null;
   const error = loadError ?? simError;
   // During a replay Reset plays the recording again; otherwise it keeps any retune, IMU and sensor
   // change and the mission as edited.
   const timeline = useTimeline(
-    viewed ? null : live,
+    covered ? null : live,
     scenario.controlDtS,
     (from) =>
       replay?.events ?? [
@@ -227,16 +234,35 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
           <h1>DroneLab</h1>
           {live && (
             <>
-              <ScenarioPicker given={givenChoice} chosen={chosen} disabled={replaying || viewed !== null} onChoose={choose} />
-              <Timeline
-                controls={timeline}
-                tick={viewed?.samples.length ?? live.tick}
-                done={live.done}
-                controlDtS={shown.controlDtS}
-                durationS={shown.durationS}
-                disabled={viewed !== null}
-              />
-              {viewedVerdict ? (
+              <ScenarioPicker given={givenChoice} chosen={chosen} disabled={replaying || covered} onChoose={choose} />
+              {playback ? (
+                <Timeline
+                  controls={playback}
+                  tick={0}
+                  done={playback.done}
+                  controlDtS={playback.run.controlDtS}
+                  durationS={playback.run.durationS}
+                  scrub={{
+                    timeS: playback.timeS,
+                    position: playback.position,
+                    lastPosition: playback.lastPosition,
+                    markers: playback.run.markers,
+                    onSeek: playback.seekPosition,
+                  }}
+                />
+              ) : (
+                <Timeline
+                  controls={timeline}
+                  tick={viewed?.samples.length ?? live.tick}
+                  done={live.done}
+                  controlDtS={shown.controlDtS}
+                  durationS={shown.durationS}
+                  disabled={viewed !== null}
+                />
+              )}
+              {playback ? (
+                <LogProgress playing={playback.playing} timeS={playback.timeS} durationS={playback.run.durationS} />
+              ) : viewedVerdict ? (
                 <Verdict verdict={viewedVerdict} />
               ) : verdict ? (
                 <Verdict verdict={verdict} />
@@ -249,8 +275,17 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
       </header>
       <main className="dashboard" style={{ '--bar-height': `${bar.height}px` } as CSSProperties}>
         <header className="run-head">
-          <h2>{capitalized(shown.name)}</h2>
-          {viewed ? <AxisRunSubtitle recording={viewed} /> : <QuadSubtitle scenario={scenario} />}
+          <h2>{playback ? playback.run.fileName : capitalized(shown.name)}</h2>
+          {playback ? (
+            <p className="subtitle">
+              A log played back frame by frame, as a link delivers them
+              {playback.run.truth ? '.' : ': it has no truth, so the map and the 3D view show the estimate.'}
+            </p>
+          ) : viewed ? (
+            <AxisRunSubtitle recording={viewed} />
+          ) : (
+            <QuadSubtitle scenario={scenario} />
+          )}
         </header>
 
         {error && <p className="verdict">{error}</p>}
@@ -258,7 +293,7 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
 
         {live && (
           <>
-            <div className="run" hidden={viewed !== null}>
+            <div className="run" hidden={covered}>
               <div className="workspace">
                 <section className="card views" aria-label="Views">
                   <Tabs<View>
@@ -371,12 +406,20 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
                 <AxisRunCharts recording={viewed} />
               </section>
             )}
+            {playback && <LogRunView playback={playback} vehicle={scenario.vehicle} hoverS={hoverS} onHover={setHoverS} />}
             <RecordingPanel
               scenario={scenario}
               live={live}
               imported={viewed ?? replay}
               check={replayCheck}
+              core={core}
+              log={log}
+              onImportLog={(imported) => {
+                setViewed(null);
+                setLog(logRunOf(imported));
+              }}
               onImport={(recording) => {
+                setLog(null);
                 if (isAxisRecording(recording)) {
                   setViewed(recording);
                 } else {
@@ -385,7 +428,7 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
                   timeline.play();
                 }
               }}
-              onClose={() => (viewed ? setViewed(null) : setReplay(null))}
+              onClose={() => (log ? setLog(null) : viewed ? setViewed(null) : setReplay(null))}
             />
           </>
         )}

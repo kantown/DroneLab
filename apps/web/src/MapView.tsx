@@ -11,6 +11,7 @@ import {
   initialBounds,
   moveWaypoint,
   placeAt,
+  posed,
   removeWaypoint,
   runLines,
   shownOverlays,
@@ -22,6 +23,7 @@ import {
 } from './map';
 import { maplibreSurface } from './mapSurface';
 import { flyHere } from './modes';
+import type { TickClock } from './tickClock';
 import './map.css';
 import './pid.css';
 import './view.css';
@@ -75,6 +77,12 @@ export interface MapViewProps {
   onStartAt?(place: Place): void;
   // Where the tools for a click on the map and the waypoint list go, if not under the map.
   toolsIn?: Element | null;
+  // What the samples' positions are: a log without truth gives the estimate in their place.
+  track?: 'truth' | 'estimate';
+  // False for a run nothing can edit, a log: no tools at all, not even disabled ones.
+  tools?: boolean;
+  // A log's; see MapRun.
+  clock?: TickClock;
   createSurface?: CreateMapSurface;
 }
 
@@ -90,6 +98,9 @@ export function MapView({
   onApply,
   onStartAt,
   toolsIn,
+  track = 'truth',
+  tools: showTools = true,
+  clock,
   createSurface = maplibreSurface,
 }: MapViewProps) {
   const id = useId();
@@ -142,8 +153,8 @@ export function MapView({
   const shown = useMemo(() => shownSample(samples, hoverS), [samples, hoverS]);
   const lines = useMemo(() => runLines(samples, controlDtS, origin), [samples, controlDtS, origin]);
   const marks = useMemo(
-    () => shownOverlays({ samples, events, origin, initial, target, mission }, shown),
-    [samples, events, origin, initial, target, mission, shown],
+    () => shownOverlays({ samples, events, origin, initial, target, mission, clock }, shown),
+    [samples, events, origin, initial, target, mission, clock, shown],
   );
 
   // Dragging a hovered mission would edit one no longer in force.
@@ -188,8 +199,8 @@ export function MapView({
     };
   });
 
-  const tS = samples[shown.index]?.tS;
-  const readout = tS === undefined ? 'Before the first tick' : `${shown.hovered ? 'Hovered' : 'Latest'}: t = ${tS.toFixed(3)} s`;
+  const sample = samples[shown.index];
+  const readout = sample === undefined ? 'Before the first tick' : `${shown.hovered ? 'Hovered' : 'Latest'}: t = ${sample.tS.toFixed(3)} s`;
 
   const tools = (
     <>
@@ -256,7 +267,7 @@ export function MapView({
       <ul className="legend pid-legend">
         <li>
           <span className="key map-key-truth" />
-          True position and track
+          {track === 'truth' ? 'True position and track' : 'Estimated position and track: the log has no truth'}
         </li>
         <li>
           <span className="key map-key-estimate" />
@@ -285,7 +296,7 @@ export function MapView({
       {tileError && <p className="subtitle">The map tiles could not load: {tileError}.</p>}
       <div className="view-tools">
         <p className="view-readout">
-          {readout} · {formatLngLat(marks.vehicle.at)}
+          {readout} · {sample && !posed(sample) ? 'no data' : formatLngLat(marks.vehicle.at)}
         </p>
         {!error && (
           <p className="map-attribution">
@@ -302,7 +313,7 @@ export function MapView({
           </p>
         )}
       </div>
-      {toolsIn ? createPortal(tools, toolsIn) : tools}
+      {showTools && (toolsIn ? createPortal(tools, toolsIn) : tools)}
     </div>
   );
 }

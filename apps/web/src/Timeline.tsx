@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, type CSSProperties } from 'react';
 
 import { progressPercent, simTimeS, SPEEDS } from './clock';
 import type { TimelineControls } from './useTimeline';
@@ -12,6 +12,25 @@ export interface TimelineProps {
   durationS: number;
   // Every control off, e.g. while the page shows a recorded run that the sim does not run.
   disabled?: boolean;
+  // A log's playhead, which can go back, with what its log marks along the way.
+  scrub?: TimelineScrub;
+}
+
+export interface TimelineMarker {
+  // From the start.
+  timeS: number;
+  kind: 'release' | 'kick' | 'sensor' | 'arm' | 'disarm';
+  label: string;
+}
+
+export interface TimelineScrub {
+  timeS: number;
+  // In whole ticks from the log's first, never through seconds, so each lands on its tick and the last
+  // on the log's end.
+  position: number;
+  lastPosition: number;
+  markers: readonly TimelineMarker[];
+  onSeek(position: number): void;
 }
 
 const ICONS = {
@@ -28,7 +47,7 @@ const Icon = ({ d }: { d: string }) => (
   </svg>
 );
 
-export function Timeline({ controls, tick, done, controlDtS, durationS, disabled = false }: TimelineProps) {
+export function Timeline({ controls, tick, done, controlDtS, durationS, disabled = false, scrub }: TimelineProps) {
   const { playing, speed } = controls;
   const ended = done || disabled;
   const group = useRef<HTMLDivElement>(null);
@@ -45,7 +64,7 @@ export function Timeline({ controls, tick, done, controlDtS, durationS, disabled
   }, [done]);
 
   return (
-    <div ref={group} className="timeline" role="group" aria-label="Timeline">
+    <div ref={group} className={scrub ? 'timeline timeline-scrubbed' : 'timeline'} role="group" aria-label="Timeline">
       <div className="timeline-buttons">
         <button type="button" className="timeline-play" disabled={ended} onClick={controls.togglePlay}>
           <Icon d={playing ? ICONS.pause : ICONS.play} />
@@ -77,8 +96,45 @@ export function Timeline({ controls, tick, done, controlDtS, durationS, disabled
         </select>
       </label>
       <span className="timeline-time">
-        t = {simTimeS(tick, controlDtS, durationS).toFixed(3)} s <span className="timeline-of">/ {durationS} s</span>
+        t = {(scrub?.timeS ?? simTimeS(tick, controlDtS, durationS)).toFixed(3)} s <span className="timeline-of">/ {durationS} s</span>
       </span>
+      {scrub && <Scrub scrub={scrub} durationS={durationS} disabled={disabled} />}
+    </div>
+  );
+}
+
+function Scrub({ scrub, durationS, disabled }: { scrub: TimelineScrub; durationS: number; disabled: boolean }) {
+  const { timeS, position, lastPosition, markers, onSeek } = scrub;
+  return (
+    <div className="timeline-scrub">
+      <input
+        type="range"
+        aria-label="Time"
+        min={0}
+        max={lastPosition}
+        step={1}
+        value={position}
+        aria-valuetext={`${timeS.toFixed(3)} s`}
+        disabled={disabled}
+        onChange={(e) => onSeek(Number(e.currentTarget.value))}
+      />
+      {markers.length > 0 && (
+        <ul className="timeline-markers" aria-label="Markers">
+          {markers.map((marker, i) => {
+            const text = `${marker.label} at ${marker.timeS.toFixed(3)} s`;
+            return (
+              <li
+                key={i}
+                className={`timeline-marker timeline-marker-${marker.kind}`}
+                style={{ '--at': durationS > 0 ? marker.timeS / durationS : 0 } as CSSProperties}
+                title={text}
+              >
+                <span className="timeline-marker-text">{text}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }
@@ -94,4 +150,10 @@ export interface RunProgressProps {
 export function RunProgress({ playing, tick, controlDtS, durationS }: RunProgressProps) {
   const percent = progressPercent(tick, controlDtS, durationS);
   return <p className="verdict-chip run-progress">{playing ? `Running… ${percent} %` : `Paused at ${percent} %`}</p>;
+}
+
+// A log has no verdict to stand in for: how far through it the playhead is.
+export function LogProgress({ playing, timeS, durationS }: { playing: boolean; timeS: number; durationS: number }) {
+  const percent = durationS > 0 ? Math.floor((100 * timeS) / durationS) : 100;
+  return <p className="verdict-chip run-progress">{playing ? `Playing… ${percent} %` : `Paused at ${percent} %`}</p>;
 }

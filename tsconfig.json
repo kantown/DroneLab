@@ -24,7 +24,8 @@
     "packages/*/test",
     "packages/protocol/codegen",
     "apps/*/src",
-    "apps/*/test"
+    "apps/*/test",
+    "apps/web/plugins"
   ],
   "exclude": [
     "packages/physics",

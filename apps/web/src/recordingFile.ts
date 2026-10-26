@@ -27,7 +27,7 @@ export function parseRecording(json: unknown): ImportedRecording {
 }
 
 // Lowercase ASCII letters, digits and dashes only, so the name is safe on every file system.
-export function recordingFileName(scenarioName: string): string {
+function fileSlug(scenarioName: string): string {
   const slug = scenarioName
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
@@ -35,11 +35,29 @@ export function recordingFileName(scenarioName: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .slice(0, 64)
     .replace(/^-+|-+$/g, '');
-  return `${slug || 'run'}.json`;
+  return slug || 'run';
+}
+
+export function recordingFileName(scenarioName: string): string {
+  return `${fileSlug(scenarioName)}.json`;
+}
+
+// A log holds no wall-clock time, so the name carries it: UTC, to the second, with no colon.
+export function logFileName(scenarioName: string, now: Date): string {
+  return `${fileSlug(scenarioName)}-${now.toISOString().slice(0, 19).replaceAll(':', '-')}Z.dlog`;
 }
 
 export function downloadJson(json: string, fileName: string) {
-  const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+  download(new Blob([json], { type: 'application/json' }), fileName);
+}
+
+export function downloadBytes(bytes: Uint8Array, fileName: string) {
+  // A copy, as a Blob takes no view that may be of a SharedArrayBuffer.
+  download(new Blob([bytes.slice()], { type: 'application/octet-stream' }), fileName);
+}
+
+function download(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
   link.download = fileName;

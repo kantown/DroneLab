@@ -38,6 +38,8 @@ export interface TimeSeries<S extends Timed = AxisSampleBase> {
 export interface Marker {
   tick: number;
   className: string;
+  // Where a log has the tick, which need not be tick · controlDtS from its start.
+  timeS?: number;
 }
 
 // Shaded from fromS to the end of the run, between min and max, in the chart's unit.
@@ -166,12 +168,12 @@ export function TimeChartView<S extends Timed>(props: TimeChartViewProps<S>) {
           </text>
         ))}
 
-        {markers.map(({ tick, className }) => (
+        {markers.map(({ tick, className, timeS = tick * controlDtS }) => (
           <line
             key={`${className}${tick}`}
             className={className}
-            x1={x(tick * controlDtS)}
-            x2={x(tick * controlDtS)}
+            x1={x(timeS)}
+            x2={x(timeS)}
             y1={MARGIN.top}
             y2={height - MARGIN.bottom}
           />

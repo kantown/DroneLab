@@ -6,6 +6,7 @@ import { nearestIndex } from './chart';
 import { sameValues } from './fields';
 import { headingDeg } from './heading';
 import type { SceneNavigation } from './scene';
+import type { TickClock } from './tickClock';
 
 const DEG = 180 / Math.PI;
 
@@ -81,6 +82,9 @@ export interface MapRun {
   // The scenario's, until an event replaces them.
   target: QuadTarget;
   mission: readonly QuadWaypoint[];
+  // A log's, whose samples skip the ticks it lost and need not start at tick 0; without one, sample k
+  // is tick k.
+  clock?: TickClock;
 }
 
 const TRACK_PERIOD_S = 0.1;
@@ -98,12 +102,26 @@ function placer(origin: Geodetic) {
   return { lngLat, fromNed };
 }
 
+// A log's tick that lost the frames placing the vehicle has NaN there, which no view may draw.
+export const posed = ({ positionM: p, attitude: q }: QuadInitial) => [p.x, p.y, p.z, q.w, q.x, q.y, q.z].every(Number.isFinite);
+
+// Where the views draw the vehicle at a sample: at the last that places it, so a lost tick keeps it
+// where it was.
+export function poseAt(samples: readonly QuadSample[], index: number, initial: QuadInitial): QuadInitial {
+  for (let i = index; i >= 0; i--) if (posed(samples[i]!)) return samples[i]!;
+  return initial;
+}
+
 // What does not move with the hover: the whole run so far, as the 3D view draws its track.
 export function runLines(samples: readonly QuadSample[], controlDtS: number, origin: Geodetic): Pick<MapOverlays, 'track' | 'fixes'> {
   const { lngLat, fromNed } = placer(origin);
   const every = Math.max(1, Math.round(TRACK_PERIOD_S / controlDtS));
-  const track = samples.filter((_, i) => i % every === 0 || i === samples.length - 1).map((s) => fromNed(origin, s.positionM));
-  const fixes = samples.filter((s) => s.sensors.fresh & SENSOR_FRESH_GPS).map(({ sensors: { gps } }) => lngLat(gps.latitudeRad, gps.longitudeRad));
+  const placed = samples.filter(posed);
+  const track = placed.filter((_, i) => i % every === 0 || i === placed.length - 1).map((s) => fromNed(origin, s.positionM));
+  // A fix the log lacks the place of is not drawn.
+  const fixes = samples
+    .filter(({ sensors: { fresh, gps } }) => fresh & SENSOR_FRESH_GPS && Number.isFinite(gps.latitudeRad + gps.longitudeRad))
+    .map(({ sensors: { gps } }) => lngLat(gps.latitudeRad, gps.longitudeRad));
   return { track, fixes };
 }
 
@@ -127,10 +145,11 @@ export function shownSample(samples: readonly QuadSample[], hoverS: number | nul
   return { index: nearestIndex(samples.map((s) => s.tS), hoverS), hovered: true };
 }
 
-// The core reports home as zero until it has one.
+// The core reports home as zero until it has one; a log that lacks it has NaN there.
 export function homeOf(output: QuadOutput): Geodetic | undefined {
-  if (output.homeLatitudeRad === 0 && output.homeLongitudeRad === 0) return undefined;
-  return { latitudeRad: output.homeLatitudeRad, longitudeRad: output.homeLongitudeRad, altitudeM: 0 };
+  const { homeLatitudeRad: latitudeRad, homeLongitudeRad: longitudeRad } = output;
+  if ((latitudeRad === 0 && longitudeRad === 0) || !Number.isFinite(latitudeRad + longitudeRad)) return undefined;
+  return { latitudeRad, longitudeRad, altitudeM: 0 };
 }
 
 export interface InForce {
@@ -142,24 +161,26 @@ export interface InForce {
 
 // The mission and the target at the shown sample. Hovered, what had been applied by that tick; at the
 // latest, everything so far, which a paused run may have added since its last sample.
-export function inForce(run: Pick<MapRun, 'samples' | 'events' | 'target' | 'mission'>, { index, hovered }: Shown): InForce {
+export function inForce(run: Pick<MapRun, 'samples' | 'events' | 'target' | 'mission' | 'clock'>, { index, hovered }: Shown): InForce {
   const { samples, events } = run;
   const shown = samples[index];
-  const tick = hovered ? index : Infinity;
+  const at = shown && run.clock ? run.clock.tickAt(shown.tS) : index;
+  const tick = hovered ? at : Infinity;
   const edit = lastBy(events, 'mission', tick);
   const mission = edit?.event.waypoints ?? run.mission;
   const target = lastBy(events, 'setpoint', tick)?.event.target ?? run.target;
   // The shown sample's index is into the mission it flew. One loaded since (at the latest, an edit
   // with no sample yet) starts where its event says, at most at its last waypoint, as the core's
   // mission_load clamps it.
-  const loaded = edit === undefined || edit.tick <= index;
+  const loaded = edit === undefined || edit.tick <= at;
   const start = Math.min(edit?.event.current ?? 0, mission.length - 1);
   return { mission, next: shown && loaded ? shown.output.missionIndex : start, target };
 }
 
-// Where POSITION or MISSION flies, as `points` place the mission; null in the other modes.
+// Where POSITION or MISSION flies, as `points` place the mission; null in the other modes, and for a
+// target a log does not place whole.
 function flownTo<P>({ target, next }: InForce, points: readonly P[], place: (target: QuadTarget) => P): P | null {
-  if (target.mode === FLIGHT_MODE_POSITION) return place(target);
+  if (target.mode === FLIGHT_MODE_POSITION) return Number.isFinite(target.latitudeRad + target.longitudeRad + target.altitudeM) ? place(target) : null;
   if (target.mode === FLIGHT_MODE_MISSION) return points[next] ?? null;
   return null;
 }
@@ -169,7 +190,7 @@ export function shownOverlays(run: MapRun, shown: Shown): Omit<MapOverlays, 'tra
   const { lngLat, fromNed } = placer(origin);
   const force = inForce(run, shown);
 
-  const pose = run.samples[shown.index] ?? run.initial;
+  const pose = poseAt(run.samples, shown.index, run.initial);
   const output = run.samples[shown.index]?.output;
   const home = output && homeOf(output);
   const waypoints = force.mission.map((w, i) => ({ at: lngLat(w.latitudeRad, w.longitudeRad), altitudeM: w.altitudeM, next: i === force.next }));
@@ -181,7 +202,7 @@ export function shownOverlays(run: MapRun, shown: Shown): Omit<MapOverlays, 'tra
 
   return {
     vehicle: { at: fromNed(origin, pose.positionM), headingDeg: headingDeg(pose) },
-    estimate: home && output ? fromNed(home, output.positionM) : null,
+    estimate: home && output && posed(output) ? fromNed(home, output.positionM) : null,
     home: home ? lngLat(home.latitudeRad, home.longitudeRad) : null,
     waypoints,
     route: waypoints.map((w) => w.at),

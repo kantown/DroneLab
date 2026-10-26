@@ -25,7 +25,8 @@
   min-height: 180px;
 }
 
-/* Two to a row, each row lined up across its pair: caption, legend, plot and table. */
+/* Two to a row, each row lined up across its pair: caption, what the log lacks, legend, plot and table.
+   A subgrid has no implicit rows, so a child without a row of its own would overlap another. */
 .quad-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -34,7 +35,7 @@
 
 .quad-panel {
   display: grid;
-  grid-row: span 4;
+  grid-row: span 5;
   grid-template-rows: subgrid;
 }
 
@@ -42,16 +43,21 @@
   grid-row: 1;
 }
 
-.quad-panel > .legend {
+.quad-panel > .tool-hint {
   grid-row: 2;
+  margin: 0 0 8px;
 }
 
-.quad-panel > .plot {
+.quad-panel > .legend {
   grid-row: 3;
 }
 
-.quad-panel > details {
+.quad-panel > .plot {
   grid-row: 4;
+}
+
+.quad-panel > details {
+  grid-row: 5;
   margin: 8px 0 8px;
 }
 

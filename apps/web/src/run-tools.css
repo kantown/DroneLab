@@ -111,3 +111,13 @@
   color: var(--text-muted);
   border-color: var(--grid);
 }
+
+.log-findings {
+  margin: 0 0 8px;
+  padding-left: 20px;
+  color: var(--text-secondary);
+}
+
+.log-findings li + li {
+  margin-top: 2px;
+}

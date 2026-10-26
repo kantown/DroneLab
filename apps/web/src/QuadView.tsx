@@ -4,9 +4,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { PerspectiveCamera, WebGLRenderer, type Camera, type Scene } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
-import { formatSigned, nearestIndex } from './chart';
+import { formatSigned } from './chart';
 import { headingDeg } from './heading';
-import { sceneNavigation, shownSample, type MapRun } from './map';
+import { posed, poseAt, sceneNavigation, shownSample, type MapRun } from './map';
 import { createQuadScene, type Pose, type Preset, type QuadScene, type SceneColors, type SceneNavigation } from './scene';
 import { SeriesTable } from './QuadCharts';
 import './view.css';
@@ -84,12 +84,9 @@ export function QuadView({ samples, hoverS, controlDtS, vehicle, initial, naviga
   const startAltitudeM = -initial.positionM.z;
   const { armM } = vehicle;
 
-  const hovered = useMemo(() => {
-    if (hoverS === null || samples.length === 0) return undefined;
-    return samples[nearestIndex(samples.map((s) => s.tS), hoverS)];
-  }, [samples, hoverS]);
-  const shown: QuadSample | undefined = hovered ?? samples.at(-1);
-  const pose: Pose = shown ?? initial;
+  const at = useMemo(() => shownSample(samples, hoverS), [samples, hoverS]);
+  const shown: QuadSample | undefined = samples[at.index];
+  const pose: Pose = useMemo(() => poseAt(samples, at.index, initial), [samples, at.index, initial]);
 
   useEffect(() => {
     const el = container.current;
@@ -150,7 +147,7 @@ export function QuadView({ samples, hoverS, controlDtS, vehicle, initial, naviga
       show(next, track, navigation) {
         const before = view.quad.position.clone();
         view.show(next);
-        view.setTrack(track.map((s) => s.positionM));
+        view.setTrack(track.filter(posed).map((s) => s.positionM));
         // A run without navigation after one with it leaves nothing of the last behind.
         view.setNavigation(navigation ?? { waypoints: [], target: null });
         placed = true;
@@ -178,10 +175,7 @@ export function QuadView({ samples, hoverS, controlDtS, vehicle, initial, naviga
     };
   }, [createRenderer, armM, startAltitudeM]);
 
-  const flown = useMemo(
-    () => navigation && sceneNavigation({ ...navigation, samples, initial }, shownSample(samples, hoverS)),
-    [navigation, samples, initial, hoverS],
-  );
+  const flown = useMemo(() => navigation && sceneNavigation({ ...navigation, samples, initial }, at), [navigation, samples, initial, at]);
 
   // Another run, picked or imported, is framed afresh with its waypoints, and again once its own samples
   // come in: the render that changes the run can still hold the last run's, whose track would set how
@@ -205,10 +199,11 @@ export function QuadView({ samples, hoverS, controlDtS, vehicle, initial, naviga
   }, [stage, pose, samples, flown, initial, navigation?.mission]);
 
   const altitudeM = -pose.positionM.z;
-  const readout = shown
-    ? `${hovered ? 'Hovered' : 'Latest'}: t = ${shown.tS.toFixed(3)} s`
-    : 'Before the first tick';
-  const where = `north ${formatSigned(pose.positionM.x, 2)} m, east ${formatSigned(pose.positionM.y, 2)} m, altitude ${formatSigned(altitudeM, 2)} m, heading ${headingDeg(pose)}°`;
+  const readout = shown ? `${at.hovered ? 'Hovered' : 'Latest'}: t = ${shown.tS.toFixed(3)} s` : 'Before the first tick';
+  const where =
+    shown && !posed(shown)
+      ? 'no data'
+      : `north ${formatSigned(pose.positionM.x, 2)} m, east ${formatSigned(pose.positionM.y, 2)} m, altitude ${formatSigned(altitudeM, 2)} m, heading ${headingDeg(pose)}°`;
 
   return (
     <div className="quad-view">
