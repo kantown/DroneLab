@@ -1,4 +1,4 @@
-import { createFlightCore, type FlightCore } from '@dronelab/flight-wasm';
+import { createFlightCore, type FlightCore, type FlightParams } from '@dronelab/flight-wasm';
 import wasmUrl from '@dronelab/flight-wasm/wasm/flight_core.wasm?url';
 import { hoverCommand } from '@dronelab/physics';
 import {
@@ -15,18 +15,19 @@ import {
   type QuadWaypoint,
   type Tilt,
 } from '@dronelab/scenarios';
-import { compareRuns } from '@dronelab/telemetry';
+import { compareRuns, type LogModel, type ReplayResult } from '@dronelab/telemetry';
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
 
 import { AxisRunCharts, AxisRunSubtitle } from './AxisRunView';
 import { BUILT_IN, NO_EVENTS, SQUARE_MISSION, type Choice } from './builtIn';
 import { formatDeg } from './chart';
-import { placeB, runColumns, type RunA, type RunB } from './compareRun';
+import { placeB, readRunLog, runBOfLog, runBOfReplay, runLogModel, type RunA, type RunB } from './compareRun';
 import { ImuPanel, keepTunedImu } from './ImuPanel';
 import { KickControl } from './KickControl';
 import { logRunOf, type LogRun } from './logRun';
 import { LogRunView } from './LogRunView';
 import { keepMission } from './map';
+import { nextTask, replayJob, rerunJob, verdictText, wholeParams, type Rerun, type Schedule } from './openLoop';
 import { QuadCharts, type ChartCompare } from './QuadCharts';
 import { isAxisRecording } from './recordingFile';
 import { RecordingPanel } from './RecordingPanel';
@@ -36,8 +37,9 @@ import { SetpointPanel } from './SetpointPanel';
 import { Tabs } from './Tabs';
 import { periodClock } from './tickClock';
 import { LogProgress, RunProgress, Timeline } from './Timeline';
-import { keepTunedGains, TuningPanel } from './TuningPanel';
+import { gainsApart, keepTunedGains, TuningPanel } from './TuningPanel';
 import { useLogPlayback } from './useLogPlayback';
+import { useOpenLoop } from './useOpenLoop';
 import { useQuadSim } from './useQuadSim';
 import { useReplay } from './useReplay';
 import { useTimeline } from './useTimeline';
@@ -51,11 +53,16 @@ const DEG = 180 / Math.PI;
 const QuadView = lazy(() => import('./QuadView').then((module) => ({ default: module.QuadView })));
 const MapView = lazy(() => import('./MapView').then((module) => ({ default: module.MapView })));
 
-async function loadFlightCore(): Promise<FlightCore> {
+async function loadWasm(): Promise<ArrayBuffer> {
   const response = await fetch(wasmUrl);
   if (!response.ok) throw new Error(`flight_core.wasm: HTTP ${response.status}`);
-  return createFlightCore(await response.arrayBuffer());
+  return response.arrayBuffer();
 }
+
+const REPLAY = 'the replay through this core';
+const LIVE_RETUNE = 'The run has ended; Reset starts over with these gains, and a replay or re-run compared as B flies them from its start.';
+const REPLAY_RETUNE = 'The run has ended; Reset replays the recording, and a replay or re-run compared as B flies these gains from its start.';
+const LOG_RETUNE = 'A log’s gains fly nothing here: a replay compared as B flies these from its start.';
 
 const NO_WAYPOINTS: readonly QuadWaypoint[] = [];
 
@@ -158,9 +165,19 @@ function useHeight() {
   return { height, measure };
 }
 
-// A built-in scenario given without a schedule plays its own.
-export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: givenSchedule }: { scenario?: QuadScenario; schedule?: readonly QuadEventAt[] }) {
+// A built-in scenario given without a schedule plays its own. A replay or re-run yields to the page
+// between chunks through `nextChunk`.
+export function App({
+  scenario: given = SQUARE_MISSION.scenario,
+  schedule: givenSchedule,
+  nextChunk = nextTask,
+}: {
+  scenario?: QuadScenario;
+  schedule?: readonly QuadEventAt[];
+  nextChunk?: Schedule;
+}) {
   const [core, setCore] = useState<FlightCore | null>(null);
+  const wasm = useRef<ArrayBuffer | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [replay, setReplay] = useState<QuadRecording | null>(null);
   // A single-axis file is only viewed, over the live run or a replay: the page shows its recorded run,
@@ -169,8 +186,9 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
   const [viewed, setViewed] = useState<ImportedAxisRecording | null>(null);
   // A log plays over the live run or a replay as a viewed file does, and replaces a viewed file.
   const [log, setLog] = useState<LogRun | null>(null);
-  // Drawn dashed over the run shown, A, and compared with it, until it is removed.
-  const [compared, setCompared] = useState<RunB | null>(null);
+  // Drawn dashed over the run shown, A, and compared with it, until it is removed. A B the page made of
+  // an A, `of`, goes with that A.
+  const [chosenB, setChosenB] = useState<{ b: RunB; of?: unknown } | null>(null);
   const [hoverS, setHoverS] = useState<number | null>(null);
   // Null until a tab is picked: the map for a run with a place, the 3D view for one without.
   const [view, setView] = useState<View | null>(null);
@@ -189,14 +207,29 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
   const schedule = replay ? NO_EVENTS : chosen.schedule;
 
   useEffect(() => {
-    loadFlightCore().then(setCore, (e: unknown) => setLoadError(String(e)));
+    loadWasm()
+      .then(async (bytes) => {
+        wasm.current = bytes;
+        setCore(await createFlightCore(bytes));
+      })
+      .catch((e: unknown) => setLoadError(String(e)));
   }, []);
+  // A replay or re-run gets an instance of its own, never the live sim's.
+  const newCore = useCallback(() => createFlightCore(wasm.current!), []);
 
   const { live, error: simError } = useQuadSim(scenario, core, schedule);
   const replayCheck = useReplay(live, replay);
   const playback = useLogPlayback(log);
   const covered = viewed !== null || log !== null;
   const error = loadError ?? simError;
+  // The gains Tuning holds once they fly nothing: after the run, or over a log.
+  const [retunedRun, setRetunedRun] = useState<FlightParams | null>(null);
+  const [retunedLog, setRetunedLog] = useState<FlightParams | null>(null);
+  const flying = live !== null && !live.done;
+  useEffect(() => {
+    if (flying) setRetunedRun(null);
+  }, [flying]);
+  useEffect(() => setRetunedLog(null), [log]);
   // During a replay Reset plays the recording again; otherwise it keeps any retune, IMU and sensor
   // change and the mission as edited.
   const timeline = useTimeline(
@@ -204,7 +237,7 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
     scenario.controlDtS,
     (from) =>
       replay?.events ?? [
-        ...keepTunedGains(from, scenario.flight),
+        ...keepTunedGains(retunedRun ? { ...from, params: retunedRun } : from, scenario.flight),
         ...keepTunedImu(from, scenario.imu.params),
         ...keepTunedSensors(from, scenario, schedule),
         ...keepMission(from, scenario.mission ?? []),
@@ -225,13 +258,19 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
   );
   const viewedVerdict = useMemo(() => viewed && evaluateAxisRun(viewed.samples, viewed.scenario.criteria), [viewed]);
 
-  // A is the log shown, or the finished live run as Export log writes it, so both sides are a log's columns.
-  const columnsA = useMemo(() => {
-    if (!compared || viewed) return null;
-    if (log) return log.model.columns;
+  // A is the log shown, or the finished live run as Export log writes it, so both sides are a log.
+  // Built on first use: converting a long run takes a moment that a run never compared or checked
+  // should not cost.
+  const logA = useMemo(() => {
+    if (viewed) return null;
+    if (log) return () => log.model;
     const input = finished && runLogInput(scenario, finished, null, core);
-    return input ? runColumns(input) : null;
-  }, [compared, viewed, log, finished, scenario, core]);
+    if (!input) return null;
+    let model: LogModel | undefined;
+    return () => (model ??= runLogModel(input));
+  }, [viewed, log, finished, scenario, core]);
+  const compared = chosenB && (chosenB.of === undefined || chosenB.of === logA) ? chosenB.b : null;
+  const columnsA = useMemo(() => (compared && logA ? logA().columns : null), [compared, logA]);
   const comparison = useMemo(() => compared && columnsA && compareRuns(columnsA, compared.run.model.columns), [compared, columnsA]);
   // The live run's log starts at its tick 0, its period the header's f32.
   const runA = useMemo<RunA>(
@@ -247,6 +286,63 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
   useEffect(() => {
     playbackNow.current = playback;
   });
+  const seekTo = useCallback((tick: number, tS: number) => {
+    const p = playbackNow.current;
+    if (p) p.seekPosition(tick - p.run.clock.firstTick);
+    else setHoverS(tS);
+  }, []);
+
+  const openLoop = useOpenLoop(logA, nextChunk);
+  const logParams = useMemo(() => (log ? wholeParams(scenario.flight, log.model.params[0]?.value) : undefined), [log, scenario.flight]);
+  const chooseB = (b: RunB | null) => {
+    openLoop.stopB();
+    setChosenB(b && { b });
+  };
+  const madeB = (b: RunB) => setChosenB({ b, of: logA });
+  // What Tuning shows, which B flies from its start, named by the gains A flew otherwise.
+  const tunedRun = (run: string, model: LogModel) => {
+    const flight = log ? (retunedLog ?? logParams) : (retunedRun ?? finished?.params);
+    const apart = flight ? gainsApart(flight, model.params.map(({ value }) => value)) : [];
+    return { flight, name: apart.length === 0 ? `${run} with A’s gains` : `${run} with ${apart.join(', ')}` };
+  };
+  const rerun: Rerun | null = !log && finished ? { scenario, events: finished.events } : null;
+  const checkReplay = (thenCompare: boolean) => {
+    if (!logA) return;
+    const done = (result: ReplayResult) => {
+      openLoop.checked(result);
+      const b = thenCompare && runBOfReplay(result, REPLAY);
+      if (b) madeB(b);
+    };
+    const { check } = openLoop.status;
+    if (check) return done(check);
+    const model = logA();
+    openLoop.run({ what: `Checking ${REPLAY}`, forB: thenCompare, make: async () => replayJob(model, await newCore()), done });
+  };
+  const comparePinned = () => {
+    if (!logA) return;
+    const model = logA();
+    const { flight, name } = tunedRun('the replay', model);
+    openLoop.run({
+      what: `Running ${name}`,
+      forB: true,
+      make: async () => replayJob(model, await newCore(), flight),
+      done: (result) => {
+        const b = runBOfReplay(result, name);
+        if (b) madeB(b);
+        else openLoop.fail(verdictText(result, runA.startUs));
+      },
+    });
+  };
+  const compareRerun = () => {
+    if (!logA || !rerun || !finished) return;
+    const { flight = finished.params, name } = tunedRun('a re-run', logA());
+    openLoop.run({
+      what: `Flying ${name}`,
+      forB: true,
+      make: async () => rerunJob(rerun, await newCore(), flight),
+      done: (bytes) => madeB(runBOfLog({ fileName: name, ...readRunLog(bytes) })),
+    });
+  };
   const compare = useMemo<ChartCompare | undefined>(
     () =>
       compared && placed
@@ -254,14 +350,10 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
             ...placed,
             name: compared.name,
             comparison,
-            onSeek: ({ tick, tS }) => {
-              const p = playbackNow.current;
-              if (p) p.seekPosition(tick - p.run.clock.firstTick);
-              else setHoverS(tS);
-            },
+            onSeek: ({ tick, tS }) => seekTo(tick, tS),
           }
         : undefined,
-    [compared, placed, comparison],
+    [compared, placed, comparison, seekTo],
   );
   const mapCompare = useMemo(() => (compared && comparison ? { tracks: comparison.tracks, name: compared.name } : undefined), [compared, comparison]);
   const shown = viewed?.scenario ?? scenario;
@@ -446,7 +538,12 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
               </section>
               <details className="card more-controls tuning-card">
                 <summary>Tuning</summary>
-                <TuningPanel live={live} defaults={scenario.flight} replaying={replaying} />
+                <TuningPanel
+                  live={live}
+                  defaults={scenario.flight}
+                  replaying={replaying}
+                  retune={live.done ? { params: retunedRun ?? live.params, onChange: setRetunedRun, hint: replaying ? REPLAY_RETUNE : LIVE_RETUNE } : undefined}
+                />
               </details>
             </div>
             {viewed && (
@@ -456,6 +553,12 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
             )}
             {playback && (
               <LogRunView playback={playback} vehicle={scenario.vehicle} hoverS={hoverS} onHover={setHoverS} compare={compare} mapCompare={mapCompare} />
+            )}
+            {playback && logParams && (
+              <details className="card more-controls tuning-card">
+                <summary>Tuning</summary>
+                <TuningPanel live={live} defaults={logParams} retune={{ params: retunedLog ?? logParams, onChange: setRetunedLog, hint: LOG_RETUNE }} />
+              </details>
             )}
             <RecordingPanel
               scenario={scenario}
@@ -480,8 +583,20 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
               }}
               onClose={() => (log ? setLog(null) : viewed ? setViewed(null) : setReplay(null))}
               compared={compared}
-              onCompare={setCompared}
-              onRemoveCompared={() => setCompared(null)}
+              onCompare={chooseB}
+              onRemoveCompared={() => chooseB(null)}
+              openLoop={
+                viewed
+                  ? undefined
+                  : {
+                      status: openLoop.status,
+                      startUs: runA.startUs,
+                      rerun: rerun !== null,
+                      onCheck: () => checkReplay(false),
+                      onCompare: (kind) => (kind === 'replay' ? checkReplay(true) : kind === 'pinned' ? comparePinned() : compareRerun()),
+                      onJump: (tick) => seekTo(tick, runA.clock.timeS(tick)),
+                    }
+              }
             />
           </>
         )}

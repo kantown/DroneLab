@@ -28,6 +28,7 @@ import {
 
 import { OWN_DESCRIPTION, leaves, readLeaf } from '../log/description';
 import { LogReader, type LogModel } from '../log/read';
+import type { LogReport } from '../log/stream';
 import { HEADER_INTERVAL_US } from '../log/stream';
 import { LogWriter } from '../log/writer';
 import { comparableEnd } from './gaps';
@@ -84,6 +85,7 @@ export interface ReplayResult {
   // The replayed run, for the comparison: the log's calls and the core's outputs, and no truth,
   // which comes only from the run replayed.
   log?: LogModel;
+  report?: LogReport;
 }
 
 const OUTPUT_LEAVES = leaves(OWN_DESCRIPTION, 'TickOutput').filter((leaf) => leaf.path !== 'tick');
@@ -227,8 +229,8 @@ export class OpenLoopReplay {
     if (this.refused !== undefined) return { verdict: { kind: 'refused', reason: this.refused }, expectation: this.expectation };
     if (!this.done) throw new Error('the replay has ticks left to run');
     if (!this.finished) {
-      const { model } = this.reader.finish(this.writer.close());
-      this.finished = { verdict: this.verdict(), expectation: this.expectation, log: model };
+      const { model, report } = this.reader.finish(this.writer.close());
+      this.finished = { verdict: this.verdict(), expectation: this.expectation, log: model, report };
     }
     return this.finished;
   }

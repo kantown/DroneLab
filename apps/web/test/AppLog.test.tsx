@@ -257,6 +257,8 @@ it('offers nothing that edits or drives the sim while a log plays, and all of it
     'Export log',
     'Import recording…',
     'Close replay',
+    'Check replay',
+    'Compare',
     'Compare with a file…',
   ]);
 

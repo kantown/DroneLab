@@ -103,7 +103,7 @@ it('retunes the running loop from the gains panel and keeps the retune through R
   fireEvent.click(button('Run to end'));
   const retuned = tableRows('Roll table (every 0.1 s)');
   expect(retuned).not.toEqual(scenarioRun);
-  expect(kp.disabled).toBe(true);
+  expect(kp.disabled).toBe(false);
 
   fireEvent.click(button('Reset'));
   expect(kp.value).toBe('0.03');
@@ -114,6 +114,14 @@ it('retunes the running loop from the gains panel and keeps the retune through R
   fireEvent.click(button('Scenario gains'));
   fireEvent.click(button('Run to end'));
   expect(tableRows('Roll table (every 0.1 s)')).toEqual(scenarioRun);
+
+  // Over, the run still takes gains, which fly nothing until Reset starts over with them.
+  enter(kp, '0.03');
+  expect(tableRows('Roll table (every 0.1 s)')).toEqual(scenarioRun);
+  fireEvent.click(button('Reset'));
+  expect(kp.value).toBe('0.03');
+  fireEvent.click(button('Run to end'));
+  expect(tableRows('Roll table (every 0.1 s)')).toEqual(retuned);
 });
 
 it('feeds a gyro z bias set mid-run to the controller, which turns at it, and keeps it through Reset, which seeds it', async () => {
