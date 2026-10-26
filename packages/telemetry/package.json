@@ -1,0 +1,11 @@
+{
+  "name": "@dronelab/telemetry",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@dronelab/sim-sensors": "workspace:*"
+  }
+}
