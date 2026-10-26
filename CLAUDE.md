@@ -15,7 +15,9 @@ Drone lab: SIL simulation → hardware diagnostics → HIL → real telemetry an
 - `pnpm codegen` - regenerate contracts from schema
 
 ## Definition of Done
-- `pnpm check` green; every new behaviour has a test that fails without it
+- `pnpm check` green
+- tests where a bug is costly: flight-core, the protocol and codec, safety, estimators and controllers, log reading and replay - one test per behaviour, failing without it, no exhaustive combinations. UI and glue: tests for their logic only, not layout or wiring. A bug found in review gets a regression test.
+- mutation checks only on flight-core safety and the frame codec: a few targeted mutants, never a sweep
 - contract changed → `pnpm codegen` re-run, generated files committed, C↔TS compatibility test green
 - flight-core changed → native and WASM builds pass the same tests
 - `reviewer` agent run with the branch name only; blocking findings fixed
