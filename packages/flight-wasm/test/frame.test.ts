@@ -249,6 +249,30 @@ describe('the C encoder through WASM', () => {
     expect(encoded).toBeGreaterThan(20);
   });
 
+  it('gives null for a type, sequence or timestamp out of range or fractional, exactly where the TS encoder throws', () => {
+    const type = MESSAGE_TYPE_SENSOR_FRAME;
+    const payload = new Uint8Array(CONTRACT_MESSAGE_TABLE.get(type)?.size ?? 0).fill(7);
+    const types = [type, type + 0.5, type + 256, type + 2 ** 32, type - 2 ** 32, -1, Number.NaN];
+    const words = [0, 1, 2 ** 32 - 1, 2 ** 32, -1, 0.5, 2 ** 53, Number.NaN, Number.POSITIVE_INFINITY];
+    let refused = 0;
+    for (const t of types) {
+      for (const sequence of words) {
+        for (const timestampUs of words) {
+          let expected: Uint8Array | null;
+          try {
+            expected = encodeFrame(t, sequence, timestampUs, payload);
+          } catch {
+            expected = null;
+            refused++;
+          }
+          expect(codec.encode(t, sequence, timestampUs, payload), `type ${t}, sequence ${sequence}, timestamp ${timestampUs}`).toEqual(expected);
+        }
+      }
+    }
+    expect(refused).toBeGreaterThan(0);
+    expect(refused).toBeLessThan(types.length * words.length ** 2);
+  });
+
   it("refuses a payload over the maximum without copying it in, even one larger than the module's memory", () => {
     expect(codec.encode(MESSAGE_TYPE_SCHEMA, 0, 0, new Uint8Array(2 ** 21))).toBeNull();
   });

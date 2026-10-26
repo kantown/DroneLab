@@ -51,26 +51,85 @@ function blankPreprocessor(text: string): string {
 }
 
 const TOKEN = /[A-Za-z_]\w*|\S/g;
+const NAME = /^[A-Za-z_]/;
+// Storage classes, qualifiers and function specifiers, which may stand anywhere among the specifiers.
+const QUALIFIERS = new Set(['static', 'extern', 'inline', '__inline', '__inline__', 'const', 'volatile', 'restrict', 'register', '_Noreturn', '_Thread_local', '_Atomic']);
+const BUILTIN_TYPES = new Set(['void', 'char', 'short', 'int', 'long', 'float', 'double', 'signed', 'unsigned', '_Bool', 'bool', '_Complex']);
+
+// The index just past the parenthesis that closes the one at `open`.
+function pastGroup(tokens: string[], open: number): number {
+  let depth = 0;
+  for (let i = open; i < tokens.length; i++) {
+    if (tokens[i] === '(') depth++;
+    else if (tokens[i] === ')' && --depth === 0) return i + 1;
+  }
+  return tokens.length;
+}
+
+// `__attribute__((...))` says nothing of what is declared. `_Alignas` needs no reading past: it
+// only ever stands in a declaration of data.
+function tokenize(text: string): string[] {
+  const tokens: string[] = text.match(TOKEN) ?? [];
+  const kept: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i] ?? '';
+    if (token === '__attribute__') i = pastGroup(tokens, i + 1) - 1;
+    else kept.push(token);
+  }
+  return kept;
+}
+
+// Whether the tokens declare one function and nothing else. Read outward from the name, the
+// declarator's first suffix is the parameter list; `(*name)` makes a pointer, `[` an array, and a
+// comma outside the parentheses a second declarator.
+function declaresOneFunction(tokens: string[]): boolean {
+  let i = 0;
+  const at = () => tokens[i] ?? '';
+  while (QUALIFIERS.has(at())) i++;
+  if (BUILTIN_TYPES.has(at())) {
+    while (BUILTIN_TYPES.has(at()) || QUALIFIERS.has(at())) i++;
+  } else if (at() === 'struct' || at() === 'union' || at() === 'enum') {
+    i++;
+    if (NAME.test(at())) i++;
+    if (at() === '{' && tokens[i + 1] === '}') i += 2;
+  } else {
+    i++;
+  }
+  // Whether each parenthesis opened before the name holds a pointer; the name ends the loop.
+  const pointers = [false];
+  for (; at() === '*' || at() === '(' || QUALIFIERS.has(at()); i++) {
+    if (at() === '(') pointers.push(false);
+    else if (at() === '*') pointers[pointers.length - 1] = true;
+  }
+  for (i++; at() !== '('; i++) {
+    if (at() !== ')' || pointers.pop() === true) return false;
+  }
+  let depth = 0;
+  for (const token of tokens) {
+    if (token === '(') depth++;
+    else if (token === ')') depth--;
+    else if (token === ',' && depth === 0) return false;
+  }
+  return true;
+}
 
 // A declaration ended by ';' at file scope. `{}` stands for a type's body, already skipped.
 function declares(text: string): string | null {
-  const tokens: string[] = text.match(TOKEN) ?? [];
+  const tokens = tokenize(text);
   if (tokens.length === 0) return null;
   const [first] = tokens;
   if (first === 'typedef' || first === '_Static_assert' || first === 'static_assert') return null;
   if (tokens.includes('=')) return 'an initialised variable';
   const body = tokens.lastIndexOf('}');
-  if (body >= 0) return body === tokens.length - 1 ? null : 'a variable of a type defined in place';
+  if (body === tokens.length - 1 || declaresOneFunction(tokens)) return null;
+  if (body >= 0) return 'a variable of a type defined in place';
   if (tokens.length === 2 && (first === 'struct' || first === 'union' || first === 'enum')) return null;
-  // A function's declarator is its name and then its parameters; `(*` is a pointer to one, and an
-  // array's size may hold a parenthesis of its own.
-  const open = tokens.findIndex((t) => t === '(' || t === '[');
-  if (tokens[open] === '(' && tokens[open + 1] !== '*') return null;
   return 'a variable';
 }
 
 // Every declaration of data at file scope, and every static inside a function. Allowed at file
 // scope: functions, prototypes, typedefs, type definitions, _Static_assert and the preprocessor.
+// Attributes are read past, and an `extern "C"` block is read as file scope.
 export function fileScopeData(source: string): Finding[] {
   const text = blankPreprocessor(blankCommentsAndLiterals(source));
   const findings: Finding[] = [];
@@ -88,6 +147,8 @@ export function fileScopeData(source: string): Finding[] {
   };
   let declaration = '';
   let start = 0;
+  // Open `extern "C" {` blocks, whose declarations are at file scope.
+  let linkage = 0;
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (c === ';') {
@@ -96,10 +157,16 @@ export function fileScopeData(source: string): Finding[] {
       declaration = '';
       start = i + 1;
     } else if (c === '{') {
+      const head = tokenize(declaration);
+      if (head.length === 1 && head[0] === 'extern') {
+        linkage++;
+        declaration = '';
+        start = i + 1;
+        continue;
+      }
       const end = close(i);
-      const head = declaration.trim();
       // A function's body; anything else, a type's body or an initialiser, is classified at its ';'.
-      if (head.endsWith(')') && !head.includes('=')) {
+      if (declaresOneFunction(head)) {
         const body = text.slice(i, end);
         for (const match of body.matchAll(/\bstatic\b/g)) findings.push({ line: lineAt(i + match.index), what: 'a static inside a function' });
         declaration = '';
@@ -108,6 +175,9 @@ export function fileScopeData(source: string): Finding[] {
         declaration += '{}';
       }
       i = end - 1;
+    } else if (c === '}' && linkage > 0) {
+      linkage--;
+      start = i + 1;
     } else {
       declaration += c;
     }

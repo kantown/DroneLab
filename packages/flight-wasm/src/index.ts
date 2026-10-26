@@ -222,8 +222,12 @@ export async function createCoreFrameCodec(wasm: ArrayBuffer | ArrayBufferView):
     if (found === undefined) throw new Error(`the core gave ${value}, which names nothing`);
     return found;
   };
+  // The exports take i32s, which would wrap an out-of-range number, or truncate a fraction, into one
+  // that encodes.
+  const isU32 = (value: number) => Number.isInteger(value) && value >= 0 && value < 2 ** 32;
   return {
     encode(type, sequence, timestampUs, payload) {
+      if (![type, sequence, timestampUs].every(isU32)) return null;
       // Past the buffer the write would run over whatever the module keeps after it; C refuses the
       // length unread.
       if (payload.length <= FRAME_MAX_PAYLOAD) memory.set(payload, payloadPtr);

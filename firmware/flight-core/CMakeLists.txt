@@ -16,7 +16,10 @@ target_include_directories(flight_core PUBLIC include)
 target_compile_options(flight_core PRIVATE ${FLIGHT_CORE_WARNINGS} -ffp-contract=off)
 
 include(cmake/core_id.cmake)
-file(GLOB_RECURSE FLIGHT_CORE_LIBRARY_SOURCES CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" include/* src/*)
+file(GLOB_RECURSE FLIGHT_CORE_LIBRARY_SOURCES CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
+    include/*.c include/*.h src/*.c src/*.h)
+# Editors and Finder leave dot-named files and directories beside the sources.
+list(FILTER FLIGHT_CORE_LIBRARY_SOURCES EXCLUDE REGEX "(^|/)\\.")
 # An edited source changes both ids, so it reconfigures.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${FLIGHT_CORE_LIBRARY_SOURCES})
 string(TOUPPER "${CMAKE_BUILD_TYPE}" FLIGHT_CORE_BUILD_TYPE)

@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { readdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { expect, it } from 'vitest';
 
 import { CORE_PLATFORM_WASM, createFlightCore } from '../src/index';
+import { librarySources } from './library-sources';
 
 const CORE = new URL('../../../firmware/flight-core/', import.meta.url);
 // What firmware/flight-core/cmake/core_id.cmake hashed when the module was built.
@@ -12,13 +13,7 @@ const core = await createFlightCore(await readFile(new URL('../wasm/flight_core.
 const sha256 = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
 const first32 = (hex: string) => Number.parseInt(hex.slice(0, 8), 16);
 
-async function filesUnder(dir: string): Promise<string[]> {
-  const entries = await readdir(new URL(dir, CORE), { withFileTypes: true });
-  const nested = await Promise.all(entries.map((e) => (e.isDirectory() ? filesUnder(`${dir}${e.name}/`) : [`${dir}${e.name}`])));
-  return nested.flat();
-}
-
-const library = [...(await filesUnder('include/')), ...(await filesUnder('src/'))].sort();
+const library = await librarySources(CORE);
 const sourceLines = (await Promise.all(library.map(async (path) => `${path} ${sha256(await readFile(new URL(path, CORE)))}\n`))).join('');
 
 it('was built from the library sources on disk, one line each sorted by path, so a stale build fails', () => {
