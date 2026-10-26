@@ -88,6 +88,25 @@ it(`counts at most ${MAX_FRAME_S} s of a long frame, as after a background tab`,
   expect(playback().timeS).toBeCloseTo(MAX_FRAME_S, 9);
 });
 
+it('counts a frame stamped before the last as no time', () => {
+  const { playback } = play();
+  frames.frame(16);
+  frames.frame(20);
+  frames.frame(-5);
+  expect(playback().timeS).toBeCloseTo(0.02, 9);
+  frames.frame(10);
+  expect(playback().timeS).toBeCloseTo(0.03, 9);
+});
+
+it('times and scrubs a log from its start, which need not be at 0', () => {
+  const late = views.map((view) => ({ ...view, timeUs: view.timeUs + 1_000_000 }));
+  const { playback } = play(logRun(writeLog(tickMessages(late))));
+  expect(playback().timeS).toBe(0);
+  act(() => playback().seek(0.1));
+  expect(playback().timeS).toBeCloseTo(0.1, 9);
+  expect(ticksOf(playback().ticks())).toEqual(ticksOf(upTo(0.1)));
+});
+
 it('stands still while paused, and goes on from there', () => {
   const { playback } = play();
   frames.frame(16);
@@ -179,6 +198,30 @@ it('stops playing once it reaches the end, and stays stopped when scrubbed back'
   act(() => playback().seek(0.2));
   expect(playback().done).toBe(false);
   expect(playback().playing).toBe(false);
+});
+
+it('takes no play at the end, so a scrub back after one stays paused', () => {
+  for (const press of ['togglePlay', 'play'] as const) {
+    const { playback } = play();
+    act(() => playback().runToEnd());
+    act(() => playback()[press]());
+    act(() => playback().seek(0.2));
+    expect(playback().playing).toBe(false);
+    cleanup();
+  }
+});
+
+it('never shows itself playing at the end, not even in the render that gets there', () => {
+  const run = logRun();
+  const shown: { playing: boolean; done: boolean }[] = [];
+  renderHook(() => {
+    const playback = useLogPlayback(run);
+    if (playback) shown.push({ playing: playback.playing, done: playback.done });
+  });
+  frames.frame(16);
+  for (let i = 0; i < 7; i++) frames.frame(100);
+  expect(shown.at(-1)).toEqual({ playing: false, done: true });
+  expect(shown.filter(({ playing, done }) => playing && done)).toEqual([]);
 });
 
 it('plays a new log from its start, and nothing without one', () => {

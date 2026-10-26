@@ -8,7 +8,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import type { ImportedLog } from '../src/logFile';
 import { logFindings, RecordingPanel } from '../src/RecordingPanel';
-import type { ImportedRecording } from '../src/recordingFile';
+import { parseRecording, type ImportedRecording } from '../src/recordingFile';
+import { axisRecording } from './axis-runs';
 import { flightSamples, frameOffsets, logFile, tickMessages, tickViews, writeLog, type LogEntry } from './logs';
 
 afterEach(() => {
@@ -112,7 +113,7 @@ it('loads a log whose first LOG_START is damaged, from a header copy, and report
 });
 
 it('lists the reserved frames a log holds', async () => {
-  const withArm: LogEntry[] = [...entries.slice(0, 10), { reserved: MESSAGE_TYPE_ARM, timeUs: 6000 }, ...entries.slice(10, 50), { reserved: MESSAGE_TYPE_DISARM, timeUs: entries[49]!.timeUs }, ...entries.slice(50)];
+  const withArm: LogEntry[] = [...entries.slice(0, 10), { raw: MESSAGE_TYPE_ARM, timeUs: 6000 }, ...entries.slice(10, 50), { raw: MESSAGE_TYPE_DISARM, timeUs: entries[49]!.timeUs }, ...entries.slice(50)];
   renderPanel();
   pick(logFile(writeLog(withArm)));
   await vi.waitFor(() => expect(status().textContent).toMatch(/^Playing the log/));
@@ -226,3 +227,22 @@ it('names everything the reader counted, frame layer first', () => {
   expect(logFindings(emptyReport())).toEqual([]);
 });
 
+
+it('offers to close the log, not a single-axis recording it covers', () => {
+  const read = readLog(clean);
+  if (!read.ok) throw new Error(read.reason);
+  render(
+    <RecordingPanel
+      scenario={quadRollRecovery}
+      live={{ done: true, events: [], samples: [] }}
+      imported={parseRecording(JSON.parse(JSON.stringify(axisRecording())))}
+      check={null}
+      onImport={() => {}}
+      log={{ fileName: 'flight.dlog', model: read.model, report: read.report }}
+      onClose={() => {}}
+    />,
+  );
+  expect(screen.getByRole('button', { name: 'Close replay' })).toBeTruthy();
+  expect(screen.getByText('Close the log to export the live run.')).toBeTruthy();
+  expect(status().textContent).toMatch(/^Playing the log flight\.dlog/);
+});

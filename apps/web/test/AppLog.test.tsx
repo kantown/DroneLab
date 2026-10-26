@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../src/App';
 import { runLines, type MapOverlays } from '../src/map';
 import { tickSamples } from '../src/tickView';
+import { axisRecording } from './axis-runs';
 import { fakeFrames } from './frames';
 import { DT_S, flightSamples, logFile, logStart, tickMessages, tickViews, withoutTruth, writeLog, type LogEntry } from './logs';
 
@@ -121,7 +122,7 @@ it('draws a log without truth from its estimate: the track on the map, the attit
 it('marks a log’s ARM and DISARM on the timeline', async () => {
   const entries = tickMessages(views);
   const at = (i: number) => entries[i]!.timeUs;
-  const armed: LogEntry[] = [...entries.slice(0, 90), { reserved: MESSAGE_TYPE_ARM, timeUs: at(89) }, ...entries.slice(90, 600), { reserved: MESSAGE_TYPE_DISARM, timeUs: at(599) }, ...entries.slice(600)];
+  const armed: LogEntry[] = [...entries.slice(0, 90), { raw: MESSAGE_TYPE_ARM, timeUs: at(89) }, ...entries.slice(90, 600), { raw: MESSAGE_TYPE_DISARM, timeUs: at(599) }, ...entries.slice(600)];
   await importLog(writeLog(armed));
   const markers = within(screen.getByRole('list', { name: 'Markers' })).getAllByRole('listitem');
   expect(markers.map((marker) => marker.textContent)).toEqual([`ARM at ${(at(89) / 1e6).toFixed(3)} s`, `DISARM at ${(at(599) / 1e6).toFixed(3)} s`]);
@@ -139,4 +140,17 @@ it('keeps a log playing when a file over it fails to import, and closes it for a
   await screen.findByRole('heading', { name: 'Roll recovery' });
   expect(screen.getByRole('status').textContent).toBe('Replaying the recording…');
   expect(screen.queryByRole('slider', { name: 'Time' })).toBeNull();
+});
+
+it('replaces a single-axis file being viewed, so closing the log goes back to the live run', async () => {
+  render(<App />);
+  await screen.findByRole('button', { name: 'Run to end' });
+  fireEvent.change(screen.getByLabelText('Recording file'), { target: { files: [new File([JSON.stringify(axisRecording())], 'axis.json')] } });
+  await screen.findByText(/^Showing the recorded run/);
+  fireEvent.change(screen.getByLabelText('Recording file'), { target: { files: [logFile(withTruth)] } });
+  await screen.findByRole('heading', { name: 'flight.dlog' });
+
+  fireEvent.click(button('Close replay'));
+  expect(screen.getByRole('heading', { name: 'Square mission' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /^Close/ })).toBeNull();
 });

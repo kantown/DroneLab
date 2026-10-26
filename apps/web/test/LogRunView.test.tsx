@@ -2,21 +2,39 @@
 import { CORE_PLATFORM_NATIVE, CORE_PLATFORM_STM32, CORE_PLATFORM_UNKNOWN, LOG_SOURCE_FLIGHT, LOG_SOURCE_HIL, type LogStart } from '@dronelab/flight-wasm';
 import { defaultQuadParams } from '@dronelab/physics';
 import { readLog } from '@dronelab/telemetry';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { logRunOf, type LogRun } from '../src/logRun';
 import { LogRunView } from '../src/LogRunView';
-import { useLogPlayback } from '../src/useLogPlayback';
+import type { QuadChartsProps } from '../src/QuadCharts';
+import type { QuadViewProps } from '../src/QuadView';
+import { tickSamples } from '../src/tickView';
+import { useLogPlayback, type LogPlayback } from '../src/useLogPlayback';
 import { fakeFrames } from './frames';
-import { flightSamples, logStart, tickMessages, tickViews, writeLog } from './logs';
+import { flightSamples, logStart, tickMessages, tickViews, withoutTruth, writeLog } from './logs';
 
-vi.mock('../src/QuadView', () => ({ QuadView: () => null }));
+// What the page hands the charts and the 3D view.
+const seen = vi.hoisted(() => ({ charts: [] as QuadChartsProps[], quadViews: [] as QuadViewProps[] }));
+vi.mock('../src/QuadCharts', () => ({
+  QuadCharts: (props: QuadChartsProps) => {
+    seen.charts.push(props);
+    return null;
+  },
+}));
+vi.mock('../src/QuadView', () => ({
+  QuadView: (props: QuadViewProps) => {
+    seen.quadViews.push(props);
+    return null;
+  },
+}));
 vi.mock('../src/MapView', () => ({ MapView: () => <p>The map</p> }));
 
 const views = tickViews(flightSamples(80));
 
 beforeEach(() => {
+  seen.charts.length = 0;
+  seen.quadViews.length = 0;
   fakeFrames();
   vi.stubGlobal(
     'ResizeObserver',
@@ -38,9 +56,17 @@ function logRun(start: Partial<LogStart> = {}, { truth = true } = {}): LogRun {
   return logRunOf({ fileName: 'flight.dlog', model: read.model, report: read.report });
 }
 
-function Shown({ run }: { run: LogRun }) {
+function Shown({ run, onPlayback }: { run: LogRun; onPlayback?(playback: LogPlayback): void }) {
   const playback = useLogPlayback(run);
+  if (playback) onPlayback?.(playback);
   return playback && <LogRunView playback={playback} vehicle={defaultQuadParams} hoverS={null} onHover={() => {}} />;
+}
+
+// The log shown and run to its end.
+function shownToEnd(run: LogRun) {
+  let playback: LogPlayback | undefined;
+  render(<Shown run={run} onPlayback={(p) => (playback = p)} />);
+  act(() => playback!.runToEnd());
 }
 
 function facts(run: LogRun): Record<string, string> {
@@ -63,12 +89,12 @@ it('says what the log’s header says of the run beside the views', () => {
 });
 
 it('says which of the header’s ids it does not know, and where a log without truth is from', () => {
-  const run = logRun({ coreId: 0, sourceId: 0, scenarioHash: 0, sessionId: 0x0000abcd, platform: CORE_PLATFORM_STM32, source: LOG_SOURCE_FLIGHT }, { truth: false });
+  const run = logRun({ coreId: 0, sourceId: 0, scenarioHash: 0, sessionId: 0, platform: CORE_PLATFORM_STM32, source: LOG_SOURCE_FLIGHT }, { truth: false });
   expect(facts(run)).toMatchObject({
     From: 'a flight',
     Core: 'unknown on STM32',
     'Core sources': 'unknown',
-    Session: '0000abcd',
+    Session: '00000000',
     Scenario: 'none',
     Truth: 'none: the views show the estimate',
   });
@@ -93,4 +119,28 @@ it('opens on the 3D view of a log without an origin, and says why there is no ma
   expect(screen.getByRole('tab', { name: '3D' }).getAttribute('aria-selected')).toBe('true');
   expect(screen.getByText('This log has no location, so there is no map: its header sets no origin.')).toBeTruthy();
   expect(screen.queryByText('The map')).toBeNull();
+});
+
+it('hands the charts the samples with nothing for truth the log lacks, and what it lacks', () => {
+  shownToEnd(logRun({}, { truth: false }));
+  expect(seen.charts.at(-1)?.samples).toEqual(views.map((view) => tickSamples(withoutTruth(view), { startUs: 0 }).chart));
+  expect(seen.charts.at(-1)?.lacks).toEqual({ truth: true, imuParams: true });
+  cleanup();
+
+  shownToEnd(logRun());
+  expect(seen.charts.at(-1)?.samples).toEqual(views.map((view) => tickSamples(view, { startUs: 0 }).chart));
+  expect(seen.charts.at(-1)?.lacks).toEqual({ truth: false, imuParams: true });
+});
+
+it('hands the 3D view the run’s navigation where it has an origin, and none without one', async () => {
+  const run = logRun();
+  render(<Shown run={run} />);
+  await waitFor(() => expect(seen.quadViews.length).toBeGreaterThan(0));
+  expect(seen.quadViews.at(-1)?.navigation).toEqual({ events: run.events, origin: run.origin, target: run.target, mission: run.mission });
+  cleanup();
+  seen.quadViews.length = 0;
+
+  render(<Shown run={logRun({ flags: 0 })} />);
+  await waitFor(() => expect(seen.quadViews.length).toBeGreaterThan(0));
+  expect(seen.quadViews.at(-1)?.navigation).toBeUndefined();
 });

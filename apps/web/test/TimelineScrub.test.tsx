@@ -32,6 +32,7 @@ it('shows the playhead’s time on a scrubber over the whole log', () => {
   expect(range()).toMatchObject({ min: '0', max: '10', step: '0.002', value: '1.234' });
   expect(range().getAttribute('aria-valuetext')).toBe('1.234 s');
   expect(screen.getByText(/^t = /).textContent).toBe('t = 1.234 s / 10 s');
+  expect(screen.getByRole('group', { name: 'Timeline' }).className).toBe('timeline timeline-scrubbed');
 });
 
 it('seeks to where the scrubber is moved', () => {

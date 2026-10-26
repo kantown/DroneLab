@@ -7,8 +7,10 @@ import {
   MARKER_KIND_RELEASE,
   MESSAGE_TYPE_ARM,
   MESSAGE_TYPE_DISARM,
+  MESSAGE_TYPE_FLIGHT_OUTPUT,
   MESSAGE_TYPE_MARKER,
   MESSAGE_TYPE_MISSION_LOAD,
+  MESSAGE_TYPE_SIM_TRUTH,
   type MarkerKind,
   type Waypoint,
 } from '@dronelab/flight-wasm';
@@ -41,9 +43,9 @@ function entries({ truth = true } = {}): LogEntry[] {
   const inserts: [number, LogEntry[]][] = [
     [0, [missionLoad(0, [waypoint(1), waypoint(2)], 0)]],
     [20, [marker(20, MARKER_KIND_RELEASE)]],
-    [30, [marker(30, MARKER_KIND_KICK, 0.5), { reserved: MESSAGE_TYPE_ARM, timeUs: START_US + 30 * 2000 }]],
+    [30, [marker(30, MARKER_KIND_KICK, 0.5), { raw: MESSAGE_TYPE_ARM, timeUs: START_US + 30 * 2000 }]],
     [50, [missionLoad(50, [waypoint(3)], 0), marker(50, MARKER_KIND_IMU), marker(50, MARKER_KIND_GPS)]],
-    [70, [marker(70, MARKER_KIND_BARO), marker(70, MARKER_KIND_MAG), { reserved: MESSAGE_TYPE_DISARM, timeUs: START_US + 70 * 2000 }]],
+    [70, [marker(70, MARKER_KIND_BARO), marker(70, MARKER_KIND_MAG), { raw: MESSAGE_TYPE_DISARM, timeUs: START_US + 70 * 2000 }]],
   ];
   for (const [tick, list] of inserts.reverse()) ticks.splice(at(tick), 0, ...list);
   return ticks;
@@ -78,6 +80,9 @@ describe('logRunOf', () => {
   it('says whether the log has truth', () => {
     expect(run.truth).toBe(true);
     expect(logRunOf(imported(writeLog(entries({ truth: false })))).truth).toBe(false);
+    // Of the wrong length, so the reader drops it.
+    const dropped: LogEntry = { raw: MESSAGE_TYPE_SIM_TRUTH, timeUs: START_US };
+    expect(logRunOf(imported(writeLog([dropped, ...entries({ truth: false })]))).truth).toBe(false);
   });
 
   it('takes the first target and mission as the run’s, and the later ones and the kicks as its events', () => {
@@ -115,6 +120,13 @@ describe('logRunOf', () => {
     expect(run.initial).toEqual({ positionM: views[0]!.truth!.positionM, attitude: views[0]!.truth!.attitude });
     const truthless = logRunOf(imported(writeLog(entries({ truth: false }))));
     expect(truthless.initial).toEqual({ positionM: views[0]!.output!.positionM, attitude: views[0]!.output!.attitude });
+  });
+
+  it('starts the 3D view level at the origin when the first tick has neither truth nor estimate', () => {
+    const estimateOrTruth = (type: number) => type === MESSAGE_TYPE_FLIGHT_OUTPUT || type === MESSAGE_TYPE_SIM_TRUTH;
+    const bare = logRunOf(imported(writeLog(entries().filter((entry) => !('message' in entry && entry.timeUs === START_US && estimateOrTruth(entry.message.type))))));
+    expect(bare.model.tick(0).sensors).toBeDefined();
+    expect(bare.initial).toEqual({ positionM: { x: 0, y: 0, z: 0 }, attitude: { w: 1, x: 0, y: 0, z: 0 } });
   });
 
   it('starts a log with no tick, target or mission level at the origin, with nothing to fly', () => {

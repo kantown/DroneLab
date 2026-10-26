@@ -116,7 +116,7 @@ export function useLogPlayback(run: LogRun | null): LogPlayback | null {
       if (!done) setWantPlay(!playing);
     },
     play() {
-      setWantPlay(true);
+      if (!done) setWantPlay(true);
     },
     step() {
       setWantPlay(false);
@@ -128,7 +128,6 @@ export function useLogPlayback(run: LogRun | null): LogPlayback | null {
       seekUs(transport.startUs);
     },
     runToEnd() {
-      setWantPlay(false);
       seekUs(transport.endUs);
     },
     seek: (timeS) => seekUs(transport.startUs + timeS * 1e6),

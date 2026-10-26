@@ -92,7 +92,8 @@ export function flightSamples(ticks: number): QuadSample[] {
 
 export const tickViews = (samples: readonly QuadSample[]) => samples.map((sample, tick) => sampleTickView(sample, tick, DT_S));
 
-export type LogEntry = { message: Message; timeUs: number } | { reserved: number; timeUs: number };
+// A message as the encoders write it, or a frame of the type with no payload, as they never would.
+export type LogEntry = { message: Message; timeUs: number } | { raw: number; timeUs: number };
 
 // The calls a run of these ticks makes: the target when it changes, then each tick's input, output
 // and, unless left out, truth.
@@ -139,7 +140,7 @@ export function writeLog(entries: readonly LogEntry[], start = logStart()): Uint
   const all = [...header(entries[0]?.timeUs ?? 0), ...entries, ...header(entries.at(-1)?.timeUs ?? 0)];
   return concat(
     all.map((entry, sequence) =>
-      'reserved' in entry ? rawFrame(entry.reserved, sequence, entry.timeUs) : encodeFrame(entry.message.type, sequence, entry.timeUs, encodeMessage(entry.message)),
+      'raw' in entry ? rawFrame(entry.raw, sequence, entry.timeUs) : encodeFrame(entry.message.type, sequence, entry.timeUs, encodeMessage(entry.message)),
     ),
   );
 }
