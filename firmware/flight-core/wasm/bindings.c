@@ -5,6 +5,7 @@
 #include "contract_layout.h"
 #include "contract_schema.h"
 #include "flight_core/flight.h"
+#include "flight_core/frame.h"
 #include "flight_core/geo.h"
 
 /* One controller per module instance; instantiate the module again for a second. */
@@ -21,6 +22,13 @@ static const uint32_t values[] = {CONTRACT_VALUES};
 #define MESSAGE_ROW(type, size, item_size, max_items, reserved) type, size, item_size, max_items, reserved,
 static const uint32_t messages[] = {CONTRACT_MESSAGES(MESSAGE_ROW)};
 static const uint8_t schema[] = {CONTRACT_SCHEMA_BYTES};
+
+/* The C codec, for testing against the TS one: one parser, a payload in and a frame out. */
+static FrameParser parser;
+static uint8_t frame_payload[FRAME_MAX_PAYLOAD];
+static uint8_t frame_out[FRAME_PARSER_CAPACITY];
+/* kind, fault, bytes, type, sequence, timestamp in us, payload address, length. */
+static uint32_t frame_result[8];
 
 EMSCRIPTEN_KEEPALIVE const uint32_t *fc_layout(void) {
     return layout;
@@ -57,6 +65,72 @@ EMSCRIPTEN_KEEPALIVE uint32_t fc_schema_len(void) {
 
 EMSCRIPTEN_KEEPALIVE uint32_t fc_contract_hash(void) {
     return CONTRACT_HASH;
+}
+
+EMSCRIPTEN_KEEPALIVE uint32_t fc_core_id(void) {
+    return FLIGHT_CORE_ID;
+}
+
+EMSCRIPTEN_KEEPALIVE uint32_t fc_source_id(void) {
+    return FLIGHT_CORE_SOURCE_ID;
+}
+
+EMSCRIPTEN_KEEPALIVE uint32_t fc_core_platform(void) {
+    return CORE_PLATFORM_WASM;
+}
+
+EMSCRIPTEN_KEEPALIVE uint8_t *fc_frame_payload(void) {
+    return frame_payload;
+}
+
+EMSCRIPTEN_KEEPALIVE const uint8_t *fc_frame_out(void) {
+    return frame_out;
+}
+
+/* The first `length` bytes of fc_frame_payload() framed into fc_frame_out(): the bytes written, or 0.
+   A length over the payload buffer is refused before it is read. */
+EMSCRIPTEN_KEEPALIVE uint32_t fc_frame_encode(uint32_t type, uint32_t sequence, uint32_t timestamp_us, uint32_t length) {
+    return (uint32_t)frame_encode(frame_out, sizeof frame_out, type, sequence, timestamp_us, frame_payload, length);
+}
+
+EMSCRIPTEN_KEEPALIVE uint32_t fc_frame_check_message(uint32_t type, uint32_t length) {
+    return (uint32_t)frame_check_message(type, length);
+}
+
+EMSCRIPTEN_KEEPALIVE void fc_frame_parser_init(void) {
+    frame_parser_init(&parser);
+}
+
+EMSCRIPTEN_KEEPALIVE uint32_t fc_frame_parser_push(uint32_t byte) {
+    return frame_parser_push(&parser, (uint8_t)byte);
+}
+
+EMSCRIPTEN_KEEPALIVE void fc_frame_parser_finish(void) {
+    frame_parser_finish(&parser);
+}
+
+/* 0 for nothing until more bytes come, otherwise 1 with the result in fc_frame_result(). */
+EMSCRIPTEN_KEEPALIVE uint32_t fc_frame_parser_next(void) {
+    FrameResult result = {0};
+    if (!frame_parser_next(&parser, &result)) return 0;
+    frame_result[0] = (uint32_t)result.kind;
+    frame_result[1] = (uint32_t)result.fault;
+    frame_result[2] = result.bytes;
+    frame_result[3] = result.frame.type;
+    frame_result[4] = result.frame.sequence;
+    frame_result[5] = result.frame.timestamp_us;
+    frame_result[6] = (uint32_t)(uintptr_t)result.frame.payload;
+    frame_result[7] = result.frame.length;
+    return 1;
+}
+
+EMSCRIPTEN_KEEPALIVE const uint32_t *fc_frame_result(void) {
+    return frame_result;
+}
+
+/* The six counters, in the order of FrameCounters. */
+EMSCRIPTEN_KEEPALIVE const FrameCounters *fc_frame_counters(void) {
+    return &parser.counters;
 }
 
 EMSCRIPTEN_KEEPALIVE SensorFrame *fc_sensors(void) {

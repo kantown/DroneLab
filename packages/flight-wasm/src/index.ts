@@ -1,5 +1,6 @@
 import {
   FLIGHT_MISSION_CAPACITY,
+  FRAME_MAX_PAYLOAD,
   readFlightOutput,
   readVec3,
   readWaypoint,
@@ -11,6 +12,10 @@ import {
   type ControlTarget,
   type FlightOutput,
   type FlightParams,
+  type FrameFault,
+  type MessageVerdict,
+  type ParseResult,
+  type ParserCounters,
   type SensorFrame,
   type Vec3,
   type Waypoint,
@@ -37,6 +42,19 @@ interface Exports {
   fc_schema(): number;
   fc_schema_len(): number;
   fc_contract_hash(): number;
+  fc_core_id(): number;
+  fc_source_id(): number;
+  fc_core_platform(): number;
+  fc_frame_payload(): number;
+  fc_frame_out(): number;
+  fc_frame_encode(type: number, sequence: number, timestampUs: number, length: number): number;
+  fc_frame_check_message(type: number, length: number): number;
+  fc_frame_parser_init(): void;
+  fc_frame_parser_push(byte: number): number;
+  fc_frame_parser_finish(): void;
+  fc_frame_parser_next(): number;
+  fc_frame_result(): number;
+  fc_frame_counters(): number;
   fc_sensors(): number;
   fc_params(): number;
   fc_target(): number;
@@ -69,12 +87,22 @@ export interface FlightCore {
   // The contract description's bytes as the core holds them, and their hash.
   schema(): Uint8Array;
   contractHash(): number;
+  // What a log names this core by (docs/milestones/m5.md, Core identity): the sources with the
+  // build, the sources alone, and a CorePlatform value.
+  readonly coreId: number;
+  readonly sourceId: number;
+  readonly platform: number;
 }
 
-export async function createFlightCore(wasm: ArrayBuffer | ArrayBufferView): Promise<FlightCore> {
+async function instantiate(wasm: ArrayBuffer | ArrayBufferView): Promise<Exports> {
   const { instance } = await wasmHost.instantiate(wasm);
   const ex = instance.exports as unknown as Exports;
   ex._initialize();
+  return ex;
+}
+
+export async function createFlightCore(wasm: ArrayBuffer | ArrayBufferView): Promise<FlightCore> {
+  const ex = await instantiate(wasm);
   // An i32 parameter or field would take any other number modulo 2^32, so a bad angle could pass as
   // a valid one.
   const checkBinaryAngle = (value: number, what: string) => {
@@ -150,6 +178,97 @@ export async function createFlightCore(wasm: ArrayBuffer | ArrayBufferView): Pro
 
     contractHash() {
       return ex.fc_contract_hash() >>> 0;
+    },
+
+    coreId: ex.fc_core_id() >>> 0,
+    sourceId: ex.fc_source_id() >>> 0,
+    platform: ex.fc_core_platform(),
+  };
+}
+
+// flight-core's C frame codec, run in its own module instance so it can be held against the TS one
+// in packages/protocol: the encoder, the message check and the parser, fed one byte at a time.
+export interface CoreFrameCodec {
+  // Null where the TS encoder throws.
+  encode(type: number, sequence: number, timestampUs: number, payload: Uint8Array): Uint8Array | null;
+  checkMessage(type: number, length: number): MessageVerdict;
+  // The module's one parser, emptied.
+  parser(): CoreFrameParser;
+}
+
+export interface CoreFrameParser {
+  // False, dropping the byte, after finish until drained, or while full.
+  push(byte: number): boolean;
+  finish(): void;
+  // A frame's payload is a copy.
+  next(): ParseResult | undefined;
+  counters(): ParserCounters;
+}
+
+// In the order of the C enums in flight_core/frame.h.
+const FAULTS: readonly FrameFault[] = ['noSync', 'badVersion', 'badLength', 'badCrc', 'incomplete'];
+const VERDICTS: readonly MessageVerdict[] = ['ok', 'wrongLength', 'unknown', 'reserved'];
+const RESULT_FRAME = 0;
+const RESULT_FAULT = 1;
+
+export async function createCoreFrameCodec(wasm: ArrayBuffer | ArrayBufferView): Promise<CoreFrameCodec> {
+  const ex = await instantiate(wasm);
+  const memory = new Uint8Array(ex.memory.buffer);
+  const view = new DataView(ex.memory.buffer);
+  const word = (ptr: number, i: number) => view.getUint32(ptr + 4 * i, true);
+  const [payloadPtr, outPtr, resultPtr, countersPtr] = [ex.fc_frame_payload(), ex.fc_frame_out(), ex.fc_frame_result(), ex.fc_frame_counters()];
+  const name = <T>(names: readonly T[], value: number): T => {
+    const found = names[value];
+    if (found === undefined) throw new Error(`the core gave ${value}, which names nothing`);
+    return found;
+  };
+  return {
+    encode(type, sequence, timestampUs, payload) {
+      // Past the buffer the write would run over whatever the module keeps after it; C refuses the
+      // length unread.
+      if (payload.length <= FRAME_MAX_PAYLOAD) memory.set(payload, payloadPtr);
+      const written = ex.fc_frame_encode(type, sequence, timestampUs, payload.length);
+      return written === 0 ? null : memory.slice(outPtr, outPtr + written);
+    },
+
+    checkMessage(type, length) {
+      return name(VERDICTS, ex.fc_frame_check_message(type, length));
+    },
+
+    parser() {
+      ex.fc_frame_parser_init();
+      return {
+        push(byte) {
+          return ex.fc_frame_parser_push(byte) !== 0;
+        },
+
+        finish() {
+          ex.fc_frame_parser_finish();
+        },
+
+        next() {
+          if (ex.fc_frame_parser_next() === 0) return undefined;
+          const kind = word(resultPtr, 0);
+          if (kind === RESULT_FRAME) {
+            const payload = word(resultPtr, 6);
+            const frame = { type: word(resultPtr, 3), sequence: word(resultPtr, 4), timestampUs: word(resultPtr, 5), payload: memory.slice(payload, payload + word(resultPtr, 7)) };
+            return { kind: 'frame', frame };
+          }
+          if (kind === RESULT_FAULT) return { kind: 'fault', fault: name(FAULTS, word(resultPtr, 1)), skipped: word(resultPtr, 2) };
+          return { kind: 'truncated', bytes: word(resultPtr, 2) };
+        },
+
+        counters() {
+          return {
+            frames: word(countersPtr, 0),
+            skippedBytes: word(countersPtr, 1),
+            badVersion: word(countersPtr, 2),
+            badLength: word(countersPtr, 3),
+            badCrc: word(countersPtr, 4),
+            truncatedBytes: word(countersPtr, 5),
+          };
+        },
+      };
     },
   };
 }
