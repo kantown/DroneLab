@@ -1,0 +1,142 @@
+import { Map, Marker, setWorkerUrl, type GeoJSONSource, type StyleSpecification } from 'maplibre-gl';
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+import 'maplibre-gl/dist/maplibre-gl.css';
+
+import type { CreateMapSurface, LngLat, MapColors, MapOverlays, MapTheme } from './map';
+
+// Its own guess resolves next to the bundle, where Vite does not put it.
+setWorkerUrl(workerUrl);
+
+const styleUrl = ({ dark }: MapTheme) => `https://tiles.openfreemap.org/styles/${dark ? 'dark' : 'liberty'}`;
+
+type GeoJson = Parameters<GeoJSONSource['setData']>[0];
+
+const EMPTY: GeoJson = { type: 'FeatureCollection', features: [] };
+
+// A line needs two points.
+const line = (coordinates: LngLat[]): GeoJson =>
+  coordinates.length < 2 ? EMPTY : { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates } };
+const points = (coordinates: LngLat[]): GeoJson => ({ type: 'Feature', properties: {}, geometry: { type: 'MultiPoint', coordinates } });
+
+// Without tiles the overlays still draw, on the page's colour.
+const blankStyle = (colors: MapColors): StyleSpecification => ({
+  version: 8,
+  sources: {},
+  layers: [{ id: 'background', type: 'background', paint: { 'background-color': colors.page } }],
+});
+
+function marker(className: string, title: string, rotates = false) {
+  const element = document.createElement('div');
+  element.className = className;
+  element.title = title;
+  return new Marker({ element, rotationAlignment: rotates ? 'map' : 'auto' });
+}
+
+export const maplibreSurface: CreateMapSurface = (container, { bounds, theme, onError }) => {
+  let map: Map;
+  try {
+    map = new Map({
+      container,
+      style: styleUrl(theme),
+      bounds,
+      // A lone origin would otherwise zoom in as far as the map goes.
+      fitBoundsOptions: { padding: 48, maxZoom: 18 },
+      // The view shows the attribution itself, and follows its own container's size.
+      attributionControl: false,
+      trackResize: false,
+    });
+  } catch (e) {
+    // MapLibre's own message is a paragraph addressed to a visitor.
+    if (e instanceof Error && e.name === 'GPUInitializationError') throw new Error('WebGL 2 is not available', { cause: e });
+    throw e;
+  }
+
+  let colors = theme.colors;
+  let styled = false;
+  let latest: MapOverlays | null = null;
+  const vehicle = marker('map-vehicle', 'True position', true);
+  const estimate = marker('map-estimate', 'Estimate');
+  const home = marker('map-home', 'Home');
+  const target = marker('map-target', 'Target');
+  const waypoints: Marker[] = [];
+
+  const setLines = ({ track, route, fixes }: MapOverlays) => {
+    map.getSource<GeoJSONSource>('track')?.setData(line(track));
+    map.getSource<GeoJSONSource>('route')?.setData(line(route));
+    map.getSource<GeoJSONSource>('fixes')?.setData(points(fixes));
+  };
+
+  map.on('style.load', () => {
+    styled = true;
+    // Bottom to top: the fixes scatter about the track and would hide it.
+    for (const id of ['route', 'fixes', 'track']) map.addSource(id, { type: 'geojson', data: EMPTY });
+    map.addLayer({ id: 'route', type: 'line', source: 'route', paint: { 'line-color': colors.route, 'line-width': 2, 'line-dasharray': [2, 2] } });
+    map.addLayer({
+      id: 'fixes',
+      type: 'circle',
+      source: 'fixes',
+      paint: { 'circle-radius': 2.5, 'circle-color': colors.fix, 'circle-stroke-color': colors.surface, 'circle-stroke-width': 1 },
+    });
+    map.addLayer({
+      id: 'track',
+      type: 'line',
+      source: 'track',
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': colors.truth, 'line-width': 2 },
+    });
+    if (latest) setLines(latest);
+  });
+  map.on('error', ({ error }) => {
+    onError(error.message);
+    // A style that never loaded draws nothing, overlays included.
+    if (!styled) map.setStyle(blankStyle(colors), { diff: false });
+  });
+
+  // Added once, not every draw: adding again takes the element out and back in, which ends a drag.
+  const onMap = new Set<Marker>();
+  const place = (m: Marker, at: LngLat | null) => {
+    if (!at) {
+      m.remove();
+      onMap.delete(m);
+      return;
+    }
+    m.setLngLat(at);
+    if (!onMap.has(m)) {
+      m.addTo(map);
+      onMap.add(m);
+    }
+  };
+
+  return {
+    draw(overlays) {
+      latest = overlays;
+      // Until the style loads there are no sources, and the load sets them from the latest.
+      setLines(overlays);
+      place(vehicle.setRotation(overlays.vehicle.headingDeg), overlays.vehicle.at);
+      place(estimate, overlays.estimate);
+      place(home, overlays.home);
+      place(target, overlays.target);
+      overlays.waypoints.forEach((w, i) => {
+        const m = (waypoints[i] ??= marker('map-waypoint', ''));
+        const element = m.getElement();
+        element.textContent = String(i + 1);
+        element.title = `Waypoint ${i + 1}, ${w.altitudeM.toFixed(1)} m above home${w.next ? ', flown next' : ''}`;
+        element.classList.toggle('next', w.next);
+        place(m, w.at);
+      });
+      for (const m of waypoints.splice(overlays.waypoints.length)) place(m, null);
+    },
+    resize() {
+      map.resize();
+    },
+    restyle(next: MapTheme) {
+      colors = next.colors;
+      styled = false;
+      map.setStyle(styleUrl(next), { diff: false });
+    },
+    dispose() {
+      for (const m of [vehicle, estimate, home, target, ...waypoints]) m.remove();
+      map.remove();
+    },
+  };
+};

@@ -31,8 +31,9 @@ import { ViewBoundary } from './ViewBoundary';
 
 const DEG = 180 / Math.PI;
 
-// three.js is most of the bundle; split off, the run and its charts do not wait for it.
+// three.js and MapLibre are most of the bundle; split off, the run and its charts do not wait for them.
 const QuadView = lazy(() => import('./QuadView').then((module) => ({ default: module.QuadView })));
+const MapView = lazy(() => import('./MapView').then((module) => ({ default: module.MapView })));
 
 async function loadFlightCore(): Promise<FlightCore> {
   const response = await fetch(wasmUrl);
@@ -132,7 +133,7 @@ export function App({ scenario: initialScenario = quadRollRecovery }: { scenario
                 hoverThrottle={hoverCommand(scenario.vehicle)}
                 replaying={replay !== null}
               />
-              <ViewBoundary>
+              <ViewBoundary name="3D view">
                 <Suspense fallback={<p className="subtitle">Loading the 3D view…</p>}>
                   <QuadView
                     samples={live.samples}
@@ -143,6 +144,24 @@ export function App({ scenario: initialScenario = quadRollRecovery }: { scenario
                   />
                 </Suspense>
               </ViewBoundary>
+              {scenario.origin ? (
+                <ViewBoundary name="map">
+                  <Suspense fallback={<p className="subtitle">Loading the map…</p>}>
+                    <MapView
+                      samples={live.samples}
+                      events={live.events}
+                      hoverS={hoverS}
+                      controlDtS={scenario.controlDtS}
+                      origin={scenario.origin}
+                      initial={scenario.initial}
+                      target={scenario.target}
+                      mission={scenario.mission}
+                    />
+                  </Suspense>
+                </ViewBoundary>
+              ) : (
+                <p className="subtitle">This run has no location, so there is no map: its scenario sets no origin.</p>
+              )}
               <QuadCharts
                 samples={live.samples}
                 events={live.events}

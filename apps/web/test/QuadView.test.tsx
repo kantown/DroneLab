@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { BufferGeometry, Material, type Camera, type Object3D, PerspectiveCamera, type Scene } from 'three';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { headingDeg, QuadView, viewHeight, type CreateRenderer, type QuadViewProps, type SceneRenderer } from '../src/QuadView';
+import { QuadView, viewHeight, type CreateRenderer, type QuadViewProps, type SceneRenderer } from '../src/QuadView';
 import { sceneVector } from '../src/scene';
 import { about, quadSample } from './quad-samples';
 
@@ -289,10 +289,4 @@ it('lists the position every 0.1 s in NED, in metres', () => {
   const rows = [...container.querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent));
   expect(rows).toHaveLength(6);
   expect(rows[1]).toEqual(['0.1', '0.00', '+0.40', '-1.20']);
-});
-
-it('reads the heading clockwise from north, from 0 to 359', () => {
-  expect(headingDeg({ positionM: { x: 0, y: 0, z: 0 }, attitude: about('z', -90) })).toBe(270);
-  expect(headingDeg({ positionM: { x: 0, y: 0, z: 0 }, attitude: about('z', -0.2) })).toBe(0);
-  expect(headingDeg({ positionM: { x: 0, y: 0, z: 0 }, attitude: about('z', 359.6) })).toBe(0);
 });
