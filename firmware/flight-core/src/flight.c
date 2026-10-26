@@ -230,20 +230,20 @@ FlightOutput flight_update(FlightState *state, const FlightParams *params, const
         .has_acceleration = state->position.acceleration_valid,
     };
     EstimatorStatus status = estimator_update(&state->attitude, &params->attitude, &input, dt);
-    /* A frame the attitude estimator rejects carries nothing the position estimate could use. */
-    if (status != ESTIMATOR_REJECTED) {
-        PositionInput position = {
-            .attitude = state->attitude.attitude,
-            .aligned = state->attitude.aligned,
-            .window_empty = state->attitude.window_count == 0,
-            .accel_m_s2 = sensors->accel_m_s2,
-            .pressure_pa = sensors->pressure_pa,
-            .pressure_fresh = (sensors->fresh & SENSOR_FRESH_BARO) != 0,
-            .gps = sensors->gps,
-            .gps_fresh = (sensors->fresh & SENSOR_FRESH_GPS) != 0,
-        };
-        position_update(&state->position, &params->position, &position, dt);
-    }
+    /* A frame the attitude estimator rejects still passes its time, so the position timeouts and the
+       interval between fixes keep to it. */
+    PositionInput position = {
+        .attitude = state->attitude.attitude,
+        .aligned = state->attitude.aligned,
+        .window_empty = state->attitude.window_count == 0,
+        .accel_m_s2 = sensors->accel_m_s2,
+        .pressure_pa = sensors->pressure_pa,
+        .pressure_fresh = (sensors->fresh & SENSOR_FRESH_BARO) != 0,
+        .gps = sensors->gps,
+        .gps_fresh = (sensors->fresh & SENSOR_FRESH_GPS) != 0,
+        .rejected = status == ESTIMATOR_REJECTED,
+    };
+    position_update(&state->position, &params->position, &position, dt);
     out.attitude = state->attitude.attitude;
     out.gyro_bias_rad_s = state->attitude.gyro_bias_rad_s;
     const PositionEstimate *estimate = &state->position.estimate;

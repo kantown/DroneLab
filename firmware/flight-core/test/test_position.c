@@ -587,6 +587,27 @@ static void test_the_acceleration_is_absent_after_the_gps_timeout_and_back_from_
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, 1.0f / (51.0f * DT), state.acceleration_m_s2.x);
 }
 
+/* The first fix after the timeout comes on the very tick it runs out. */
+static void test_a_fix_on_the_tick_the_timeout_runs_out_drops_the_acceleration_until_the_second_after_it(void) {
+    give_fix(0, 0, vec(0.0f, 0.0f, 0.0f));
+    step();
+    steps(50);
+    give_fix(0, 0, vec(1.0f, 0.0f, 0.0f));
+    step();
+    steps(127);
+    TEST_ASSERT_TRUE(state.acceleration_valid);
+    give_fix(0, 0, vec(5.0f, 0.0f, 0.0f));
+    step();
+    TEST_ASSERT_TRUE(state.estimate.horizontal_valid);
+    TEST_ASSERT_EQUAL_FLOAT(5.0f, state.estimate.velocity_m_s.x);
+    TEST_ASSERT_FALSE(state.acceleration_valid);
+    steps(50);
+    give_fix(0, 0, vec(5.0f, 0.0f, 0.0f));
+    step();
+    TEST_ASSERT_TRUE(state.acceleration_valid);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, state.acceleration_m_s2.x);
+}
+
 /* The velocity change overflows, and the fix still counts. */
 static void test_a_velocity_change_that_overflows_leaves_the_acceleration_as_it_was(void) {
     give_fix(0, 0, vec(-3e38f, 0.0f, 0.0f));
@@ -758,6 +779,10 @@ static void test_a_step_that_would_not_be_finite_leaves_the_axis_as_it_was(void)
     step();
     TEST_ASSERT_EQUAL_FLOAT(3.4028e38f, state.estimate.position_m.x);
     TEST_ASSERT_EQUAL_FLOAT(1e37f, state.estimate.velocity_m_s.x);
+    input.rejected = true;
+    step();
+    TEST_ASSERT_EQUAL_FLOAT(3.4028e38f, state.estimate.position_m.x);
+    input.rejected = false;
 
     /* Corrected 1e32 m off at tau = 2 dt, only the correction would: by (1 / 2 dt)^3 e dt. */
     setUp();
@@ -769,6 +794,88 @@ static void test_a_step_that_would_not_be_finite_leaves_the_axis_as_it_was(void)
     TEST_ASSERT_TRUE(state.estimate.horizontal_valid);
     TEST_ASSERT_EQUAL_FLOAT(-1e32f, state.estimate.position_m.x);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, state.correction_m_s2.x);
+}
+
+static void test_a_rejected_tick_runs_the_timeouts_and_carries_the_estimate_on_at_its_velocity(void) {
+    input.aligned = false;
+    input.rejected = true;
+    give_pressure(0.0f);
+    step();
+    TEST_ASSERT_EQUAL_UINT32(0u, state.window_count);
+    TEST_ASSERT_FALSE(state.has_pressure);
+
+    setUp();
+    at_home();
+    rest(GPS_EVERY * 4, 0, 0.0f);
+    give_fix(0, 0, vec(0.0f, 0.0f, 0.0f));
+    give_pressure(0.0f);
+    step();
+    state.estimate.velocity_m_s = vec(1.0f, -2.0f, 0.5f);
+    PositionState before = state;
+    input.rejected = true;
+    input.accel_m_s2 = vec(NAN, NAN, NAN);
+    for (int i = 1; i <= 128; i++) {
+        give_fix(900, 900, vec(3.0f, 0.0f, 0.0f));
+        give_pressure(30.0f);
+        step();
+        TEST_ASSERT_TRUE(state.estimate.vertical_valid == (i < 32));
+        TEST_ASSERT_TRUE(state.estimate.horizontal_valid == (i < 128));
+    }
+    float t = 128.0f * DT;
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, before.estimate.position_m.x + t, state.estimate.position_m.x);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, before.estimate.position_m.y - 2.0f * t, state.estimate.position_m.y);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, before.estimate.position_m.z + 0.5f * t, state.estimate.position_m.z);
+    TEST_ASSERT_EQUAL_MEMORY(&before.estimate.velocity_m_s, &state.estimate.velocity_m_s, sizeof(Vec3));
+    TEST_ASSERT_EQUAL_MEMORY(&before.correction_m_s2, &state.correction_m_s2, sizeof(Vec3));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, state.fix_velocity_m_s.x);
+    TEST_ASSERT_EQUAL_FLOAT(before.baro_altitude_m, state.baro_altitude_m);
+    TEST_ASSERT_FALSE(state.acceleration_valid);
+}
+
+/* The interval to the next fix runs over the rejected ticks too. */
+static void test_rejected_ticks_count_in_the_interval_between_fixes(void) {
+    give_fix(0, 0, vec(0.0f, 0.0f, 0.0f));
+    step();
+    input.rejected = true;
+    steps(40);
+    input.rejected = false;
+    steps(10);
+    give_fix(0, 0, vec(1.0f, 0.0f, 0.0f));
+    step();
+    TEST_ASSERT_TRUE(state.acceleration_valid);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 1.0f / (51.0f * DT), state.acceleration_m_s2.x);
+}
+
+static void test_a_dt_that_is_not_positive_and_finite_does_nothing(void) {
+    const float dts[] = {0.0f, -DT, NAN, INFINITY};
+    at_home();
+    rest(100, 0, 0.0f);
+    state.estimate.velocity_m_s = vec(1.0f, 1.0f, 1.0f);
+    params.gps_timeout_s = 0.0f;
+    for (int i = 0; i < 4; i++) {
+        PositionState before = state;
+        give_fix(300, 0, vec(1.0f, 0.0f, 0.0f));
+        give_pressure(5.0f);
+        position_update(&state, &params, &input, dts[i]);
+        TEST_ASSERT_EQUAL_MEMORY(&before, &state, sizeof before);
+    }
+}
+
+/* Far enough above a reference near 0 Pa, the altitude overflows. */
+static void test_a_pressure_whose_altitude_overflows_is_ignored(void) {
+    input.pressure_fresh = true;
+    input.pressure_pa = 0.5f;
+    step();
+    TEST_ASSERT_TRUE(state.has_reference);
+    for (int late = 0; late < 2; late++) {
+        steps(late ? 40 : 5);
+        input.pressure_fresh = true;
+        input.pressure_pa = 3e38f;
+        step();
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, state.estimate.position_m.z);
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, state.baro_altitude_m);
+    }
+    TEST_ASSERT_FALSE(state.estimate.vertical_valid);
 }
 
 static void test_reset_clears_everything(void) {
@@ -802,6 +909,7 @@ int main(void) {
     RUN_TEST(test_the_acceleration_follows_the_velocity_change_between_fixes_through_its_low_pass);
     RUN_TEST(test_a_cutoff_that_is_not_positive_leaves_the_acceleration_unfiltered);
     RUN_TEST(test_the_acceleration_is_absent_after_the_gps_timeout_and_back_from_the_second_fix_after_it);
+    RUN_TEST(test_a_fix_on_the_tick_the_timeout_runs_out_drops_the_acceleration_until_the_second_after_it);
     RUN_TEST(test_a_velocity_change_that_overflows_leaves_the_acceleration_as_it_was);
     RUN_TEST(test_before_alignment_nothing_but_the_window_is_taken);
     RUN_TEST(test_the_accelerometer_is_rotated_into_world_ned);
@@ -810,6 +918,10 @@ int main(void) {
     RUN_TEST(test_a_window_dropped_by_turning_the_barometer_off_is_not_the_reference);
     RUN_TEST(test_a_tau_under_two_ticks_is_taken_as_two_ticks);
     RUN_TEST(test_a_step_that_would_not_be_finite_leaves_the_axis_as_it_was);
+    RUN_TEST(test_a_rejected_tick_runs_the_timeouts_and_carries_the_estimate_on_at_its_velocity);
+    RUN_TEST(test_rejected_ticks_count_in_the_interval_between_fixes);
+    RUN_TEST(test_a_dt_that_is_not_positive_and_finite_does_nothing);
+    RUN_TEST(test_a_pressure_whose_altitude_overflows_is_ignored);
     RUN_TEST(test_reset_clears_everything);
     return UNITY_END();
 }

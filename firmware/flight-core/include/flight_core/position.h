@@ -65,6 +65,8 @@ typedef struct {
     bool pressure_fresh;
     GpsFix gps;
     bool gps_fresh;
+    /* The attitude estimator refused the frame: time passes, and nothing in the frame is read. */
+    bool rejected;
 } PositionInput;
 
 /* No home, no reference and nothing valid, the acceleration included. */
@@ -72,8 +74,9 @@ void position_reset(PositionState *state);
 
 /* One tick of the third-order complementary filter per world axis, from the accelerometer, the GPS
    on north and east and the barometer on down. A side whose tau or timeout is not positive and finite
-   is off: it sets nothing, and turning it off withdraws its validity. dt is positive and finite and
-   the accelerometer finite, as the attitude estimator takes them. */
+   is off: it sets nothing, and turning it off withdraws its validity. A rejected tick runs the
+   timeouts and carries the estimate on at its velocity; a dt that is not positive and finite does
+   nothing. The accelerometer is finite unless the tick was rejected. */
 void position_update(PositionState *state, const PositionParams *params, const PositionInput *input, float dt);
 
 #endif

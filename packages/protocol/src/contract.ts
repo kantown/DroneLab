@@ -112,7 +112,7 @@ export interface EstimatorParams {
   compensatedKp: number;
 }
 
-// Third-order complementary filter per world axis, driven by the accelerometer rotated into world NED: gains 3/tau, 3/tau^2 and 1/tau^3 put its error poles at -1/tau. It starts at alignment. A side whose tau or timeout is not positive and finite is off and sets nothing; turning it off withdraws its validity, and on again its next reading resets it. A tau under 2 dt is taken as 2 dt, where the filter is still stable.
+// Third-order complementary filter per world axis, driven by the accelerometer rotated into world NED: gains 3/tau, 3/tau^2 and 1/tau^3 put its error poles at -1/tau. It starts at alignment. A side whose tau or timeout is not positive and finite is off and sets nothing; turning it off withdraws its validity, and on again its next reading resets it. A tau under 2 dt is taken as 2 dt, where the filter is still stable. A frame the attitude estimator rejects still passes its time: the timeouts run, the estimate carries on at its velocity, and nothing in the frame is read.
 export interface PositionParams {
   // North and east, corrected by GPS, from home: the first good fix after alignment.
   horizontalTauS: number;

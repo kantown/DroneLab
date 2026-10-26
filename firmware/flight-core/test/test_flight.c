@@ -1218,15 +1218,51 @@ static void test_position_flies_on_the_estimate_the_core_makes(void) {
     TEST_ASSERT_TRUE(out.velocity_setpoint_m_s.x > 1.0f);
 }
 
-static void test_a_frame_the_estimator_rejects_leaves_the_position_estimate_untouched(void) {
+/* A gyro reading that is not finite, which the attitude estimator rejects, with a fix and a pressure. */
+static SensorFrame rejected_frame(void) {
+    return with_fix(with_pressure(level_frame(vec(NAN, 0.0f, 0.0f)), 97000.0f), 900, vec(1.0f, 0.0f, 0.0f));
+}
+
+static void test_a_frame_the_estimator_rejects_carries_the_estimate_on_at_its_velocity_and_reads_nothing(void) {
     with_position();
     SensorFrame level = level_frame(vec(0.0f, 0.0f, 0.0f));
     tick(with_fix(with_pressure(level, 98000.0f), 0, vec(0.0f, 0.0f, 0.0f)), hover);
     tick(level, hover);
+    state.position.estimate.velocity_m_s = vec(1.0f, -2.0f, 0.5f);
     PositionState before = state.position;
-    SensorFrame bad = with_fix(with_pressure(level_frame(vec(NAN, 0.0f, 0.0f)), 97000.0f), 900, vec(1.0f, 0.0f, 0.0f));
-    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, tick(bad, hover).flags);
-    TEST_ASSERT_EQUAL_MEMORY(&before, &state.position, sizeof before);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, tick(rejected_frame(), hover).flags);
+    const PositionState *after = &state.position;
+    TEST_ASSERT_EQUAL_FLOAT(before.estimate.position_m.x + 1.0f * DT, after->estimate.position_m.x);
+    TEST_ASSERT_EQUAL_FLOAT(before.estimate.position_m.y - 2.0f * DT, after->estimate.position_m.y);
+    TEST_ASSERT_EQUAL_FLOAT(before.estimate.position_m.z + 0.5f * DT, after->estimate.position_m.z);
+    TEST_ASSERT_EQUAL_MEMORY(&before.estimate.velocity_m_s, &after->estimate.velocity_m_s, sizeof(Vec3));
+    TEST_ASSERT_EQUAL_MEMORY(&before.correction_m_s2, &after->correction_m_s2, sizeof(Vec3));
+    TEST_ASSERT_EQUAL_FLOAT(before.gps_age_s + DT, after->gps_age_s);
+    TEST_ASSERT_EQUAL_FLOAT(before.baro_age_s + DT, after->baro_age_s);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, after->fix_velocity_m_s.x);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, after->baro_altitude_m);
+}
+
+/* 40 rejected frames and 10 taken between two fixes: the interval is 50 ticks, not 10. */
+static void test_frames_the_estimator_rejects_count_in_the_interval_between_fixes(void) {
+    with_position();
+    SensorFrame level = level_frame(vec(0.0f, 0.0f, 0.0f));
+    tick(with_fix(level, 0, vec(0.0f, 0.0f, 0.0f)), hover);
+    for (int i = 0; i < 40; i++) tick(rejected_frame(), hover);
+    for (int i = 0; i < 9; i++) tick(level, hover);
+    tick(with_fix(level, 0, vec(0.5f, 0.0f, 0.0f)), hover);
+    TEST_ASSERT_TRUE(state.position.acceleration_valid);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 5.0f, state.position.acceleration_m_s2.x);
+}
+
+static void test_a_long_run_of_frames_the_estimator_rejects_sets_no_altitude_and_no_position(void) {
+    with_position();
+    tick(with_fix(with_pressure(level_frame(vec(0.0f, 0.0f, 0.0f)), 98000.0f), 0, vec(0.0f, 0.0f, 0.0f)), hover);
+    for (int i = 1; i <= 60; i++) {
+        uint32_t expected = FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING | (i >= 21 ? FLIGHT_FLAG_NO_ALTITUDE : 0u) |
+                            (i >= 51 ? FLIGHT_FLAG_NO_POSITION : 0u);
+        TEST_ASSERT_EQUAL_UINT32(expected, tick(rejected_frame(), hover).flags);
+    }
 }
 
 static void test_a_target_that_fails_safe_still_lets_the_position_estimate_take_the_frame(void) {
@@ -1495,7 +1531,9 @@ int main(void) {
     RUN_TEST(test_the_estimator_compensates_the_acceleration_the_position_estimate_holds);
     RUN_TEST(test_no_altitude_and_no_position_follow_the_reference_home_and_their_timeouts);
     RUN_TEST(test_position_flies_on_the_estimate_the_core_makes);
-    RUN_TEST(test_a_frame_the_estimator_rejects_leaves_the_position_estimate_untouched);
+    RUN_TEST(test_a_frame_the_estimator_rejects_carries_the_estimate_on_at_its_velocity_and_reads_nothing);
+    RUN_TEST(test_frames_the_estimator_rejects_count_in_the_interval_between_fixes);
+    RUN_TEST(test_a_long_run_of_frames_the_estimator_rejects_sets_no_altitude_and_no_position);
     RUN_TEST(test_a_target_that_fails_safe_still_lets_the_position_estimate_take_the_frame);
     RUN_TEST(test_the_reference_is_the_mean_pressure_of_the_window_that_aligned);
     RUN_TEST(test_the_position_estimate_takes_the_accelerometer_through_the_attitude_estimate);

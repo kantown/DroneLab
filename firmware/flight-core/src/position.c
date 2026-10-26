@@ -50,8 +50,8 @@ static float altitude_above(float pressure_pa, float reference_pa) {
    p, or 0 while it coasts. k1 = 3/tau, k2 = 3/tau^2 and k3 = 1/tau^3 put the error's three poles at
    -1/tau. The measurement is this tick's, so it corrects the prediction to this tick rather than the
    last tick's estimate, which would lead a moving quad by a tick. This discretisation is stable while
-   dt/tau is under about 0.55, so a tau under 2 dt is taken as 2 dt. A step whose result would not be
-   finite leaves the axis as it was. */
+   dt/tau is under about 0.528, where its spectral radius reaches 1 (0.84 at 0.5), so a tau under 2 dt
+   is taken as 2 dt. A step whose result would not be finite leaves the axis as it was. */
 static void filter_axis(float *p, float *v, float *b, float accel, float measured, bool corrected, float tau_s,
                         float dt) {
     float c = 1.0f / fmaxf(tau_s, 2.0f * dt);
@@ -66,6 +66,12 @@ static void filter_axis(float *p, float *v, float *b, float accel, float measure
     *p = next_p;
     *v = next_v;
     *b = next_b;
+}
+
+/* Without the accelerometer, the axis carries on at its velocity. */
+static void drift_axis(float *p, float v, float dt) {
+    float next_p = *p + v * dt;
+    if (isfinite(next_p)) *p = next_p;
 }
 
 void position_reset(PositionState *state) {
@@ -84,10 +90,9 @@ static void window_add(PositionState *state, float pressure_pa) {
 
 /* The GPS side: home, the fix the filter corrects towards, and the acceleration. True when this fix
    reset north and east to itself. */
-static bool take_fix(PositionState *state, const PositionParams *params, const PositionInput *input, float dt) {
+static bool take_fix(PositionState *state, const PositionParams *params, const GpsFix *fix, bool fresh, float dt) {
     PositionEstimate *estimate = &state->estimate;
-    const GpsFix *fix = &input->gps;
-    bool good = input->gps_fresh && geo_latitude_valid(fix->latitude_bam) && finite3(&fix->velocity_m_s);
+    bool good = fresh && geo_latitude_valid(fix->latitude_bam) && finite3(&fix->velocity_m_s);
     if (!good) {
         state->fix_north_m += state->fix_velocity_m_s.x * dt;
         state->fix_east_m += state->fix_velocity_m_s.y * dt;
@@ -117,6 +122,8 @@ static bool take_fix(PositionState *state, const PositionParams *params, const P
         estimate->position_m.y = ned.y;
         estimate->velocity_m_s.x = fix->velocity_m_s.x;
         estimate->velocity_m_s.y = fix->velocity_m_s.y;
+        /* Even on the tick the timeout runs out, so the next fix primes the low-pass afresh. */
+        state->acceleration_valid = false;
     }
     state->fix_north_m = ned.x;
     state->fix_east_m = ned.y;
@@ -137,6 +144,8 @@ static bool take_pressure(PositionState *state, const PositionParams *params, fl
         state->reference_pa = pressure_pa;
     } else {
         altitude = altitude_above(pressure_pa, state->reference_pa);
+        /* Far enough above a reference near 0 Pa it overflows, and the pressure is as good as none. */
+        if (!isfinite(altitude)) return false;
         reset = !(state->has_pressure && state->baro_age_s < params->baro_timeout_s);
     }
     /* The vertical velocity carries on: only the altitude jumps. */
@@ -148,6 +157,7 @@ static bool take_pressure(PositionState *state, const PositionParams *params, fl
 }
 
 void position_update(PositionState *state, const PositionParams *params, const PositionInput *input, float dt) {
+    if (!(dt > 0.0f) || !isfinite(dt)) return;
     PositionEstimate *estimate = &state->estimate;
     bool gps_on = side_on(params->horizontal_tau_s, params->gps_timeout_s);
     bool baro_on = side_on(params->vertical_tau_s, params->baro_timeout_s);
@@ -166,8 +176,10 @@ void position_update(PositionState *state, const PositionParams *params, const P
     state->gps_age_s += dt;
     state->baro_age_s += dt;
 
+    bool gps_fresh = input->gps_fresh && !input->rejected;
+    bool pressure_fresh = input->pressure_fresh && !input->rejected;
     if (!input->aligned) {
-        if (baro_on && input->pressure_fresh && good_pressure(input->pressure_pa)) {
+        if (baro_on && pressure_fresh && good_pressure(input->pressure_pa)) {
             window_add(state, input->pressure_pa);
             state->baro_age_s = 0.0f;
             state->has_pressure = true;
@@ -176,7 +188,6 @@ void position_update(PositionState *state, const PositionParams *params, const P
         return;
     }
 
-    bool pressure_fresh = input->pressure_fresh;
     if (!state->started) {
         state->started = true;
         if (baro_on && pressure_fresh && good_pressure(input->pressure_pa)) {
@@ -185,10 +196,11 @@ void position_update(PositionState *state, const PositionParams *params, const P
             state->has_pressure = true;
             pressure_fresh = false;
         }
+        /* A window without a pressure has no mean: 0/0 or x/0 is no good pressure either. Without a good
+           mean the first good pressure after it is the reference. A side that is off holds no window,
+           and down has stayed 0 without a reference. */
         float mean = state->window_first_pa + state->window_sum_pa / (float)state->window_count;
-        /* Without a good mean the first good pressure after it is the reference. A side that is off
-           holds no window, and down has stayed 0 without a reference. */
-        if (state->window_count > 0 && good_pressure(mean)) {
+        if (good_pressure(mean)) {
             state->has_reference = true;
             state->reference_pa = mean;
         }
@@ -198,25 +210,36 @@ void position_update(PositionState *state, const PositionParams *params, const P
     accel.z += STANDARD_GRAVITY_M_S2;
 
     if (gps_on) {
-        bool reset = take_fix(state, params, input, dt);
+        bool reset = take_fix(state, params, &input->gps, gps_fresh, dt);
         bool valid = state->has_fix && state->gps_age_s < params->gps_timeout_s;
         estimate->horizontal_valid = valid;
         if (!valid) state->acceleration_valid = false;
+        Vec3 *p = &estimate->position_m;
+        Vec3 *v = &estimate->velocity_m_s;
         if (estimate->has_home && !reset) {
-            float tau = params->horizontal_tau_s;
-            filter_axis(&estimate->position_m.x, &estimate->velocity_m_s.x, &state->correction_m_s2.x, accel.x,
-                        state->fix_north_m, valid, tau, dt);
-            filter_axis(&estimate->position_m.y, &estimate->velocity_m_s.y, &state->correction_m_s2.y, accel.y,
-                        state->fix_east_m, valid, tau, dt);
+            if (input->rejected) {
+                drift_axis(&p->x, v->x, dt);
+                drift_axis(&p->y, v->y, dt);
+            } else {
+                float tau = params->horizontal_tau_s;
+                filter_axis(&p->x, &v->x, &state->correction_m_s2.x, accel.x, state->fix_north_m, valid, tau, dt);
+                filter_axis(&p->y, &v->y, &state->correction_m_s2.y, accel.y, state->fix_east_m, valid, tau, dt);
+            }
         }
     }
     if (baro_on) {
         bool reset = take_pressure(state, params, input->pressure_pa, pressure_fresh);
         bool valid = state->has_reference && state->has_pressure && state->baro_age_s < params->baro_timeout_s;
         estimate->vertical_valid = valid;
+        Vec3 *p = &estimate->position_m;
+        Vec3 *v = &estimate->velocity_m_s;
         if (state->has_reference && !reset) {
-            filter_axis(&estimate->position_m.z, &estimate->velocity_m_s.z, &state->correction_m_s2.z, accel.z,
-                        -state->baro_altitude_m, valid, params->vertical_tau_s, dt);
+            if (input->rejected) {
+                drift_axis(&p->z, v->z, dt);
+            } else {
+                filter_axis(&p->z, &v->z, &state->correction_m_s2.z, accel.z, -state->baro_altitude_m, valid,
+                            params->vertical_tau_s, dt);
+            }
         }
     }
 }
