@@ -46,7 +46,7 @@ if(FLIGHT_CORE_TESTS)
     endif()
 
     enable_testing()
-    foreach(name pid flight estimator geo mission navigation)
+    foreach(name pid flight estimator geo mission navigation position)
         add_executable(test_${name} test/test_${name}.c)
         target_link_libraries(test_${name} PRIVATE flight_core unity)
         add_test(NAME ${name} COMMAND test_${name})

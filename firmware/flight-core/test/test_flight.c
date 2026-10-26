@@ -11,6 +11,8 @@
 /* 45 degrees north. */
 #define HOME_LAT (INT32_C(1) << 29)
 #define HOME_LON INT32_C(-123456789)
+/* The defaults leave the position estimate off, so outside the navigation tests nothing makes one. */
+#define NO_ESTIMATE (FLIGHT_FLAG_NO_ALTITUDE | FLIGHT_FLAG_NO_POSITION)
 
 static const FlightParams defaults = {
     .angle_kp = 4.0f,
@@ -308,20 +310,20 @@ static void test_until_aligned_every_motor_is_zero_even_on_failsafe(void) {
     params.attitude.align_samples = 3;
     FlightOutput out = still(hover);
     assert_motors(0.0f, 0.0f, 0.0f, 0.0f, out);
-    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_UNALIGNED | FLIGHT_FLAG_NO_HEADING, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_UNALIGNED | FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE, out.flags);
 
     out = still(target(NAN, 0.0f, 0.0f, 0.5f));
     assert_motors(0.0f, 0.0f, 0.0f, 0.0f, out);
-    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_UNALIGNED | FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_UNALIGNED | FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE, out.flags);
 
     out = still(hover);
-    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE, out.flags);
     assert_motors(0.5f, 0.5f, 0.5f, 0.5f, out);
 }
 
 static void test_level_and_still_runs_all_four_at_the_throttle(void) {
     FlightOutput out = still(hover);
-    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE, out.flags);
     assert_motors(0.5f, 0.5f, 0.5f, 0.5f, out);
 }
 
@@ -394,7 +396,7 @@ static void ramp_rate(void) {
    next one D again, through the filter started afresh. */
 static void assert_d_primes_afresh(void) {
     FlightOutput first = tick(level_frame(vec(0.3f, 0.3f, 0.3f)), hover);
-    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING, first.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE, first.flags);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, first.roll_rate_pid.d);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, first.pitch_rate_pid.d);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, first.yaw_rate_pid.d);
@@ -409,7 +411,7 @@ static void test_the_first_rate_loop_tick_after_alignment_gives_no_d(void) {
     params.attitude.align_gyro_spread_rad_s = 1.0f;
     tick(level_frame(vec(0.2f, 0.0f, 0.0f)), hover);
     FlightOutput aligned = tick(level_frame(vec(0.0f, 0.1f, 0.0f)), hover);
-    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING, aligned.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE, aligned.flags);
     TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.1f, aligned.gyro_bias_rad_s.x);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, aligned.roll_rate_pid.d);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, aligned.pitch_rate_pid.d);
@@ -430,8 +432,8 @@ static void test_the_first_rate_loop_tick_after_failsafe_gives_no_d(void) {
     align_level();
     ramp_rate();
     SensorFrame bad = level_frame(vec(NAN, 0.0f, 0.0f));
-    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, tick(bad, hover).flags);
-    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, tick(bad, hover).flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE, tick(bad, hover).flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE, tick(bad, hover).flags);
     assert_d_primes_afresh();
 }
 
@@ -455,7 +457,7 @@ static void test_a_dt_small_enough_to_overflow_the_derivative_primes_again(void)
     align_level();
     ramp_rate();
     FlightOutput out = tick_at(level_frame(vec(1.0f, 0.0f, 0.0f)), hover, 1e-40f);
-    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE, out.flags);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, out.roll_rate_pid.d);
     TEST_ASSERT_TRUE(isfinite(state.rate_derivative_rad_s2.x));
     FlightOutput next = tick(level_frame(vec(1.1f, 0.0f, 0.0f)), hover);
@@ -475,7 +477,7 @@ static void test_zero_throttle_stops_the_motors_skips_the_rate_loop_and_clears_i
     const float throttles[] = {0.0f, -0.5f};
     for (int i = 0; i < 2; i++) {
         FlightOutput off = tick(level_frame(vec(-0.5f, 0.5f, -0.5f)), target(0.3f, 0.3f, 1.0f, throttles[i]));
-        TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING, off.flags);
+        TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE, off.flags);
         assert_motors(0.0f, 0.0f, 0.0f, 0.0f, off);
         TEST_ASSERT_EQUAL_FLOAT(0.0f, off.roll_rate_pid.out);
         TEST_ASSERT_EQUAL_FLOAT(0.0f, off.rate_setpoint_rad_s.x);
@@ -493,12 +495,12 @@ static void test_failsafe_runs_all_four_at_the_target_throttle_and_leaves_the_pi
     wind_up();
     float i_term = state.roll_rate.i_term;
     FlightOutput out = tick(level_frame(vec(NAN, 0.0f, 0.0f)), target(0.0f, 0.0f, 0.0f, 0.6f));
-    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE, out.flags);
     assert_motors(0.6f, 0.6f, 0.6f, 0.6f, out);
     TEST_ASSERT_EQUAL_FLOAT(i_term, state.roll_rate.i_term);
 
     out = tick(level_frame(vec(0.0f, 0.0f, 0.0f)), target(NAN, 0.0f, 0.0f, 1.5f));
-    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE, out.flags);
     assert_motors(1.0f, 1.0f, 1.0f, 1.0f, out);
     TEST_ASSERT_EQUAL_FLOAT(i_term, state.roll_rate.i_term);
 
@@ -512,7 +514,7 @@ static void test_failsafe_with_a_throttle_that_is_not_finite_stops_the_motors(vo
     const float throttles[] = {NAN, INFINITY, -INFINITY};
     for (int i = 0; i < 3; i++) {
         FlightOutput out = still(target(0.0f, 0.0f, 0.0f, throttles[i]));
-        TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, out.flags);
+        TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE, out.flags);
         assert_motors(0.0f, 0.0f, 0.0f, 0.0f, out);
     }
 }
@@ -521,7 +523,7 @@ static void test_failsafe_at_zero_throttle_still_leaves_the_pids_untouched(void)
     wind_up();
     float i_term = state.roll_rate.i_term;
     FlightOutput out = tick(level_frame(vec(NAN, 0.0f, 0.0f)), target(0.0f, 0.0f, 0.0f, 0.0f));
-    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE, out.flags);
     assert_motors(0.0f, 0.0f, 0.0f, 0.0f, out);
     TEST_ASSERT_EQUAL_FLOAT(i_term, state.roll_rate.i_term);
 }
@@ -556,7 +558,7 @@ static void test_a_mode_the_core_does_not_fly_fails_safe(void) {
         wind_up();
         float i_term = state.roll_rate.i_term;
         FlightOutput out = tick(level_frame(vec(-0.5f, 0.0f, 0.0f)), in_mode(modes[i], hover));
-        TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, out.flags);
+        TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE, out.flags);
         TEST_ASSERT_EQUAL_FLOAT(i_term, state.roll_rate.i_term);
         TEST_ASSERT_EQUAL_FLOAT(0.0f, out.rate_setpoint_rad_s.x);
         flight_reset(&state);
@@ -567,7 +569,7 @@ static void test_a_failsafe_outside_angle_holds_the_last_collective_whatever_the
     align_level();
     still(target(0.0f, 0.0f, 0.0f, 0.6f));
     FlightOutput out = still(unflyable(1.0f));
-    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE, out.flags);
     assert_motors(0.6f, 0.6f, 0.6f, 0.6f, out);
     TEST_ASSERT_EQUAL_FLOAT(0.6f, out.collective);
     out = still(unflyable(0.2f));
@@ -583,7 +585,7 @@ static void test_a_failsafe_outside_angle_holds_the_last_collective_whatever_the
     for (int i = 0; i < 4; i++) {
         still(target(0.0f, 0.0f, 0.0f, 0.6f));
         out = still(unflyable(offs[i]));
-        TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, out.flags);
+        TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE, out.flags);
         assert_motors(0.0f, 0.0f, 0.0f, 0.0f, out);
         TEST_ASSERT_EQUAL_FLOAT(0.0f, out.collective);
         out = still(unflyable(1.0f));
@@ -736,7 +738,7 @@ static void test_without_altitude_altitude_mode_levels_at_the_hover_throttle(voi
     navigable();
     state.position.estimate.vertical_valid = false;
     FlightOutput out = still(in_mode(FLIGHT_MODE_ALTITUDE, target(30.0f * DEG, 0.0f, 0.0f, 1.0f)));
-    TEST_ASSERT_EQUAL_UINT32(0, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_ALTITUDE, out.flags);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, out.tilt_target_roll_rad);
     assert_motors(0.5f, 0.5f, 0.5f, 0.5f, out);
 }
@@ -1023,7 +1025,7 @@ static void test_without_position_mission_holds_level_with_altitude_and_heading_
         hold_estimate(heading(0.9f));
         estimate->position_m = vec(0.0f, 0.0f, -4.0f);
         FlightOutput out = still(mission_target(1.0f));
-        TEST_ASSERT_EQUAL_UINT32(0, out.flags);
+        TEST_ASSERT_EQUAL_UINT32(i == 0 ? FLIGHT_FLAG_NO_POSITION : 0, out.flags);
         TEST_ASSERT_EQUAL_UINT32(0, out.mission_index);
         TEST_ASSERT_EQUAL_FLOAT(0.0f, out.tilt_target_roll_rad);
         TEST_ASSERT_EQUAL_FLOAT(0.0f, out.tilt_target_pitch_rad);
@@ -1040,7 +1042,7 @@ static void test_without_altitude_mission_levels_at_the_hover_throttle_and_keeps
     const Waypoint route[2] = {{HOME_LAT, HOME_LON, 0.0f}, {HOME_LAT + 300, HOME_LON, 1.0f}};
     TEST_ASSERT_TRUE(flight_load_mission(&state, route, 2, 0));
     FlightOutput out = still(mission_target(1.0f));
-    TEST_ASSERT_EQUAL_UINT32(0, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_ALTITUDE, out.flags);
     TEST_ASSERT_EQUAL_UINT32(0, out.mission_index);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, out.tilt_target_pitch_rad);
     assert_motors(0.5f, 0.5f, 0.5f, 0.5f, out);
@@ -1071,7 +1073,7 @@ static void test_angle_ignores_the_target_fields_it_does_not_read(void) {
     t.altitude_m = INFINITY;
     t.heading_rad = NAN;
     FlightOutput out = still(t);
-    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE, out.flags);
     TEST_ASSERT_EQUAL_MEMORY(&plain, &out, sizeof out);
 }
 
@@ -1106,14 +1108,14 @@ static SensorFrame with_field(uint32_t fresh) {
 
 static void test_a_fresh_field_gives_the_heading_until_the_magnetometer_times_out(void) {
     with_magnetometer();
-    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING, tick(with_field(SENSOR_FRESH_BARO | SENSOR_FRESH_GPS), hover).flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE, tick(with_field(SENSOR_FRESH_BARO | SENSOR_FRESH_GPS), hover).flags);
     FlightOutput out = tick(with_field(SENSOR_FRESH_MAG), hover);
-    TEST_ASSERT_EQUAL_UINT32(0, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(NO_ESTIMATE, out.flags);
     TEST_ASSERT_TRUE(state.attitude.has_heading);
     TEST_ASSERT_FLOAT_WITHIN(1e-5f, -PI_F / 2.0f, 2.0f * atan2f(out.attitude.z, out.attitude.w));
-    for (int i = 0; i < 9; i++) TEST_ASSERT_EQUAL_UINT32(0, tick(with_field(0), hover).flags);
-    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING, tick(with_field(0), hover).flags);
-    TEST_ASSERT_EQUAL_UINT32(0, tick(with_field(SENSOR_FRESH_MAG), hover).flags);
+    for (int i = 0; i < 9; i++) TEST_ASSERT_EQUAL_UINT32(NO_ESTIMATE, tick(with_field(0), hover).flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE, tick(with_field(0), hover).flags);
+    TEST_ASSERT_EQUAL_UINT32(NO_ESTIMATE, tick(with_field(SENSOR_FRESH_MAG), hover).flags);
 }
 
 static void test_a_magnetometer_timeout_of_0_keeps_no_heading_whatever_the_field(void) {
@@ -1126,7 +1128,7 @@ static void test_a_magnetometer_timeout_of_0_keeps_no_heading_whatever_the_field
             SensorFrame frame = with_field(fields ? SENSOR_FRESH_MAG : 0);
             frame.gyro_rad_s = vec(0.0f, 0.0f, 0.1f);
             FlightOutput out = tick(frame, hover);
-            TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING, out.flags);
+            TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE, out.flags);
             if (fields) {
                 TEST_ASSERT_EQUAL_MEMORY(&m3[i], &out, sizeof out);
             } else {
@@ -1154,6 +1156,160 @@ static void test_the_estimator_compensates_the_acceleration_the_position_estimat
             TEST_ASSERT_EQUAL_FLOAT(0.0f, moved);
         }
     }
+}
+
+/* Timeouts between whole ticks, so float sums of DT cannot land on them. */
+static void with_position(void) {
+    PositionParams position = {.horizontal_tau_s = 2.5f, .vertical_tau_s = 5.0f, .gps_timeout_s = 0.101f,
+                               .baro_timeout_s = 0.041f, .acceleration_cutoff_hz = 2.0f};
+    params.position = position;
+}
+
+static SensorFrame with_fix(SensorFrame frame, int32_t north_bam, Vec3 velocity) {
+    GpsFix fix = {HOME_LAT + north_bam, HOME_LON, velocity};
+    frame.gps = fix;
+    frame.fresh |= SENSOR_FRESH_GPS;
+    return frame;
+}
+
+static SensorFrame with_pressure(SensorFrame frame, float pressure_pa) {
+    frame.pressure_pa = pressure_pa;
+    frame.fresh |= SENSOR_FRESH_BARO;
+    return frame;
+}
+
+static void test_no_altitude_and_no_position_follow_the_reference_home_and_their_timeouts(void) {
+    with_position();
+    SensorFrame level = level_frame(vec(0.0f, 0.0f, 0.0f));
+    const uint32_t neither = FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE;
+    TEST_ASSERT_EQUAL_UINT32(neither, tick(level, hover).flags);
+    SensorFrame unread = with_fix(with_pressure(level, 98000.0f), 0, vec(0.0f, 0.0f, 0.0f));
+    unread.fresh = 0;
+    TEST_ASSERT_EQUAL_UINT32(neither, tick(unread, hover).flags);
+    FlightOutput out = tick(with_pressure(level, 98000.0f), hover);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING | FLIGHT_FLAG_NO_POSITION, out.flags);
+    out = tick(with_fix(with_pressure(level, 98000.0f), 0, vec(0.0f, 0.0f, 0.0f)), hover);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING, out.flags);
+    TEST_ASSERT_EQUAL_INT32(HOME_LAT, out.home_latitude_bam);
+    TEST_ASSERT_EQUAL_INT32(HOME_LON, out.home_longitude_bam);
+    for (int i = 0; i < 20; i++) TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING, tick(level, hover).flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING | FLIGHT_FLAG_NO_ALTITUDE, tick(level, hover).flags);
+    for (int i = 0; i < 29; i++) tick(level, hover);
+    TEST_ASSERT_EQUAL_UINT32(neither, tick(level, hover).flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING, tick(with_fix(with_pressure(level, 98000.0f), 0, vec(0.0f, 0.0f, 0.0f)), hover).flags);
+}
+
+/* The heading from the field, home and the reference all on the first, aligning, frame. */
+static void test_position_flies_on_the_estimate_the_core_makes(void) {
+    with_position();
+    with_magnetometer();
+    ControlTarget t = position_target(1.0f);
+    t.latitude_bam = HOME_LAT + 300;
+    t.heading_rad = -PI_F / 2.0f;
+    FlightOutput out = tick(with_fix(with_pressure(with_field(SENSOR_FRESH_MAG), 98000.0f), 0, vec(0.0f, 0.0f, 0.0f)), t);
+    TEST_ASSERT_EQUAL_UINT32(0, out.flags);
+    Vec3 ned = geo_ned(&state.position.estimate.home, t.latitude_bam, t.longitude_bam, 0.0f);
+    TEST_ASSERT_TRUE(ned.x > 2.0f);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.4f * ned.x, out.velocity_setpoint_m_s.x);
+    out = tick(with_field(SENSOR_FRESH_MAG), t);
+    TEST_ASSERT_EQUAL_UINT32(0, out.flags);
+    TEST_ASSERT_EQUAL_FLOAT(state.position.estimate.position_m.x, out.position_m.x);
+    TEST_ASSERT_EQUAL_FLOAT(state.position.estimate.velocity_m_s.x, out.velocity_m_s.x);
+    TEST_ASSERT_TRUE(out.velocity_setpoint_m_s.x > 1.0f);
+}
+
+/* A gyro reading that is not finite, which the attitude estimator rejects, with a fix and a pressure. */
+static SensorFrame rejected_frame(void) {
+    return with_fix(with_pressure(level_frame(vec(NAN, 0.0f, 0.0f)), 97000.0f), 900, vec(1.0f, 0.0f, 0.0f));
+}
+
+static void test_a_frame_the_estimator_rejects_carries_the_estimate_on_at_its_velocity_and_reads_nothing(void) {
+    with_position();
+    SensorFrame level = level_frame(vec(0.0f, 0.0f, 0.0f));
+    tick(with_fix(with_pressure(level, 98000.0f), 0, vec(0.0f, 0.0f, 0.0f)), hover);
+    tick(level, hover);
+    state.position.estimate.velocity_m_s = vec(1.0f, -2.0f, 0.5f);
+    PositionState before = state.position;
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, tick(rejected_frame(), hover).flags);
+    const PositionState *after = &state.position;
+    TEST_ASSERT_EQUAL_FLOAT(before.estimate.position_m.x + 1.0f * DT, after->estimate.position_m.x);
+    TEST_ASSERT_EQUAL_FLOAT(before.estimate.position_m.y - 2.0f * DT, after->estimate.position_m.y);
+    TEST_ASSERT_EQUAL_FLOAT(before.estimate.position_m.z + 0.5f * DT, after->estimate.position_m.z);
+    TEST_ASSERT_EQUAL_MEMORY(&before.estimate.velocity_m_s, &after->estimate.velocity_m_s, sizeof(Vec3));
+    TEST_ASSERT_EQUAL_MEMORY(&before.correction_m_s2, &after->correction_m_s2, sizeof(Vec3));
+    TEST_ASSERT_EQUAL_FLOAT(before.gps_age_s + DT, after->gps_age_s);
+    TEST_ASSERT_EQUAL_FLOAT(before.baro_age_s + DT, after->baro_age_s);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, after->fix_velocity_m_s.x);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, after->baro_altitude_m);
+}
+
+/* 40 rejected frames and 10 taken between two fixes: the interval is 50 ticks, not 10. */
+static void test_frames_the_estimator_rejects_count_in_the_interval_between_fixes(void) {
+    with_position();
+    SensorFrame level = level_frame(vec(0.0f, 0.0f, 0.0f));
+    tick(with_fix(level, 0, vec(0.0f, 0.0f, 0.0f)), hover);
+    for (int i = 0; i < 40; i++) tick(rejected_frame(), hover);
+    for (int i = 0; i < 9; i++) tick(level, hover);
+    tick(with_fix(level, 0, vec(0.5f, 0.0f, 0.0f)), hover);
+    TEST_ASSERT_TRUE(state.position.acceleration_valid);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 5.0f, state.position.acceleration_m_s2.x);
+}
+
+static void test_a_long_run_of_frames_the_estimator_rejects_sets_no_altitude_and_no_position(void) {
+    with_position();
+    tick(with_fix(with_pressure(level_frame(vec(0.0f, 0.0f, 0.0f)), 98000.0f), 0, vec(0.0f, 0.0f, 0.0f)), hover);
+    for (int i = 1; i <= 60; i++) {
+        uint32_t expected = FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING | (i >= 21 ? FLIGHT_FLAG_NO_ALTITUDE : 0u) |
+                            (i >= 51 ? FLIGHT_FLAG_NO_POSITION : 0u);
+        TEST_ASSERT_EQUAL_UINT32(expected, tick(rejected_frame(), hover).flags);
+    }
+}
+
+static void test_a_target_that_fails_safe_still_lets_the_position_estimate_take_the_frame(void) {
+    with_position();
+    FlightOutput out = tick(with_fix(with_pressure(level_frame(vec(0.0f, 0.0f, 0.0f)), 98000.0f), 0, vec(0.0f, 0.0f, 0.0f)),
+                            target(NAN, 0.0f, 0.0f, 0.5f));
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, out.flags);
+    TEST_ASSERT_TRUE(state.position.estimate.has_home);
+}
+
+/* A window that is not still starts again, and with it the pressures it held. */
+static void test_the_reference_is_the_mean_pressure_of_the_window_that_aligned(void) {
+    with_position();
+    params.attitude.align_samples = 2;
+    SensorFrame level = level_frame(vec(0.0f, 0.0f, 0.0f));
+    SensorFrame shoved = level;
+    shoved.accel_m_s2.x = 3.0f;
+    tick(with_pressure(level, 90000.0f), hover);
+    tick(with_pressure(shoved, 91000.0f), hover);
+    TEST_ASSERT_FALSE(state.attitude.aligned);
+    tick(with_pressure(level, 98000.0f), hover);
+    tick(with_pressure(level, 98010.0f), hover);
+    TEST_ASSERT_TRUE(state.attitude.aligned);
+    TEST_ASSERT_EQUAL_FLOAT(98005.0f, state.position.reference_pa);
+}
+
+/* Held tilted and still, the accelerometer reads gravity on the tilted axes; taken as level it would
+   be 2.9 m/s^2 sideways. */
+static void test_the_position_estimate_takes_the_accelerometer_through_the_attitude_estimate(void) {
+    with_position();
+    SensorFrame tilted = level_frame(vec(0.0f, 0.0f, 0.0f));
+    tilted.accel_m_s2 = vec(0.0f, -G_M_S2 * sinf(0.3f), -G_M_S2 * cosf(0.3f));
+    tick(with_fix(with_pressure(tilted, 98000.0f), 0, vec(0.0f, 0.0f, 0.0f)), hover);
+    for (int i = 0; i < 100; i++) tick(tilted, hover);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 0.0f, state.position.estimate.velocity_m_s.y);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 0.0f, state.position.estimate.velocity_m_s.z);
+}
+
+static void test_the_core_makes_the_gps_acceleration_from_the_velocity_change_between_fixes(void) {
+    with_position();
+    SensorFrame level = level_frame(vec(0.0f, 0.0f, 0.0f));
+    tick(with_fix(level, 0, vec(0.0f, 0.0f, 0.0f)), hover);
+    for (int i = 0; i < 24; i++) tick(level, hover);
+    tick(with_fix(level, 0, vec(0.5f, -0.25f, 0.0f)), hover);
+    TEST_ASSERT_TRUE(state.position.acceleration_valid);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 10.0f, state.position.acceleration_m_s2.x);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, -5.0f, state.position.acceleration_m_s2.y);
 }
 
 static void test_the_collective_is_what_the_mixer_gets(void) {
@@ -1218,7 +1374,7 @@ static void test_a_bad_target_still_lets_the_estimator_take_the_frame(void) {
     for (int i = 0; i < 4; i++) {
         float before = state.attitude.attitude.x;
         FlightOutput out = tick(level_frame(vec(1.0f, 0.0f, 0.0f)), bad[i]);
-        TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, out.flags);
+        TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE, out.flags);
         TEST_ASSERT_TRUE(state.attitude.attitude.x > before);
         TEST_ASSERT_EQUAL_FLOAT(state.attitude.attitude.x, out.attitude.x);
     }
@@ -1373,6 +1529,15 @@ int main(void) {
     RUN_TEST(test_a_fresh_field_gives_the_heading_until_the_magnetometer_times_out);
     RUN_TEST(test_a_magnetometer_timeout_of_0_keeps_no_heading_whatever_the_field);
     RUN_TEST(test_the_estimator_compensates_the_acceleration_the_position_estimate_holds);
+    RUN_TEST(test_no_altitude_and_no_position_follow_the_reference_home_and_their_timeouts);
+    RUN_TEST(test_position_flies_on_the_estimate_the_core_makes);
+    RUN_TEST(test_a_frame_the_estimator_rejects_carries_the_estimate_on_at_its_velocity_and_reads_nothing);
+    RUN_TEST(test_frames_the_estimator_rejects_count_in_the_interval_between_fixes);
+    RUN_TEST(test_a_long_run_of_frames_the_estimator_rejects_sets_no_altitude_and_no_position);
+    RUN_TEST(test_a_target_that_fails_safe_still_lets_the_position_estimate_take_the_frame);
+    RUN_TEST(test_the_reference_is_the_mean_pressure_of_the_window_that_aligned);
+    RUN_TEST(test_the_position_estimate_takes_the_accelerometer_through_the_attitude_estimate);
+    RUN_TEST(test_the_core_makes_the_gps_acceleration_from_the_velocity_change_between_fixes);
     RUN_TEST(test_the_collective_is_what_the_mixer_gets);
     RUN_TEST(test_the_tilt_target_is_the_targets_while_the_rate_loop_runs);
     RUN_TEST(test_the_output_carries_the_estimate_home_and_the_mission_index);

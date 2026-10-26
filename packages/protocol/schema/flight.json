@@ -18,12 +18,12 @@
     {
       "name": "FLIGHT_FLAG_NO_ALTITUDE",
       "bit": 3,
-      "doc": "No barometer reference yet, or no fresh pressure for the barometer timeout: the vertical estimate coasts. This core does not set it yet."
+      "doc": "No vertical estimate to fly on: the barometer side off, no reference yet, or no good fresh pressure for the barometer timeout, while the vertical estimate coasts."
     },
     {
       "name": "FLIGHT_FLAG_NO_POSITION",
       "bit": 4,
-      "doc": "No home yet, or no fresh GPS fix for the GPS timeout: the horizontal estimate coasts. This core does not set it yet."
+      "doc": "No horizontal estimate to fly on: the GPS side off, no home yet, or no good fresh fix for the GPS timeout, while the horizontal estimate coasts."
     },
     { "name": "SENSOR_FRESH_MAG", "bit": 0, "set": "SensorFresh", "doc": "The magnetometer field was read this tick." },
     { "name": "SENSOR_FRESH_BARO", "bit": 1, "set": "SensorFresh", "doc": "The pressure was read this tick." },
@@ -32,7 +32,7 @@
   "enums": [
     {
       "name": "FlightMode",
-      "doc": "What the target asks of the core. One it does not know fails safe. Without an altitude estimate, which this core does not make yet, ALTITUDE, POSITION and MISSION fly level at the hover throttle.",
+      "doc": "What the target asks of the core. One it does not know fails safe. Without an altitude estimate, ALTITUDE, POSITION and MISSION fly level at the hover throttle.",
       "values": [
         { "name": "FLIGHT_MODE_ANGLE", "value": 0, "doc": "Roll, pitch, yaw rate and throttle as the collective." },
         {
@@ -93,7 +93,7 @@
     },
     {
       "name": "SensorFrame",
-      "doc": "One tick's sensor reads, body FRD. The IMU is read every tick; the others count only when their fresh bit is set, and are ignored otherwise, whatever they hold. This core reads only the magnetometer so far.",
+      "doc": "One tick's sensor reads, body FRD. The IMU is read every tick; the others count only when their fresh bit is set, and are ignored otherwise, whatever they hold.",
       "fields": [
         { "name": "gyro_rad_s", "type": "Vec3" },
         { "name": "accel_m_s2", "type": "Vec3", "doc": "Specific force: (0, 0, -g) level and at rest." },
@@ -171,30 +171,38 @@
         {
           "name": "compensated_kp",
           "type": "f32",
-          "doc": "Accelerometer correction gain while the GPS acceleration is compensated, which takes a heading too, 1/s; at or below 0 the compensation is off. This core has no GPS acceleration yet, so it runs on kp."
+          "doc": "Accelerometer correction gain while the GPS acceleration is compensated, which takes a heading too, 1/s; at or below 0 the compensation is off. Without the GPS acceleration, it runs on kp."
         }
       ]
     },
     {
       "name": "PositionParams",
-      "doc": "Third-order complementary filter per world axis: gains 3/tau, 3/tau^2 and 1/tau^3 put its error poles at -1/tau.",
+      "doc": "Third-order complementary filter per world axis, driven by the accelerometer rotated into world NED: gains 3/tau, 3/tau^2 and 1/tau^3 put its error poles at -1/tau. It starts at alignment. A side whose tau or timeout is not positive and finite is off and sets nothing; turning it off withdraws its validity, and on again its next reading resets it. A tau under 2 dt is taken as 2 dt, where the filter is still stable. A frame the attitude estimator rejects still passes its time: the timeouts run, the estimate carries on at its velocity, and nothing in the frame is read.",
       "fields": [
-        { "name": "horizontal_tau_s", "type": "f32", "doc": "North and east, corrected by GPS." },
-        { "name": "vertical_tau_s", "type": "f32", "doc": "Down, corrected by the barometer." },
+        {
+          "name": "horizontal_tau_s",
+          "type": "f32",
+          "doc": "North and east, corrected by GPS, from home: the first good fix after alignment."
+        },
+        {
+          "name": "vertical_tau_s",
+          "type": "f32",
+          "doc": "Down, corrected by the barometer's ISA altitude above the reference: the alignment window's mean good pressure, or the first good pressure after it."
+        },
         {
           "name": "gps_timeout_s",
           "type": "f32",
-          "doc": "Without a fresh fix this long, the horizontal estimate coasts."
+          "doc": "Without a good fresh fix this long, the horizontal estimate coasts and the GPS acceleration is dropped; the next fix resets north and east, and their velocity, to itself. A fix with a velocity that is not finite or a latitude out of range is ignored."
         },
         {
           "name": "baro_timeout_s",
           "type": "f32",
-          "doc": "Without a fresh pressure this long, the vertical estimate coasts."
+          "doc": "Without a good fresh pressure this long, the vertical estimate coasts; the next resets the altitude to itself, keeping the vertical velocity. A pressure that is not positive and finite is ignored. It runs from the alignment window's last pressure too."
         },
         {
           "name": "acceleration_cutoff_hz",
           "type": "f32",
-          "doc": "First-order low-pass on the GPS velocity's change, the acceleration the attitude estimator compensates."
+          "doc": "First-order low-pass on the GPS velocity's change between fixes over their interval, the acceleration the attitude estimator compensates; not positive leaves it unfiltered. The first change after the GPS timeout is taken as it is."
         }
       ]
     },
@@ -327,7 +335,11 @@
         { "name": "flags", "type": "u32" },
         { "name": "attitude", "type": "Quat", "doc": "Identity until aligned." },
         { "name": "gyro_bias_rad_s", "type": "Vec3" },
-        { "name": "position_m", "type": "Vec3", "doc": "Estimate, world NED from home; zero until home." },
+        {
+          "name": "position_m",
+          "type": "Vec3",
+          "doc": "Estimate, world NED from home: north and east zero until home, down until the barometer reference."
+        },
         { "name": "velocity_m_s", "type": "Vec3", "doc": "Estimate, world NED." },
         { "name": "home_latitude_bam", "type": "i32", "doc": "Zero until home." },
         { "name": "home_longitude_bam", "type": "i32" },

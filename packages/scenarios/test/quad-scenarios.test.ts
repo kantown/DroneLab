@@ -1,8 +1,32 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
-import { createFlightCore, FLIGHT_FLAG_NO_HEADING, FLIGHT_FLAG_UNALIGNED, type ControlTarget, type EstimatorParams } from '@dronelab/flight-wasm';
-import { dipoleField, hmc5883lMagParams, idealImuParams, mpu6050ImuParams, type ImuParams } from '@dronelab/sim-sensors';
+import {
+  createFlightCore,
+  FLIGHT_FLAG_FAILSAFE,
+  FLIGHT_FLAG_NO_ALTITUDE,
+  FLIGHT_FLAG_NO_HEADING,
+  FLIGHT_FLAG_NO_POSITION,
+  FLIGHT_FLAG_UNALIGNED,
+  FLIGHT_MODE_POSITION,
+  SENSOR_FRESH_BARO,
+  SENSOR_FRESH_GPS,
+  SENSOR_FRESH_MAG,
+  type ControlTarget,
+  type EstimatorParams,
+} from '@dronelab/flight-wasm';
+import { defaultQuadParams, geodeticFromNed, hoverCommand, type Quat, type Vec3 } from '@dronelab/physics';
+import {
+  dipoleField,
+  hmc5883lMagParams,
+  idealGpsParams,
+  idealImuParams,
+  mpu6050ImuParams,
+  ms5611BaroParams,
+  neoM8GpsParams,
+  type GpsParams,
+  type ImuParams,
+} from '@dronelab/sim-sensors';
 import { expect, it } from 'vitest';
 
 import {
@@ -40,6 +64,53 @@ const passes = { passed: true, failures: [] };
 
 const twoDegS = { x: 2 * DEG, y: 2 * DEG, z: 2 * DEG };
 const biased: ImuParams = { ...idealImuParams, gyroBiasRadS: twoDegS };
+
+const origin = { latitudeRad: 0.9, longitudeRad: 0.3, altitudeM: 250 };
+const NO_ESTIMATE = FLIGHT_FLAG_NO_ALTITUDE | FLIGHT_FLAG_NO_POSITION;
+const distance = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+// Of the body's x axis, from north.
+const headingRad = ({ w, x, y, z }: Quat) => Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z));
+const heading: Partial<EstimatorParams> = {
+  magKp: 0.5,
+  magMinHorizontalUt: 5,
+  declinationRad: dipoleField(origin.latitudeRad, origin.longitudeRad).declinationRad,
+  magTimeoutS: 0.1,
+};
+// The starting values of the M4 Decisions, which slice 8 measures and sets: the filter at 2.5 s and
+// 5 s, the cascade at the bandwidths there, and compensatedKp as the compensation test has it.
+const withNavigation = (scenario: QuadScenario, gps: GpsParams, seed: number, attitude: Partial<EstimatorParams> = {}): QuadScenario => ({
+  ...scenario,
+  origin,
+  imu: { seed, params: mpu6050ImuParams },
+  gps: { seed: seed + 1, params: gps },
+  baro: { seed: seed + 2, params: ms5611BaroParams },
+  mag: { seed: seed + 3, params: hmc5883lMagParams },
+  flight: {
+    ...scenario.flight,
+    attitude: { ...scenario.flight.attitude, ...heading, compensatedKp: 2, ...attitude },
+    position: { horizontalTauS: 2.5, verticalTauS: 5, gpsTimeoutS: 0.5, baroTimeoutS: 0.2, accelerationCutoffHz: 2 },
+    navigation: {
+      positionKp: 0.4,
+      velocity: { kp: 1.5, ki: 0.5, kd: 0, iLimit: 3, outLimit: 5 },
+      altitudeKp: 0.75,
+      climb: { kp: 3, ki: 1, kd: 0, iLimit: 5, outLimit: 6 },
+      hoverThrottle: hoverCommand(defaultQuadParams),
+      minCollective: 0.1,
+      maxSpeedMS: 5,
+      maxClimbMS: 2,
+      maxDescentMS: 1,
+      maxDescentAccelerationMS2: 5,
+      maxTiltRad: 35 * DEG,
+      headingKp: 2,
+      maxYawRateRadS: 1,
+      acceptanceRadiusM: 1,
+    },
+  },
+});
+const positionAt = (northM: number, eastM: number, upM: number): QuadScenario['target'] => {
+  const { latitudeRad, longitudeRad } = geodeticFromNed(origin, { x: northM, y: eastM, z: -upM });
+  return { ...quadHover.target, mode: FLIGHT_MODE_POSITION, latitudeRad, longitudeRad, altitudeM: upM, headingRad: 0 };
+};
 
 it('hover: released level at the hover throttle, it stays level and does not turn', async () => {
   const samples = await run(quadHover);
@@ -225,22 +296,29 @@ it('the pivot estimator gains on the quad: after a roll step the tilt never sett
   expect(maxTiltErrorRad(between(quad, 30))).toBeLessThan(0.3 * DEG);
 });
 
-// angleFlightParams leaves the magnetometer off, so a quad that has one still flies on M3's heading,
-// here a turn off the true one that any field would correct.
-it('the M3 flight params take no heading from a magnetometer the scenario has', async () => {
+// angleFlightParams leaves the magnetometer and the position estimate off, so a quad that has the
+// sensors still flies on M3's heading, here a turn off the true one that any field would correct,
+// and makes no estimate.
+it('the M3 flight params take no heading, position or altitude from the sensors the scenario has', async () => {
   const turned: QuadScenario = { ...quadHover, durationS: 2, initial: { ...quadHover.initial, attitude: { w: Math.cos(0.5), x: 0, y: 0, z: Math.sin(0.5) } } };
   const plain = await run(turned);
-  const withMag = await run({ ...turned, origin: { latitudeRad: 0.9, longitudeRad: 0.3, altitudeM: 250 }, mag: { seed: 4, params: hmc5883lMagParams } });
-  expect(withMag.some((s) => s.sensors.fresh !== 0)).toBe(true);
-  expect(withMag.every((s) => (s.output.flags & FLIGHT_FLAG_NO_HEADING) !== 0)).toBe(true);
-  expect(withMag.map((s) => s.output.attitude)).toEqual(plain.map((s) => s.output.attitude));
+  const withSensors = await run({
+    ...turned,
+    origin,
+    gps: { seed: 1, params: neoM8GpsParams },
+    baro: { seed: 2, params: ms5611BaroParams },
+    mag: { seed: 4, params: hmc5883lMagParams },
+  });
+  expect(withSensors.some((s) => s.sensors.fresh === (SENSOR_FRESH_GPS | SENSOR_FRESH_BARO | SENSOR_FRESH_MAG))).toBe(true);
+  const none = FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE;
+  expect(withSensors.every((s) => (s.output.flags & none) === none)).toBe(true);
+  expect(withSensors.map((s) => s.output)).toEqual(plain.map((s) => s.output));
 });
 
 // With a heading but no GPS acceleration, the accelerometer correction falls back to kp, whatever
 // compensatedKp is: the level hold through a GPS outage runs on it. Measured: the quad's gains
 // within 0.15 deg from 30 s, the pivot's still past 19 deg in every 5 s window.
 it('with a heading and no GPS acceleration the correction runs on kp: the quad gains settle, the pivot gains do not', async () => {
-  const origin = { latitudeRad: 0.9, longitudeRad: 0.3, altitudeM: 250 };
   const criteria: QuadCriteria = { ...quadHover.criteria, settledFromS: 30 };
   const step = [setpointAt(2, { rollRad: 10 * DEG })];
   const withHeading = (attitude: Partial<EstimatorParams>): QuadScenario => ({
@@ -250,14 +328,7 @@ it('with a heading and no GPS acceleration the correction runs on kp: the quad g
     mag: { seed: 4, params: hmc5883lMagParams },
     flight: {
       ...quadHover.flight,
-      attitude: {
-        ...quadHover.flight.attitude,
-        magKp: 0.5,
-        magMinHorizontalUt: 5,
-        declinationRad: dipoleField(origin.latitudeRad, origin.longitudeRad).declinationRad,
-        magTimeoutS: 0.1,
-        ...attitude,
-      },
+      attitude: { ...quadHover.flight.attitude, ...heading, ...attitude },
     },
     criteria,
   });
@@ -274,6 +345,70 @@ it('with a heading and no GPS acceleration the correction runs on kp: the quad g
     expect(maxTiltErrorRad(between(pivot, fromS, fromS + 5)), `from ${fromS} s`).toBeGreaterThan(15 * DEG);
   }
   expect(evaluateQuadRun(pivot, criteria).passed).toBe(false);
+});
+
+// compensatedKp = 0 keeps the GPS acceleration out of the attitude estimate, so the position estimate
+// could reach the motors only through the cascade, which ANGLE does not run. The roll step carries
+// the quad 15 m east and 0.8 m down; the estimate is off by what the attitude estimate's drag lag
+// makes of the accelerometer. Measured over seeds 0 to 4: within 0.38 m and 0.47 m/s.
+it('in ANGLE, the position estimate changes nothing the motors see, and follows the quad', async () => {
+  for (let seed = 0; seed < 5; seed++) {
+    const scenario = withNavigation(quadHover, idealGpsParams, seed, { compensatedKp: 0 });
+    const step = [setpointAt(2, { rollRad: 5 * DEG })];
+    const on = await run(scenario, step);
+    const off = await run({ ...scenario, flight: { ...scenario.flight, position: quadHover.flight.position } }, step);
+    const flown = (samples: QuadSample[]) => samples.map((s) => [s.positionM, s.attitude, MOTORS.map((motor) => s.output[motor])]);
+    expect(flown(on), `seed ${seed}`).toEqual(flown(off));
+    expect(off.every((s) => (s.output.flags & NO_ESTIMATE) === NO_ESTIMATE)).toBe(true);
+
+    // The reference is the window's mean, home the first fix after it, at tick 250.
+    const firstAligned = on.findIndex(aligned);
+    expect(on.findIndex((s) => (s.output.flags & FLIGHT_FLAG_NO_ALTITUDE) === 0)).toBe(firstAligned);
+    expect(on.findIndex((s) => (s.output.flags & FLIGHT_FLAG_NO_POSITION) === 0)).toBe(250);
+    const estimated = on.slice(250);
+    expect(estimated.every((s) => (s.output.flags & NO_ESTIMATE) === 0)).toBe(true);
+    expect(estimated[0]!.output.homeLatitudeRad).toBeCloseTo(origin.latitudeRad, 8);
+    expect(estimated[0]!.output.homeLongitudeRad).toBeCloseTo(origin.longitudeRad, 8);
+    expect(on.at(-1)!.positionM.y).toBeGreaterThan(10);
+    expect(Math.max(...estimated.map((s) => distance(s.output.positionM, s.positionM))), `seed ${seed}`).toBeLessThan(0.5);
+    expect(Math.max(...estimated.map((s) => distance(s.output.velocityMS, s.velocityMS))), `seed ${seed}`).toBeLessThan(0.6);
+  }
+});
+
+const flyingOn = (samples: QuadSample[]) => samples.filter((s) => !s.held).every((s) => (s.output.flags & (NO_ESTIMATE | FLIGHT_FLAG_NO_HEADING | FLIGHT_FLAG_FAILSAFE)) === 0);
+
+// With an ideal GPS only the estimate's own error is left. Measured over seeds 0 to 9: within 0.11 m
+// from 15 s, 0.019 m horizontally and 0.035 m vertically from 20 s, never more than 0.035 m past the
+// target on any axis, the heading within 0.34 deg of north.
+it('POSITION flies to a target 5 m north, 3 m east and 2 m up on the estimate the core makes, and holds it', async () => {
+  const target = { x: 5, y: 3, z: -2 };
+  for (let seed = 0; seed < 10; seed++) {
+    const samples = await run({ ...withNavigation(quadHover, idealGpsParams, seed), durationS: 30, target: positionAt(5, 3, 2) });
+    expect(flyingOn(samples), `seed ${seed}`).toBe(true);
+    const off = ({ positionM: p }: QuadSample) => ({ x: p.x - target.x, y: p.y - target.y, z: p.z - target.z });
+    expect(Math.max(...between(samples, 15).map((s) => distance(s.positionM, target))), `seed ${seed}`).toBeLessThan(0.2);
+    expect(Math.max(...between(samples, 20).map((s) => Math.hypot(off(s).x, off(s).y))), `seed ${seed}`).toBeLessThan(0.05);
+    expect(Math.max(...between(samples, 20).map((s) => Math.abs(off(s).z))), `seed ${seed}`).toBeLessThan(0.06);
+    expect(Math.max(...samples.map((s) => Math.max(off(s).x, off(s).y, -off(s).z))), `seed ${seed}`).toBeLessThan(0.06);
+    expect(Math.max(...between(samples, 1).map((s) => Math.abs(headingRad(s.attitude)))), `seed ${seed}`).toBeLessThan(0.5 * DEG);
+  }
+});
+
+// The quad flies to where the GPS puts the target, so it is off by the GPS's error at the time, about
+// 2.1 m per axis wandering over a minute. Measured over seeds 0 to 9: within 6.9 m horizontally and
+// 0.27 m vertically from 10 s, 0.11 m vertically from 15 s, then at most 1.1 m/s and 5.8 deg of tilt.
+it('POSITION flies 20 m north and 5 m up and holds there in the noise of the sim GPS, barometer and magnetometer', async () => {
+  const target = { x: 20, y: 0, z: -5 };
+  for (let seed = 0; seed < 10; seed++) {
+    const samples = await run({ ...withNavigation(quadHover, neoM8GpsParams, seed), durationS: 30, target: positionAt(20, 0, 5) });
+    expect(flyingOn(samples), `seed ${seed}`).toBe(true);
+    const [from10, from15] = [between(samples, 10), between(samples, 15)];
+    expect(Math.max(...from10.map((s) => Math.hypot(s.positionM.x - target.x, s.positionM.y - target.y))), `seed ${seed}`).toBeLessThan(8);
+    expect(Math.max(...from10.map((s) => Math.abs(s.positionM.z - target.z))), `seed ${seed}`).toBeLessThan(0.4);
+    expect(Math.max(...from15.map((s) => Math.abs(s.positionM.z - target.z))), `seed ${seed}`).toBeLessThan(0.15);
+    expect(Math.max(...from15.map((s) => Math.hypot(s.velocityMS.x, s.velocityMS.y))), `seed ${seed}`).toBeLessThan(1.5);
+    expect(Math.max(...from15.map((s) => tiltErrorRad(s.attitude, { rollRad: 0, pitchRad: 0 }))), `seed ${seed}`).toBeLessThan(8 * DEG);
+  }
 });
 
 it('reproduces a live session, given setpoints, retuned, kicked and given a gyro bias mid-run, from its event log', async () => {
