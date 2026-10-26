@@ -125,7 +125,10 @@ export function TimeChartView<S extends Timed>(props: TimeChartViewProps<S>) {
   // On data, not times: the times array is the cache's own and grows in place.
   const hoverIndex = useMemo(() => (hoverS === null ? null : nearestIndex(data.times, hoverS)), [data, hoverS]);
   const hovered = hoverIndex === null ? undefined : samples[hoverIndex];
-  const hoveredB = hovered && b && dataB && dataB.times.length > 0 ? b.samples[nearestIndex(dataB.times, hovered.tS)] : undefined;
+  // None outside B's span, beyond a tick: B has no value there to hold.
+  const timesB = dataB?.times;
+  const inB = hovered && timesB && timesB.length > 0 && hovered.tS >= timesB[0]! - controlDtS && hovered.tS <= timesB[timesB.length - 1]! + controlDtS;
+  const hoveredB = inB ? b!.samples[nearestIndex(timesB, hovered.tS)] : undefined;
   // Plots that share a hover all show the readout, but only the one that set it announces it.
   const [ownS, setOwnS] = useState<number | null>(null);
   const active = ownS === hoverS;

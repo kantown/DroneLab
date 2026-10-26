@@ -21,7 +21,7 @@ import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useStat
 import { AxisRunCharts, AxisRunSubtitle } from './AxisRunView';
 import { BUILT_IN, NO_EVENTS, SQUARE_MISSION, type Choice } from './builtIn';
 import { formatDeg } from './chart';
-import { runColumns, type RunB } from './compareRun';
+import { placeB, runColumns, type RunA, type RunB } from './compareRun';
 import { ImuPanel, keepTunedImu } from './ImuPanel';
 import { KickControl } from './KickControl';
 import { logRunOf, type LogRun } from './logRun';
@@ -34,6 +34,7 @@ import { runLogInput } from './runLog';
 import { keepTunedSensors, SensorPanel } from './SensorPanel';
 import { SetpointPanel } from './SetpointPanel';
 import { Tabs } from './Tabs';
+import { periodClock } from './tickClock';
 import { LogProgress, RunProgress, Timeline } from './Timeline';
 import { keepTunedGains, TuningPanel } from './TuningPanel';
 import { useLogPlayback } from './useLogPlayback';
@@ -232,6 +233,15 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
     return input ? runColumns(input) : null;
   }, [compared, viewed, log, finished, scenario, core]);
   const comparison = useMemo(() => compared && columnsA && compareRuns(columnsA, compared.run.model.columns), [compared, columnsA]);
+  // The live run's log starts at its tick 0, its period the header's f32.
+  const runA = useMemo<RunA>(
+    () =>
+      log
+        ? { clock: log.clock, startUs: log.startUs, controlDtS: log.controlDtS, ...(log.origin && { origin: log.origin }) }
+        : { clock: periodClock(scenario.controlDtS), startUs: 0, controlDtS: Math.fround(scenario.controlDtS), ...(origin && { origin }) },
+    [log, scenario.controlDtS, origin],
+  );
+  const placed = useMemo(() => compared && placeB(compared, runA), [compared, runA]);
   // A log's timeline seeks; the live run's does not, so there the crosshair goes to the divergence.
   const playbackNow = useRef(playback);
   useEffect(() => {
@@ -239,11 +249,10 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
   });
   const compare = useMemo<ChartCompare | undefined>(
     () =>
-      compared
+      compared && placed
         ? {
+            ...placed,
             name: compared.name,
-            samples: compared.samples,
-            lacks: { truth: !compared.run.truth, imuParams: true },
             comparison,
             onSeek: ({ tick, tS }) => {
               const p = playbackNow.current;
@@ -252,7 +261,7 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
             },
           }
         : undefined,
-    [compared, comparison],
+    [compared, placed, comparison],
   );
   const mapCompare = useMemo(() => (compared && comparison ? { tracks: comparison.tracks, name: compared.name } : undefined), [compared, comparison]);
   const shown = viewed?.scenario ?? scenario;

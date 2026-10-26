@@ -16,6 +16,7 @@ import type { At, RunComparison } from '@dronelab/telemetry';
 import { memo, useMemo, useState, type ReactNode } from 'react';
 
 import { everyNth, formatDeg, formatSigned } from './chart';
+import type { ChartB } from './compareRun';
 import { ComparePanel } from './ComparePanel';
 import { homeOf } from './map';
 import { Tabs } from './Tabs';
@@ -447,10 +448,8 @@ function marked({ releaseTick, setpointTicks, kickTicks }: QuadMarks, clock: Tic
 }
 
 // A second run, B, drawn dashed over the one shown and compared with it.
-export interface ChartCompare {
+export interface ChartCompare extends ChartB {
   name: string;
-  samples: readonly QuadSample[];
-  lacks: Lacks;
   // Null while the run shown cannot be compared yet.
   comparison: RunComparison | null;
   onSeek(at: At): void;
@@ -532,8 +531,16 @@ export function QuadCharts({ samples, events, imu, place, lacks, compare, ...res
   const { log, durationS } = rest;
   const marks = useMemo(() => quadMarks(samples, events, log), [samples, events, log]);
   const context = useMemo(() => panelContext(imu, events, rest.controlDtS, place, lacks, log?.clock), [imu, events, rest.controlDtS, place, lacks, log]);
-  // On A's time axis, which ends at A's end.
-  const b = useMemo(() => compare && { samples: compare.samples.filter((s) => s.tS <= durationS), lacks: compare.lacks }, [compare?.samples, compare?.lacks, durationS]);
+  const clock = useMemo(() => log?.clock ?? periodClock(rest.controlDtS), [log, rest.controlDtS]);
+  // Within A's time axis, B's lines read with B's own events and place.
+  const b = useMemo(
+    () =>
+      compare && {
+        samples: compare.samples.filter((s) => s.tS >= 0 && s.tS <= durationS),
+        context: panelContext(imu, compare.events, rest.controlDtS, compare.place, compare.lacks, compare.clock),
+      },
+    [compare?.samples, compare?.events, compare?.place, compare?.lacks, compare?.clock, imu, rest.controlDtS, durationS],
+  );
   const groups = context.navigation ? NAVIGATION_GROUPS : GROUPS;
   const shown = groups.find((group) => group.title === picked) ?? groups[0]!;
   const comparing = compare !== undefined && picked === COMPARE;
@@ -571,6 +578,7 @@ export function QuadCharts({ samples, events, imu, place, lacks, compare, ...res
                     comparison={compare.comparison}
                     durationS={durationS}
                     controlDtS={rest.controlDtS}
+                    clock={clock}
                     hoverS={rest.hoverS}
                     onHover={rest.onHover}
                     onSeek={compare.onSeek}
@@ -630,17 +638,19 @@ export interface QuadChartViewProps extends Omit<QuadChartsProps, 'events' | 'im
   context: PanelContext;
   panel: QuadPanelName;
   width: number;
-  b?: { samples: readonly QuadSample[]; lacks: Lacks };
+  b?: { samples: readonly QuadSample[]; context: PanelContext };
 }
 
 export function QuadChartView({ panel, marks, context, criteria, durationS, log, b, ...rest }: QuadChartViewProps) {
   const { describe, format } = QUAD_PANELS[panel];
   const series = usePanelSeries(panel, context);
   // A's lines that B has too, so each of B's is in the colour of A's.
-  const chartB = useMemo<TimeChartB<QuadSample> | undefined>(
-    () => b && { samples: b.samples, series: series.filter((line) => lacked(panel, line.key, b.lacks) === undefined) },
-    [b, series, panel],
-  );
+  const chartB = useMemo<TimeChartB<QuadSample> | undefined>(() => {
+    if (!b) return undefined;
+    const keys = new Set(series.map((line) => line.key));
+    const own = QUAD_PANELS[panel].series(b.context).filter((line) => keys.has(line.key) && lacked(panel, line.key, b.context.lacks) === undefined);
+    return { samples: b.samples, series: own };
+  }, [b, series, panel]);
   const clock = useMemo(() => log?.clock ?? periodClock(rest.controlDtS), [log, rest.controlDtS]);
   const band = useMemo<Band | undefined>(
     () =>

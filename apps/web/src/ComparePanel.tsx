@@ -2,6 +2,7 @@ import { BINARY_ANGLE_RAD } from '@dronelab/physics';
 import type { At, DerivedComparison, FieldComparison, RunComparison } from '@dronelab/telemetry';
 import { useId, useMemo, useState } from 'react';
 
+import type { TickClock } from './tickClock';
 import { TimeChartView, useWidth, type TimeSeries } from './TimeChart';
 import './compare.css';
 
@@ -49,7 +50,9 @@ interface Row {
   first?: At & { text?: string };
 }
 
-function rows(comparison: RunComparison): Row[] {
+// compareRuns' times are the log's; the page's count from A's start, as A's ticks are on its clock.
+function rows(comparison: RunComparison, clock: TickClock): Row[] {
+  const at = ({ tick }: At): At => ({ tick, tS: clock.timeS(tick) });
   const derived = comparison.derived.map((d): Row => {
     const { unit, scale } = derivedUnit(d.kind);
     return {
@@ -58,8 +61,8 @@ function rows(comparison: RunComparison): Row[] {
       unit,
       compared: d.compared,
       ...(d.rms !== undefined && { rms: d.rms * scale }),
-      ...(d.largest && { largest: { value: d.largest.value * scale, tS: d.largest.tS } }),
-      ...(d.firstDivergence && { first: d.firstDivergence }),
+      ...(d.largest && { largest: { ...at(d.largest), value: d.largest.value * scale } }),
+      ...(d.firstDivergence && { first: at(d.firstDivergence) }),
     };
   });
   const fields = comparison.fields.map((f): Row => {
@@ -70,8 +73,8 @@ function rows(comparison: RunComparison): Row[] {
       unit,
       compared: f.compared,
       ...(f.rms !== undefined && { rms: f.rms * scale }),
-      ...(f.largest && { largest: { value: f.largest.value * scale, tS: f.largest.tS } }),
-      ...(f.firstDivergence && { first: f.firstDivergence }),
+      ...(f.largest && { largest: { ...at(f.largest), value: f.largest.value * scale } }),
+      ...(f.firstDivergence && { first: at(f.firstDivergence) }),
     };
   });
   const flags = comparison.flags.map(
@@ -80,7 +83,7 @@ function rows(comparison: RunComparison): Row[] {
       label: f.path,
       unit: '',
       compared: f.compared,
-      ...(f.first && { first: { ...f.first, text: `bits ${f.first.bits.join(', ')}` } }),
+      ...(f.first && { first: { ...at(f.first), text: `bits ${f.first.bits.join(', ')}` } }),
     }),
   );
   // What diverges first leads, the rest after it in the comparison's order.
@@ -95,8 +98,11 @@ export interface ComparePanelProps {
   comparison: RunComparison | null;
   durationS: number;
   controlDtS: number;
+  // A's: where its ticks are on the page's time axis.
+  clock: TickClock;
   hoverS: number | null;
   onHover(tS: number | null): void;
+  // At A's tick, its time the page's.
   onSeek(at: At): void;
 }
 
@@ -110,10 +116,10 @@ export function ComparePanel({ name, comparison, ...rest }: ComparePanelProps) {
   return <Comparison name={name} comparison={comparison} {...rest} />;
 }
 
-function Comparison({ name, comparison, durationS, controlDtS, hoverS, onHover, onSeek }: Omit<ComparePanelProps, 'comparison'> & { comparison: RunComparison }) {
+function Comparison({ name, comparison, durationS, controlDtS, clock, hoverS, onHover, onSeek }: Omit<ComparePanelProps, 'comparison'> & { comparison: RunComparison }) {
   const { width, measure } = useWidth();
-  const table = useMemo(() => rows(comparison), [comparison]);
-  const samples = useMemo(() => Array.from(comparison.timeS, (tS, k): DiffSample => ({ tS, k })), [comparison]);
+  const table = useMemo(() => rows(comparison, clock), [comparison, clock]);
+  const samples = useMemo(() => Array.from(comparison.ticks, (tick, k): DiffSample => ({ tS: clock.timeS(tick), k })), [comparison, clock]);
   const diverged = comparison.fields.filter((f) => f.firstDivergence).length + comparison.flags.filter((f) => f.first).length;
   const n = comparison.ticks.length;
   const fieldPaths = comparison.fields.map((f) => f.path);
@@ -134,7 +140,7 @@ function Comparison({ name, comparison, durationS, controlDtS, hoverS, onHover, 
         B is {name}.{' '}
         {n === 0
           ? 'A and B do not overlap, so nothing is compared.'
-          : `${n} ticks compared, ${comparison.alignment === 'tick' ? 'aligned by tick' : 'by time, B held onto A’s ticks'}, from ${formatTime(comparison.timeS[0]!)} to ${comparison.timeS[n - 1]!.toFixed(3)} s. `}
+          : `${n} ticks compared, ${comparison.alignment === 'tick' ? 'aligned by tick' : 'by time, B held onto A’s ticks'}, from ${formatTime(samples[0]!.tS)} to ${samples[n - 1]!.tS.toFixed(3)} s. `}
         {n > 0 &&
           (diverged === 0
             ? 'No differences: every field both runs have is the same in A and B.'

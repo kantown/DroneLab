@@ -5,14 +5,13 @@
 }
 
 .key.run-a,
-.key.run-b,
-.key.run-b[class*='series-'] {
-  background: var(--series, var(--text-secondary));
+.key.run-b:not([class*='series-']) {
+  background: var(--text-secondary);
 }
 
-.key.run-b,
-.key.run-b[class*='series-'] {
-  background: repeating-linear-gradient(90deg, var(--series, var(--text-secondary)) 0 2px, transparent 2px 5px);
+/* Dashed by a mask, so a series key keeps the colour its own rule gives it. */
+.key.run-b {
+  mask: repeating-linear-gradient(90deg, #000 0 2px, transparent 2px 5px);
 }
 
 .compare-table {

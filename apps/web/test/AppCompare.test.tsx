@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
 import { CORE_PLATFORM_WASM, createFlightCore } from '@dronelab/flight-wasm';
-import { wrapAngle, type Geodetic } from '@dronelab/physics';
+import { nedFromGeodetic, toBinaryAngle, wrapAngle, type Geodetic } from '@dronelab/physics';
 import { createQuadSim, quadRollRecovery, quadRunToLog, type QuadScenario } from '@dronelab/scenarios';
 import { compareRuns, readLog, type TrackPoint } from '@dronelab/telemetry';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -14,7 +14,7 @@ import { formatMetric, unitOf } from '../src/ComparePanel';
 import { runLines, type MapOverlays } from '../src/map';
 import { tickSamples } from '../src/tickView';
 import { fakeFrames } from './frames';
-import { flightSamples, logFile, logStart, tickMessages, tickViews, writeLog } from './logs';
+import { cutBefore, flightSamples, logFile, logStart, ORIGIN, tickMessages, tickViews, writeLog } from './logs';
 
 const seen = vi.hoisted(() => ({ draws: [] as MapOverlays[] }));
 vi.mock('../src/mapSurface', () => ({
@@ -39,6 +39,8 @@ async function flown(scenario: QuadScenario) {
   );
 }
 const [plain, stiff] = [await flown(SHORT), await flown(STIFF)];
+// Its log time from 0.5 s, its page time from 0.
+const cut = cutBefore(new Uint8Array(plain), 500_000);
 
 let frames: ReturnType<typeof fakeFrames>;
 
@@ -85,6 +87,21 @@ async function compare(a: Uint8Array, b: Uint8Array, nameB = 'b.dlog') {
   await waitFor(() => expect(screen.getByRole('status').textContent).toMatch(`Comparing with B, ${nameB}`));
 }
 
+// The readout of the first chart named `name`, hovered `at` of the way along its axis: each line's
+// label to its value.
+function hovered(name: RegExp, at: number) {
+  const plot = screen.getAllByRole('img', { name })[0]!;
+  plot.getBoundingClientRect = () => ({ left: 0 }) as DOMRect;
+  // The plot spans x = 48..584.
+  fireEvent.pointerMove(plot, { clientX: 48 + 536 * at });
+  return new Map(
+    [...plot.parentElement!.querySelectorAll('.tooltip-row')].map((row) => {
+      const value = row.querySelector('strong')!.textContent!;
+      return [row.textContent!.slice(value.length).trim(), value];
+    }),
+  );
+}
+
 const tableRows = () =>
   new Map(
     within(screen.getByRole('table', { name: /B against A/ }))
@@ -126,6 +143,57 @@ it('lists compareRuns’ numbers for a run of the same scenario with other param
   // In degrees on the page, from compareRuns' radians.
   const roll = expected.fields.find((f) => f.path === 'output.rate_setpoint_rad_s.x')!;
   expect(rows.get(roll.path)![1]).toBe(`${formatMetric(roll.rms! * DEG)} °/s`);
+  expect(expected.derived.map((d) => d.kind)).toContain('attitude');
+  for (const d of expected.derived) {
+    const [label, unit, scale] = d.kind === 'attitude' ? ['Attitude difference', '°', DEG] : ['Horizontal distance', 'm', 1];
+    const withUnit = (v: number) => `${formatMetric(v * scale)} ${unit}`;
+    expect(rows.get(`${label} (${d.path})`)).toEqual(
+      d.rms === undefined
+        ? [String(d.compared), '–', '–', 'none']
+        : [
+            String(d.compared),
+            withUnit(d.rms),
+            `${withUnit(d.largest!.value)} at t = ${d.largest!.tS.toFixed(3)} s`,
+            d.firstDivergence ? `t = ${d.firstDivergence.tS.toFixed(3)} s` : 'none',
+          ],
+    );
+  }
+  expect(expected.flags.length).toBeGreaterThan(0);
+  for (const f of expected.flags) {
+    expect(rows.get(f.path)).toEqual([String(f.compared), '–', '–', f.first ? `t = ${f.first.tS.toFixed(3)} s, bits ${f.first.bits.join(', ')}` : 'none']);
+  }
+});
+
+it('times the comparison of a log cut at its front from its start, as its timeline does', async () => {
+  await compare(cut, stiff);
+  fireEvent.click(screen.getByRole('tab', { name: 'Compare' }));
+  expect(screen.getByText(/aligned by tick, from t = 0\.000 s to 1\.500 s\./)).toBeTruthy();
+  const first = compareRuns(columns(cut), columns(stiff)).fields.find((f) => f.path === 'output.motor_front_left')!.firstDivergence!;
+  expect(tableRows().get('output.motor_front_left')![3]).toBe(`t = ${(first.tS - 0.5).toFixed(3)} s`);
+});
+
+it('draws B’s ticks at A’s, as compareRuns pairs them', async () => {
+  await compare(cut, plain);
+  const readout = hovered(/^True roll/, 0.25 / 1.5);
+  expect(readout.get('True roll')).not.toBe('0.00°');
+  expect(readout.get('B: True roll')).toBe(readout.get('True roll'));
+  expect(readout.get('B: Estimate')).toBe(readout.get('Estimate'));
+});
+
+it('reads no B past its end', async () => {
+  await compare(plain, withTruth);
+  expect(hovered(/^True roll/, 0.1).has('B: True roll')).toBe(true);
+  expect([...hovered(/^True roll/, 0.9).keys()].filter((label) => label.startsWith('B: '))).toEqual([]);
+});
+
+it('draws the truth of a B from another origin from A’s', async () => {
+  const away = writeLog(tickMessages(views), logStart({ originLatitudeBam: toBinaryAngle(ORIGIN.latitudeRad + 1e-5) }));
+  await compare(withTruth, away);
+  const northM = nedFromGeodetic(columns(withTruth).origin!, columns(away).origin!).x;
+  expect(northM).toBeGreaterThan(50);
+  const readout = hovered(/^True north position/, 0.5);
+  const metres = (text: string | undefined) => Number(text!.replace(' m', ''));
+  expect(metres(readout.get('B: True north'))).toBeCloseTo(metres(readout.get('True north')) + northM, 1);
 });
 
 it('seeks the timeline to a row’s first divergence', async () => {
