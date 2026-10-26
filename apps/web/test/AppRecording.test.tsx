@@ -113,7 +113,7 @@ const enter = (input: HTMLInputElement, text: string) => {
 };
 
 async function renderApp() {
-  render(<App />);
+  render(<App scenario={quadRollRecovery} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Run to end' }));
   await screen.findByText('Pass');
 }
@@ -206,7 +206,7 @@ it('replays its own export', async () => {
 
 it('replays its own export of a run whose setpoint changed and that was kicked mid-run', async () => {
   const blobs = captureExports();
-  render(<App />);
+  render(<App scenario={quadRollRecovery} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
   while (button('Kick').disabled) fireEvent.click(button('Step 2 ms'));
   const released = Math.round(Number(time()?.slice(4, 9)) / quadRollRecovery.controlDtS);
@@ -234,7 +234,7 @@ it('replays its own export of a run whose setpoint changed and that was kicked m
 
 it('replays its own export of a run whose IMU and gains changed mid-run', async () => {
   const blobs = captureExports();
-  render(<App />);
+  render(<App scenario={quadRollRecovery} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
   for (let i = 0; i < 3; i++) fireEvent.click(button('Step 2 ms'));
   fireEvent.click(button('MPU6050 noise'));
@@ -291,7 +291,7 @@ it('replays the recording again from Reset', async () => {
 });
 
 it('kicks the running loop at the next tick, and a plain Reset starts over without the kick', async () => {
-  render(<App />);
+  render(<App scenario={quadRollRecovery} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Run to end' }));
   const unkicked = tableRows('Roll table (every 0.1 s)');
 
@@ -353,8 +353,9 @@ const QUAD_TOOLS: [string, RegExp][] = [
   ['group', /^Roll rate PID gains$/],
   ['group', /^Estimator gains$/],
   ['group', /^IMU noise$/],
+  ['tablist', /^Views$/],
+  ['tablist', /^Charts$/],
   ['img', /^True roll, its target and its estimate over 10 s, /],
-  ['img', /^Commands of the four motors over 10 s, /],
 ];
 const quadTools = () => QUAD_TOOLS.map(([role, name]) => screen.queryByRole(role, { name }));
 
@@ -403,9 +404,10 @@ it.each([2, 3])('shows a version %s single-axis file as recorded, in its own cha
   expect(screen.queryByText(/^Replay/)).toBeNull();
   expect(screen.getByRole('heading', { name: 'Old recovery' })).toBeTruthy();
   expect(screen.getByText(/^15° → 0°/).textContent).toBe('15° → 0°, pass when |roll − target| < 2° for t ∈ [4, 8] s');
-  expect(screen.getByText('Fail: settled |roll - target| violated at t=4.200 s')).toBeTruthy();
+  expect(within(screen.getByText('Fail').closest('details')!).getByRole('listitem').textContent).toBe('settled |roll - target| violated at t=4.200 s');
   expect(time()).toBe('t = 8.000 s / 8 s');
   for (const name of ['Play', 'Step 4 ms', 'Reset', 'Run to end']) expect(button(name).disabled, name).toBe(true);
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Scenario' }).disabled).toBe(true);
   expect(quadTools()).toEqual(QUAD_TOOLS.map(() => null));
   expect(button('Export run').disabled).toBe(true);
 
@@ -431,6 +433,7 @@ it.each([2, 3])('shows a version %s single-axis file as recorded, in its own cha
   expect(screen.getByRole('heading', { name: 'Roll recovery' })).toBeTruthy();
   expect(screen.getByText('Pass')).toBeTruthy();
   expect(button('Reset').disabled).toBe(false);
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Scenario' }).disabled).toBe(false);
   expect(quadTools().every(Boolean)).toBe(true);
   expect(drafts().map((field) => field.value)).toEqual(['500', 'x', '-1', '-3', '-2']);
   expect(screen.queryByText('Table (every 0.1 s)', { selector: 'summary' })).toBeNull();
@@ -458,7 +461,7 @@ it('refuses a version 3 single-axis file with a sample away from its tick', asyn
 });
 
 it('holds the live run while a single-axis file is viewed, and goes on as it was once it is closed', async () => {
-  render(<App />);
+  render(<App scenario={quadRollRecovery} />);
   await screen.findByRole('button', { name: 'Pause' });
   frames.frame(0);
   frames.frame(50);

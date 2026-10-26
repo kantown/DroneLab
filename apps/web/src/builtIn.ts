@@ -24,11 +24,14 @@ export interface Choice {
   schedule: readonly QuadEventAt[];
 }
 
+// Where the page starts, and what it offers a run with no place: a mission over the map shows the most.
+export const SQUARE_MISSION: Choice = { scenario: quadSquareMission, schedule: NO_EVENTS };
+
 export const BUILT_IN: readonly Choice[] = [
   { scenario: quadRollRecovery, schedule: NO_EVENTS },
   { scenario: quadPositionHold, schedule: NO_EVENTS },
   { scenario: quadAltitudeStep, schedule: quadAltitudeStepSchedule },
-  { scenario: quadSquareMission, schedule: NO_EVENTS },
+  SQUARE_MISSION,
   { scenario: quadGpsOutage, schedule: quadGpsOutageSchedule },
   { scenario: quadCompassOutage, schedule: quadCompassOutageSchedule },
   { scenario: quadLongGpsOutage, schedule: quadLongGpsOutageSchedule },

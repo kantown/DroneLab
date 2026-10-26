@@ -49,23 +49,25 @@ export function Timeline({ controls, tick, done, controlDtS, durationS, disabled
       <div className="timeline-buttons">
         <button type="button" className="timeline-play" disabled={ended} onClick={controls.togglePlay}>
           <Icon d={playing ? ICONS.pause : ICONS.play} />
-          {playing ? 'Pause' : 'Play'}
+          <span className="timeline-label">{playing ? 'Pause' : 'Play'}</span>
         </button>
         <button type="button" disabled={ended} onClick={controls.step}>
           <Icon d={ICONS.step} />
-          Step <span className="timeline-dt">{Number((controlDtS * 1000).toFixed(3))} ms</span>
+          <span className="timeline-label">
+            Step <span className="timeline-dt">{Number((controlDtS * 1000).toFixed(3))} ms</span>
+          </span>
         </button>
         <button ref={reset} type="button" disabled={disabled} onClick={controls.reset}>
           <Icon d={ICONS.reset} />
-          Reset
+          <span className="timeline-label">Reset</span>
         </button>
         <button type="button" disabled={ended} onClick={controls.runToEnd}>
           <Icon d={ICONS.end} />
-          Run to end
+          <span className="timeline-label">Run to end</span>
         </button>
       </div>
       <label className="timeline-speed">
-        Speed
+        <span className="bar-label">Speed</span>
         <select value={speed} disabled={disabled} onChange={(e) => controls.setSpeed(Number(e.currentTarget.value))}>
           {SPEEDS.map((s) => (
             <option key={s} value={s}>
@@ -75,7 +77,7 @@ export function Timeline({ controls, tick, done, controlDtS, durationS, disabled
         </select>
       </label>
       <span className="timeline-time">
-        t = {simTimeS(tick, controlDtS, durationS).toFixed(3)} s / {durationS} s
+        t = {simTimeS(tick, controlDtS, durationS).toFixed(3)} s <span className="timeline-of">/ {durationS} s</span>
       </span>
     </div>
   );
@@ -91,5 +93,5 @@ export interface RunProgressProps {
 // Stands in for the verdict until the run is done: the pass criteria only hold over the whole run.
 export function RunProgress({ playing, tick, controlDtS, durationS }: RunProgressProps) {
   const percent = progressPercent(tick, controlDtS, durationS);
-  return <p className="verdict run-progress">{playing ? `Running… ${percent} %` : `Paused at ${percent} %`}</p>;
+  return <p className="verdict-chip run-progress">{playing ? `Running… ${percent} %` : `Paused at ${percent} %`}</p>;
 }

@@ -12,16 +12,17 @@ import {
 import { geodeticFromNed, nedFromGeodetic, rotate, type Geodetic, type Quat, type Vec3 } from '@dronelab/physics';
 import { tiltErrorRad, tiltRad, type QuadCriteria, type QuadEventAt, type QuadSample, type QuadWaypoint } from '@dronelab/scenarios';
 import { isaAltitudeM, type ImuParams } from '@dronelab/sim-sensors';
-import { memo, useMemo, type ReactNode } from 'react';
+import { memo, useMemo, useState, type ReactNode } from 'react';
 
 import { everyNth, formatDeg, formatSigned } from './chart';
 import { homeOf } from './map';
+import { Tabs } from './Tabs';
 import { TimeChartView, useWidth, type Band, type Marker, type TimeSeries } from './TimeChart';
 import './pid.css';
 import './quad.css';
 
 const DEG = 180 / Math.PI;
-const HEIGHT = 200;
+const HEIGHT = 180;
 const TABLE_EVERY_S = 0.1;
 
 const isAligned = (s: QuadSample) => (s.output.flags & FLIGHT_FLAG_UNALIGNED) === 0;
@@ -428,76 +429,90 @@ export interface QuadChartsProps {
   durationS: number;
   controlDtS: number;
   criteria: QuadCriteria;
-  // Shared by every plot and the 3D view, so one crosshair reads them all at the same t.
+  // Shared by every plot shown and the views, so one crosshair reads them all at the same t.
   hoverS: number | null;
   onHover(tS: number | null): void;
 }
 
-type Sections = readonly { title: string; panels: readonly QuadPanelName[] }[];
+type Groups = readonly { title: string; panels: readonly QuadPanelName[] }[];
 
-const ATTITUDE: Sections = [
+const ATTITUDE: Groups = [
   { title: 'Attitude', panels: ['roll', 'pitch', 'yaw', 'tiltError'] },
   { title: 'Rate loops', panels: ['rollLoop', 'rollPid', 'pitchLoop', 'pitchPid', 'yawLoop', 'yawPid'] },
 ];
-const IMU: Sections = [{ title: 'IMU and estimator', panels: ['gyro', 'accel', 'gyroBias'] }];
-const SECTIONS: Sections = [...ATTITUDE, { title: 'Motors and altitude', panels: ['motors', 'altitude'] }, ...IMU];
-// Its altitude chart has the barometer and the estimate.
-const NAVIGATION_SECTIONS: Sections = [
-  ...ATTITUDE,
-  { title: 'Motors', panels: ['motors'] },
+const IMU: Groups = [{ title: 'IMU and estimator', panels: ['gyro', 'accel', 'gyroBias'] }];
+const GROUPS: Groups = [...ATTITUDE, { title: 'Motors and altitude', panels: ['motors', 'altitude'] }, ...IMU];
+// First, as what a run with a place is about; its altitude chart has the barometer and the estimate.
+const NAVIGATION_GROUPS: Groups = [
   {
     title: 'Navigation',
     panels: ['positionNorth', 'positionEast', 'navAltitude', 'velocityNorth', 'velocityEast', 'velocityUp', 'heading', 'mission'],
   },
+  ...ATTITUDE,
+  { title: 'Motors', panels: ['motors'] },
   ...IMU,
 ];
 
+const MARKS = (
+  <ul className="legend pid-legend quad-marks">
+    <li>
+      <span className="key release" />
+      Released
+    </li>
+    <li>
+      <span className="key setpoint-change" />
+      Setpoint change
+    </li>
+    <li>
+      <span className="key kick" />
+      Kick
+    </li>
+  </ul>
+);
+
 // Small multiples rather than one plot: roll and pitch each have their own target, and the rates, the
-// motors, the altitude and the accelerometer have units of their own.
+// motors, the altitude and the accelerometer have units of their own. One group of them at a time,
+// the first until another is picked, and the one picked kept for a run that has it too.
 export function QuadCharts({ samples, events, imu, place, ...rest }: QuadChartsProps) {
   const { width, measure } = useWidth();
+  const [picked, setPicked] = useState<string | null>(null);
   const marks = useMemo(() => quadMarks(samples, events), [samples, events]);
   const context = useMemo(() => panelContext(imu, events, rest.controlDtS, place), [imu, events, rest.controlDtS, place]);
+  const groups = context.navigation ? NAVIGATION_GROUPS : GROUPS;
+  const shown = groups.find((group) => group.title === picked) ?? groups[0]!;
   const view = (panel: QuadPanelName) =>
     width > 0 && <QuadChartView {...rest} samples={samples} marks={marks} context={context} panel={panel} width={width} />;
 
   return (
-    <>
-      <ul className="legend pid-legend quad-marks">
-        <li>
-          <span className="key release" />
-          Released
-        </li>
-        <li>
-          <span className="key setpoint-change" />
-          Setpoint change
-        </li>
-        <li>
-          <span className="key kick" />
-          Kick
-        </li>
-      </ul>
-      {(context.navigation ? NAVIGATION_SECTIONS : SECTIONS).map((section, s) => (
-        <section key={section.title} className="quad-section">
-          <h3>{section.title}</h3>
-          {section.panels.map((panel, i) => (
-            <QuadPanelBlock key={panel} panel={panel} context={context}>
-              <div ref={s === 0 && i === 0 ? measure : undefined} className="plot quad-plot">
-                {view(panel)}
-              </div>
-              <QuadTable panel={panel} samples={samples} context={context} controlDtS={rest.controlDtS} />
-            </QuadPanelBlock>
-          ))}
-        </section>
-      ))}
-    </>
+    <Tabs
+      label="Charts"
+      tabs={groups.map((group) => ({
+        id: group.title,
+        label: group.title,
+        panel: group === shown && (
+          <div className="quad-grid">
+            {group.panels.map((panel, i) => (
+              <QuadPanelBlock key={panel} panel={panel} context={context}>
+                <div ref={i === 0 ? measure : undefined} className="plot quad-plot">
+                  {view(panel)}
+                </div>
+                <QuadTable panel={panel} samples={samples} context={context} controlDtS={rest.controlDtS} />
+              </QuadPanelBlock>
+            ))}
+          </div>
+        ),
+      }))}
+      selected={shown.title}
+      onSelect={setPicked}
+      aside={MARKS}
+    />
   );
 }
 
 function QuadPanelBlock({ panel, context, children }: { panel: QuadPanelName; context: PanelContext; children: ReactNode }) {
   const series = usePanelSeries(panel, context);
   return (
-    <div>
+    <div className="quad-panel">
       <p className="pid-caption">{QUAD_PANELS[panel].caption}</p>
       {series.length > 1 && <Legend series={series} />}
       {children}

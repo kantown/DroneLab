@@ -57,13 +57,16 @@ it('offers the speeds from the spec with the current one selected', () => {
   const html = render({}, { speed: 0.5 });
   expect([...html.matchAll(/<option[^>]*>([^<]+)<\/option>/g)].map((m) => m[1])).toEqual(['0.1×', '0.5×', '1×', '2×', '10×']);
   expect(html).toMatch(/<option value="0.5" selected="">/);
-  expect(html).toMatch(/<label class="timeline-speed">Speed<select/);
+  expect(html).toMatch(/<label class="timeline-speed"><span class="bar-label">Speed<\/span><select/);
 });
 
 it('shows the sim time to the millisecond out of the duration', () => {
-  expect(render()).toContain('t = 0.000 s / 10 s');
-  expect(render({ tick: 1 })).toContain('t = 0.002 s / 10 s');
-  expect(render({ tick: 5001, done: true })).toContain('t = 10.000 s / 10 s');
+  const text = (html: string) => html.replace(/<[^>]+>/g, '');
+  expect(text(render())).toContain('t = 0.000 s / 10 s');
+  expect(text(render({ tick: 1 }))).toContain('t = 0.002 s / 10 s');
+  expect(text(render({ tick: 5001, done: true }))).toContain('t = 10.000 s / 10 s');
+  // Kept whole, so that a narrow bar breaks the readout before the duration rather than inside it.
+  expect(render()).toContain('<span class="timeline-of">/ 10 s</span>');
 });
 
 it('reports progress while running or paused, in place of a verdict', () => {

@@ -73,23 +73,43 @@ function Charts() {
 }
 
 const charts = <Charts />;
-const PLOTS = [
-  /^True roll, /,
-  /^True pitch, /,
-  /^True yaw rate /,
-  /^Tilt error /,
-  /^Roll rate setpoint /,
-  /^P, I and D terms of the roll /,
-  /^Pitch rate setpoint /,
-  /^P, I and D terms of the pitch /,
-  /^Yaw rate setpoint /,
-  /^P, I and D terms of the yaw /,
-  /^Commands of the four motors /,
-  /^Altitude /,
-  /^Gyro reading /,
-  /^Accelerometer reading /,
-  /^Gyro bias estimate /,
+const AXES = ['x (forward)', 'y (right)', 'z (down)'];
+// Each group's plots and their legends; a plot of one line has none.
+const GROUPS: { name: string; plots: RegExp[]; legends: string[][] }[] = [
+  {
+    name: 'Attitude',
+    plots: [/^True roll, /, /^True pitch, /, /^True yaw rate /, /^Tilt error /],
+    legends: [
+      ['Target', 'True roll', 'Estimate'],
+      ['Target', 'True pitch', 'Estimate'],
+      ['Target', 'True yaw rate'],
+    ],
+  },
+  {
+    name: 'Rate loops',
+    plots: [
+      /^Roll rate setpoint /,
+      /^P, I and D terms of the roll /,
+      /^Pitch rate setpoint /,
+      /^P, I and D terms of the pitch /,
+      /^Yaw rate setpoint /,
+      /^P, I and D terms of the yaw /,
+    ],
+    legends: [1, 2, 3].flatMap(() => [
+      ['Setpoint', 'Measured'],
+      ['P', 'I', 'D'],
+    ]),
+  },
+  { name: 'Motors and altitude', plots: [/^Commands of the four motors /, /^Altitude /], legends: [['Front left', 'Front right', 'Rear right', 'Rear left']] },
+  {
+    name: 'IMU and estimator',
+    plots: [/^Gyro reading /, /^Accelerometer reading /, /^Gyro bias estimate /],
+    legends: [AXES, AXES, ['Estimate x', 'True x', 'Estimate y', 'True y', 'Estimate z', 'True z']],
+  },
 ];
+const MARKS = ['Released', 'Setpoint change', 'Kick'];
+const ATTITUDE_PLOTS = GROUPS[0]!.plots.length;
+const tab = (name: string) => fireEvent.click(screen.getByRole('tab', { name }));
 
 function renderCharts() {
   const view = render(charts);
@@ -97,30 +117,26 @@ function renderCharts() {
   return view;
 }
 
-it('shows the legends and captions at once and the plots only once the container has been measured', () => {
+it('shows one group at a time, the first at once with its legends and captions, and its plots once the container has been measured', () => {
   const { container } = render(charts);
-  const legends = [...container.querySelectorAll('ul.legend')].map((ul) => [...ul.querySelectorAll('li')].map((li) => li.textContent));
-  const axes = ['x (forward)', 'y (right)', 'z (down)'];
-  expect(legends).toEqual([
-    ['Released', 'Setpoint change', 'Kick'],
-    ['Target', 'True roll', 'Estimate'],
-    ['Target', 'True pitch', 'Estimate'],
-    ['Target', 'True yaw rate'],
-    ...[1, 2, 3].flatMap(() => [
-      ['Setpoint', 'Measured'],
-      ['P', 'I', 'D'],
-    ]),
-    ['Front left', 'Front right', 'Rear right', 'Rear left'],
-    axes,
-    axes,
-    ['Estimate x', 'True x', 'Estimate y', 'True y', 'Estimate z', 'True z'],
-  ]);
-  expect([...container.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Attitude', 'Rate loops', 'Motors and altitude', 'IMU and estimator']);
+  const legends = () => [...container.querySelectorAll('ul.legend')].map((ul) => [...ul.querySelectorAll('li')].map((li) => li.textContent));
+  expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(GROUPS.map((group) => group.name));
+  expect(screen.getByRole('tab', { selected: true }).textContent).toBe('Attitude');
+  expect(legends()).toEqual([MARKS, ...GROUPS[0]!.legends]);
+  expect(container.querySelectorAll('.pid-caption')).toHaveLength(ATTITUDE_PLOTS);
   expect(container.querySelector('svg')).toBeNull();
 
   act(() => resize?.([{ contentRect: { width: 600 } }]));
-  expect(container.querySelectorAll('svg')).toHaveLength(PLOTS.length);
-  for (const plot of PLOTS) expect(screen.getByRole('img', { name: plot }).getAttribute('width')).toBe('600');
+  // The width measured on one group's first plot holds for the next, which is measured in turn.
+  for (const { name, plots, legends: shown } of GROUPS) {
+    tab(name);
+    expect(screen.getByRole('tabpanel', { name })).toBeTruthy();
+    expect(legends()).toEqual([MARKS, ...shown]);
+    expect(container.querySelectorAll('svg')).toHaveLength(plots.length);
+    for (const plot of plots) expect(screen.getByRole('img', { name: plot }).getAttribute('width')).toBe('600');
+  }
+  act(() => resize?.([{ contentRect: { width: 400 } }]));
+  expect(screen.getByRole('img', { name: /^Gyro reading / }).getAttribute('width')).toBe('400');
 });
 
 it('stops observing the container on unmount', () => {
@@ -129,7 +145,7 @@ it('stops observing the container on unmount', () => {
   expect(disconnect).toHaveBeenCalledOnce();
 });
 
-it('reads every plot at the time one is hovered, and hides them all on leave', () => {
+it('reads every plot shown at the time one is hovered, those of another group too, and hides them all on leave', () => {
   const { container } = renderCharts();
   const pitch = screen.getByRole('img', { name: /^True pitch, / });
   pitch.getBoundingClientRect = () => ({ left: 100 }) as DOMRect;
@@ -137,14 +153,17 @@ it('reads every plot at the time one is hovered, and hides them all on leave', (
   // The plot spans x = 48..584 for t = 0..1 s, so t = 0.5 s is 316 px into the svg.
   fireEvent.pointerMove(pitch, { clientX: 100 + 316 });
   expect(onHover).toHaveBeenLastCalledWith(0.5);
-  const times = [...container.querySelectorAll('.tooltip-time')].map((el) => el.textContent);
-  expect(times).toEqual(Array(PLOTS.length).fill('t = 0.500 s'));
+  const times = () => [...container.querySelectorAll('.tooltip-time')].map((el) => el.textContent);
+  expect(times()).toEqual(Array(ATTITUDE_PLOTS).fill('t = 0.500 s'));
   const value = (label: string) => screen.getAllByText(label, { selector: '.tooltip-row' }).map((row) => row.querySelector('strong')?.textContent);
   expect(value('True pitch')).toEqual(['+10.00°']);
   expect(value('Estimate')).toEqual(['0.00°', '+9.00°']);
+
+  tab('Motors and altitude');
+  expect(times()).toEqual(['t = 0.500 s', 't = 0.500 s']);
   expect(value('Rear left')).toEqual(['0.200']);
 
-  fireEvent.pointerLeave(pitch);
+  fireEvent.pointerLeave(screen.getByRole('img', { name: /^Commands of the four motors / }));
   expect(onHover).toHaveBeenLastCalledWith(null);
   expect(container.querySelector('.tooltip')).toBeNull();
 });
@@ -206,47 +225,48 @@ it('announces the readout of the plot in use alone, though every plot shows it',
   const pitch = screen.getByRole('img', { name: /^True pitch, / });
   pitch.getBoundingClientRect = () => ({ left: 100 }) as DOMRect;
   fireEvent.pointerMove(pitch, { clientX: 100 + 316 });
-  expect(container.querySelectorAll('.tooltip')).toHaveLength(PLOTS.length);
+  expect(container.querySelectorAll('.tooltip')).toHaveLength(ATTITUDE_PLOTS);
   const announced = screen.getAllByRole('status');
   expect(announced).toHaveLength(1);
   expect(announced[0]?.parentElement).toBe(pitch.parentElement);
 
   fireEvent.pointerLeave(pitch);
-  const motors = screen.getByRole('img', { name: /^Commands of the four motors / });
-  fireEvent.keyDown(motors, { key: 'ArrowRight' });
-  expect(screen.getAllByRole('status').map((el) => el.parentElement)).toEqual([motors.parentElement]);
-  fireEvent.blur(motors);
+  const tilt = screen.getByRole('img', { name: /^Tilt error / });
+  fireEvent.keyDown(tilt, { key: 'ArrowRight' });
+  expect(screen.getAllByRole('status').map((el) => el.parentElement)).toEqual([tilt.parentElement]);
+  fireEvent.blur(tilt);
   expect(screen.queryAllByRole('status')).toEqual([]);
 });
 
 it('hands the announcement to the plot that last moved the readout', () => {
   renderCharts();
-  const motors = screen.getByRole('img', { name: /^Commands of the four motors / });
-  fireEvent.keyDown(motors, { key: 'ArrowRight' });
+  const tilt = screen.getByRole('img', { name: /^Tilt error / });
+  fireEvent.keyDown(tilt, { key: 'ArrowRight' });
   const pitch = screen.getByRole('img', { name: /^True pitch, / });
   pitch.getBoundingClientRect = () => ({ left: 100 }) as DOMRect;
   fireEvent.pointerMove(pitch, { clientX: 100 + 316 });
   expect(screen.getAllByRole('status').map((el) => el.parentElement)).toEqual([pitch.parentElement]);
-  fireEvent.keyDown(motors, { key: 'ArrowRight' });
-  expect(screen.getAllByRole('status').map((el) => el.parentElement)).toEqual([motors.parentElement]);
+  fireEvent.keyDown(tilt, { key: 'ArrowRight' });
+  expect(screen.getAllByRole('status').map((el) => el.parentElement)).toEqual([tilt.parentElement]);
 });
 
 it('keeps a plot it has left quiet when another plot moves the readout back to its time', () => {
   renderCharts();
-  const motors = screen.getByRole('img', { name: /^Commands of the four motors / });
+  const tilt = screen.getByRole('img', { name: /^Tilt error / });
   const pitch = screen.getByRole('img', { name: /^True pitch, / });
-  fireEvent.keyDown(motors, { key: 'ArrowRight' });
-  fireEvent.blur(motors);
+  fireEvent.keyDown(tilt, { key: 'ArrowRight' });
+  fireEvent.blur(tilt);
   fireEvent.keyDown(pitch, { key: 'ArrowRight' });
   expect(screen.getAllByRole('status').map((el) => el.parentElement)).toEqual([pitch.parentElement]);
 });
 
 it('steps the shared readout 0.1 s per arrow key from any plot', () => {
   const { container } = renderCharts();
+  tab('Motors and altitude');
   const motors = screen.getByRole('img', { name: /^Commands of the four motors / });
   fireEvent.keyDown(motors, { key: 'ArrowRight' });
   fireEvent.keyDown(motors, { key: 'ArrowRight' });
-  expect(new Set([...container.querySelectorAll('.tooltip-time')].map((el) => el.textContent))).toEqual(new Set(['t = 0.100 s']));
+  expect([...container.querySelectorAll('.tooltip-time')].map((el) => el.textContent)).toEqual(['t = 0.100 s', 't = 0.100 s']);
 });
 
 const rows = (summary: string) => {
@@ -263,7 +283,6 @@ it('lists a table under each plot, every 0.1 s, with the units in the headers', 
     ['Pitch table (every 0.1 s)', ['t (s)', 'Target (°)', 'True pitch (°)', 'Estimate (°)'], ['0.0', '+5.00', '0.00', '–']],
     ['Yaw rate table (every 0.1 s)', ['t (s)', 'Target (°/s)', 'True yaw rate (°/s)'], ['0.0', '0.00', '0.00']],
     ['Tilt error table (every 0.1 s)', ['t (s)', 'Tilt error (°)'], ['0.0', '5.000']],
-    ['Motor table (every 0.1 s)', ['t (s)', 'Front left', 'Front right', 'Rear right', 'Rear left'], ['0.0', '0.500', '0.500', '0.500', '0.000']],
   ];
   for (const [summary, head, first] of tables) {
     const table = rows(summary);
@@ -274,27 +293,46 @@ it('lists a table under each plot, every 0.1 s, with the units in the headers', 
   expect(rows('Pitch table (every 0.1 s)').body[10]).toEqual(['1.0', '+5.00', '+20.00', '+19.00']);
   expect(rows('Yaw rate table (every 0.1 s)').body[10]).toEqual(['1.0', '0.00', (-0.2 / RAD).toFixed(2)]);
   expect(rows('Tilt error table (every 0.1 s)').body[10]).toEqual(['1.0', '15.000']);
-  expect(rows('Motor table (every 0.1 s)').body[10]).toEqual(['1.0', '0.500', '0.500', '0.500', '0.400']);
 
-  const more: [string, string[]][] = [
-    ['Roll rate loop table (every 0.1 s)', ['t (s)', 'Setpoint (°/s)', 'Measured (°/s)']],
-    ['Roll rate PID table (every 0.1 s)', ['t (s)', 'P', 'I', 'D']],
-    ['Pitch rate loop table (every 0.1 s)', ['t (s)', 'Setpoint (°/s)', 'Measured (°/s)']],
-    ['Pitch rate PID table (every 0.1 s)', ['t (s)', 'P', 'I', 'D']],
-    ['Yaw rate loop table (every 0.1 s)', ['t (s)', 'Setpoint (°/s)', 'Measured (°/s)']],
-    ['Yaw rate PID table (every 0.1 s)', ['t (s)', 'P', 'I', 'D']],
-    ['Altitude table (every 0.1 s)', ['t (s)', 'Altitude (m)']],
-    ['Gyro table (every 0.1 s)', ['t (s)', 'x (forward) (°/s)', 'y (right) (°/s)', 'z (down) (°/s)']],
-    ['Accelerometer table (every 0.1 s)', ['t (s)', 'x (forward) (m/s²)', 'y (right) (m/s²)', 'z (down) (m/s²)']],
+  tab('Motors and altitude');
+  const motors = rows('Motor table (every 0.1 s)');
+  expect(motors.head).toEqual(['t (s)', 'Front left', 'Front right', 'Rear right', 'Rear left']);
+  expect(motors.body).toHaveLength(11);
+  expect(motors.body[0]).toEqual(['0.0', '0.500', '0.500', '0.500', '0.000']);
+  expect(motors.body[10]).toEqual(['1.0', '0.500', '0.500', '0.500', '0.400']);
+
+  const more: [string, [string, string[]][]][] = [
     [
-      'Gyro bias table (every 0.1 s)',
-      ['t (s)', 'Estimate x (°/s)', 'True x (°/s)', 'Estimate y (°/s)', 'True y (°/s)', 'Estimate z (°/s)', 'True z (°/s)'],
+      'Rate loops',
+      [
+        ['Roll rate loop table (every 0.1 s)', ['t (s)', 'Setpoint (°/s)', 'Measured (°/s)']],
+        ['Roll rate PID table (every 0.1 s)', ['t (s)', 'P', 'I', 'D']],
+        ['Pitch rate loop table (every 0.1 s)', ['t (s)', 'Setpoint (°/s)', 'Measured (°/s)']],
+        ['Pitch rate PID table (every 0.1 s)', ['t (s)', 'P', 'I', 'D']],
+        ['Yaw rate loop table (every 0.1 s)', ['t (s)', 'Setpoint (°/s)', 'Measured (°/s)']],
+        ['Yaw rate PID table (every 0.1 s)', ['t (s)', 'P', 'I', 'D']],
+      ],
+    ],
+    ['Motors and altitude', [['Altitude table (every 0.1 s)', ['t (s)', 'Altitude (m)']]]],
+    [
+      'IMU and estimator',
+      [
+        ['Gyro table (every 0.1 s)', ['t (s)', 'x (forward) (°/s)', 'y (right) (°/s)', 'z (down) (°/s)']],
+        ['Accelerometer table (every 0.1 s)', ['t (s)', 'x (forward) (m/s²)', 'y (right) (m/s²)', 'z (down) (m/s²)']],
+        [
+          'Gyro bias table (every 0.1 s)',
+          ['t (s)', 'Estimate x (°/s)', 'True x (°/s)', 'Estimate y (°/s)', 'True y (°/s)', 'Estimate z (°/s)', 'True z (°/s)'],
+        ],
+      ],
     ],
   ];
-  for (const [summary, head] of more) {
-    const table = rows(summary);
-    expect(table.head).toEqual(head);
-    expect(table.body).toHaveLength(11);
+  for (const [group, groupTables] of more) {
+    tab(group);
+    for (const [summary, head] of groupTables) {
+      const table = rows(summary);
+      expect(table.head).toEqual(head);
+      expect(table.body).toHaveLength(11);
+    }
   }
   expect(rows('Accelerometer table (every 0.1 s)').body[0]).toEqual(['0.0', '0.00', '0.00', '-9.81']);
 });

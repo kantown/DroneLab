@@ -3,7 +3,6 @@
   flex-wrap: wrap;
   gap: 8px 16px;
   align-items: center;
-  margin: 0 0 16px;
 }
 
 .timeline-buttons {
@@ -77,24 +76,4 @@
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-/* Below this the four buttons no longer fit one row inside the card. */
-@media (max-width: 520px) {
-  .timeline-buttons {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    width: 100%;
-  }
-
-  .timeline button {
-    justify-content: center;
-  }
-}
-
-/* Doubled so it outranks .verdict, which styles.css loads after this file. */
-.verdict.run-progress {
-  color: var(--text-secondary);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
 }

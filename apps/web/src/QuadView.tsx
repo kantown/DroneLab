@@ -31,7 +31,7 @@ function webGlRenderer(canvas: HTMLCanvasElement): SceneRenderer {
 }
 
 // Wide on a desktop, not too short on a phone.
-export const viewHeight = (width: number) => Math.min(440, Math.max(240, Math.round((width * 9) / 16)));
+export const viewHeight = (width: number) => Math.min(500, Math.max(240, Math.round((width * 9) / 16)));
 
 const css = (el: Element, name: string, fallback: string) => getComputedStyle(el).getPropertyValue(name).trim() || fallback;
 
@@ -125,12 +125,13 @@ export function QuadView({ samples, hoverS, controlDtS, vehicle, initial, naviga
 
     const observer = new ResizeObserver(([entry]) => {
       const width = Math.round(entry?.contentRect.width ?? 0);
-      if (width <= 0) return;
+      // Hidden, as behind another tab: nothing to draw until it shows again.
+      measured = width > 0;
+      if (!measured) return;
       const height = viewHeight(width);
       renderer.setSize(width, height);
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
-      measured = true;
       draw();
     });
     observer.observe(el);
@@ -182,14 +183,22 @@ export function QuadView({ samples, hoverS, controlDtS, vehicle, initial, naviga
     [navigation, samples, initial, hoverS],
   );
 
-  // Another run, picked or imported, is framed afresh with its waypoints; a reset or an edit keeps
-  // the camera where it was put.
-  const framedRun = useRef({ initial, mission: navigation?.mission });
+  // Another run, picked or imported, is framed afresh with its waypoints, and again once its own samples
+  // come in: the render that changes the run can still hold the last run's, whose track would set how
+  // far back the camera stands. A reset or an edit keeps the camera where it was put.
+  const framedRun = useRef<{ initial: QuadInitial; mission?: MapRun['mission']; lastSamples: readonly QuadSample[] | null }>({
+    initial,
+    mission: navigation?.mission,
+    lastSamples: null,
+  });
   useEffect(() => {
     if (!stage) return;
-    const run = { initial, mission: navigation?.mission };
-    if (run.initial !== framedRun.current.initial || run.mission !== framedRun.current.mission) {
-      framedRun.current = run;
+    const run = framedRun.current;
+    if (initial !== run.initial || navigation?.mission !== run.mission) {
+      framedRun.current = { initial, mission: navigation?.mission, lastSamples: samples };
+      stage.reframe();
+    } else if (run.lastSamples && samples !== run.lastSamples) {
+      run.lastSamples = null;
       stage.reframe();
     }
     stage.show(pose, samples, flown);

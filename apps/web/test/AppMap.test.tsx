@@ -89,7 +89,7 @@ it('draws the mission a replayed run edits', async () => {
   const schedule: QuadEventAt[] = [{ tick: 100, event: { kind: 'mission', waypoints: edited, current: 0 } }];
   const sim = createQuadSim(located, await createFlightCore(wasm), schedule);
   while (!sim.done) sim.step();
-  render(<App />);
+  render(<App scenario={quadRollRecovery} />);
   // Ended, so the button comes back only with the imported run.
   fireEvent.click(await screen.findByRole('button', { name: 'Run to end' }));
   fireEvent.change(screen.getByLabelText('Recording file'), {

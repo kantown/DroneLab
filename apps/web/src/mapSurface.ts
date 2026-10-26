@@ -7,6 +7,9 @@ import type { CreateMapSurface, LngLat, MapColors, MapOverlays, MapTheme } from 
 // Its own guess resolves next to the bundle, where Vite does not put it.
 setWorkerUrl(workerUrl);
 
+// A lone origin would otherwise zoom in as far as the map goes.
+const FIT = { padding: 48, maxZoom: 18 };
+
 const styleUrl = ({ dark }: MapTheme) => `https://tiles.openfreemap.org/styles/${dark ? 'dark' : 'liberty'}`;
 
 type GeoJson = Parameters<GeoJSONSource['setData']>[0];
@@ -39,8 +42,7 @@ export const maplibreSurface: CreateMapSurface = (container, { bounds, theme, on
       container,
       style: styleUrl(theme),
       bounds,
-      // A lone origin would otherwise zoom in as far as the map goes.
-      fitBoundsOptions: { padding: 48, maxZoom: 18 },
+      fitBoundsOptions: FIT,
       // The view shows the attribution itself, and follows its own container's size.
       attributionControl: false,
       trackResize: false,
@@ -53,6 +55,9 @@ export const maplibreSurface: CreateMapSurface = (container, { bounds, theme, on
 
   let colors = theme.colors;
   let styled = false;
+  // Started hidden, as behind another tab, the map had no size to fit the bounds to; it fits them at
+  // the first resize that gives it one.
+  let unfitted = container.clientWidth > 0 ? null : bounds;
   let latest: MapOverlays | null = null;
   const vehicle = marker('map-vehicle', 'True position', true);
   const estimate = marker('map-estimate', 'Estimate');
@@ -150,6 +155,10 @@ export const maplibreSurface: CreateMapSurface = (container, { bounds, theme, on
     },
     resize() {
       map.resize();
+      if (unfitted && container.clientWidth > 0) {
+        map.fitBounds(unfitted, { ...FIT, animate: false });
+        unfitted = null;
+      }
     },
     restyle(next: MapTheme) {
       colors = next.colors;
