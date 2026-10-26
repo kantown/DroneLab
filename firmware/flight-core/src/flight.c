@@ -221,8 +221,15 @@ FlightOutput flight_update(FlightState *state, const FlightParams *params, const
                            const ControlTarget *target, float dt) {
     FlightOutput out = {0};
 
-    EstimatorStatus status = estimator_update(&state->attitude, &params->attitude, &sensors->gyro_rad_s,
-                                              &sensors->accel_m_s2, dt);
+    EstimatorInput input = {
+        .gyro_rad_s = sensors->gyro_rad_s,
+        .accel_m_s2 = sensors->accel_m_s2,
+        .mag_ut = sensors->mag_ut,
+        .mag_fresh = (sensors->fresh & SENSOR_FRESH_MAG) != 0,
+        .acceleration_m_s2 = state->position.acceleration_m_s2,
+        .has_acceleration = state->position.acceleration_valid,
+    };
+    EstimatorStatus status = estimator_update(&state->attitude, &params->attitude, &input, dt);
     out.attitude = state->attitude.attitude;
     out.gyro_bias_rad_s = state->attitude.gyro_bias_rad_s;
     const PositionEstimate *estimate = &state->position.estimate;
@@ -234,8 +241,9 @@ FlightOutput flight_update(FlightState *state, const FlightParams *params, const
     }
     out.mission_index = state->mission.index;
 
+    if (!state->attitude.has_heading) out.flags = FLIGHT_FLAG_NO_HEADING;
     bool failsafe = status == ESTIMATOR_REJECTED || !target_flyable(target);
-    if (failsafe) out.flags = FLIGHT_FLAG_FAILSAFE;
+    if (failsafe) out.flags |= FLIGHT_FLAG_FAILSAFE;
     /* A core that does not know its attitude never spins the motors, failsafe or not. */
     if (!state->attitude.aligned) {
         out.flags |= FLIGHT_FLAG_UNALIGNED;

@@ -19,10 +19,11 @@ static const FlightParams defaults = {
     .pitch_rate = {.kp = 0.12f, .ki = 0.6f, .kd = 0.003f, .i_limit = 0.2f, .out_limit = 0.4f},
     .yaw_rate = {.kp = 0.2f, .ki = 0.1f, .kd = 0.001f, .i_limit = 0.1f, .out_limit = 0.3f},
     .d_cutoff_hz = 0.0f,
-    /* A one-sample window aligns on the first frame; kp = ki = 0 holds an estimate a test sets. */
+    /* A one-sample window aligns on the first frame; kp = ki = 0 holds an estimate a test sets, and
+       with a magnetometer timeout no test reaches so does a heading. */
     .attitude = {.kp = 0.0f, .ki = 0.0f, .bias_limit_rad_s = 1.0f, .align_samples = 1,
                  .align_accel_spread_m_s2 = 0.5f, .align_gyro_spread_rad_s = 0.05f,
-                 .align_timeout_s = 1.0f},
+                 .align_timeout_s = 1.0f, .mag_timeout_s = 1e9f},
     .navigation = {.position_kp = 0.4f,
                    .velocity = {.kp = 1.5f, .ki = 0.5f, .i_limit = 3.0f, .out_limit = 5.0f},
                    .altitude_kp = 0.75f,
@@ -307,20 +308,20 @@ static void test_until_aligned_every_motor_is_zero_even_on_failsafe(void) {
     params.attitude.align_samples = 3;
     FlightOutput out = still(hover);
     assert_motors(0.0f, 0.0f, 0.0f, 0.0f, out);
-    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_UNALIGNED, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_UNALIGNED | FLIGHT_FLAG_NO_HEADING, out.flags);
 
     out = still(target(NAN, 0.0f, 0.0f, 0.5f));
     assert_motors(0.0f, 0.0f, 0.0f, 0.0f, out);
-    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_UNALIGNED | FLIGHT_FLAG_FAILSAFE, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_UNALIGNED | FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, out.flags);
 
     out = still(hover);
-    TEST_ASSERT_EQUAL_UINT32(0, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING, out.flags);
     assert_motors(0.5f, 0.5f, 0.5f, 0.5f, out);
 }
 
 static void test_level_and_still_runs_all_four_at_the_throttle(void) {
     FlightOutput out = still(hover);
-    TEST_ASSERT_EQUAL_UINT32(0, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING, out.flags);
     assert_motors(0.5f, 0.5f, 0.5f, 0.5f, out);
 }
 
@@ -393,7 +394,7 @@ static void ramp_rate(void) {
    next one D again, through the filter started afresh. */
 static void assert_d_primes_afresh(void) {
     FlightOutput first = tick(level_frame(vec(0.3f, 0.3f, 0.3f)), hover);
-    TEST_ASSERT_EQUAL_UINT32(0, first.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING, first.flags);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, first.roll_rate_pid.d);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, first.pitch_rate_pid.d);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, first.yaw_rate_pid.d);
@@ -408,7 +409,7 @@ static void test_the_first_rate_loop_tick_after_alignment_gives_no_d(void) {
     params.attitude.align_gyro_spread_rad_s = 1.0f;
     tick(level_frame(vec(0.2f, 0.0f, 0.0f)), hover);
     FlightOutput aligned = tick(level_frame(vec(0.0f, 0.1f, 0.0f)), hover);
-    TEST_ASSERT_EQUAL_UINT32(0, aligned.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING, aligned.flags);
     TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.1f, aligned.gyro_bias_rad_s.x);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, aligned.roll_rate_pid.d);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, aligned.pitch_rate_pid.d);
@@ -429,8 +430,8 @@ static void test_the_first_rate_loop_tick_after_failsafe_gives_no_d(void) {
     align_level();
     ramp_rate();
     SensorFrame bad = level_frame(vec(NAN, 0.0f, 0.0f));
-    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE, tick(bad, hover).flags);
-    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE, tick(bad, hover).flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, tick(bad, hover).flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, tick(bad, hover).flags);
     assert_d_primes_afresh();
 }
 
@@ -454,7 +455,7 @@ static void test_a_dt_small_enough_to_overflow_the_derivative_primes_again(void)
     align_level();
     ramp_rate();
     FlightOutput out = tick_at(level_frame(vec(1.0f, 0.0f, 0.0f)), hover, 1e-40f);
-    TEST_ASSERT_EQUAL_UINT32(0, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING, out.flags);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, out.roll_rate_pid.d);
     TEST_ASSERT_TRUE(isfinite(state.rate_derivative_rad_s2.x));
     FlightOutput next = tick(level_frame(vec(1.1f, 0.0f, 0.0f)), hover);
@@ -474,7 +475,7 @@ static void test_zero_throttle_stops_the_motors_skips_the_rate_loop_and_clears_i
     const float throttles[] = {0.0f, -0.5f};
     for (int i = 0; i < 2; i++) {
         FlightOutput off = tick(level_frame(vec(-0.5f, 0.5f, -0.5f)), target(0.3f, 0.3f, 1.0f, throttles[i]));
-        TEST_ASSERT_EQUAL_UINT32(0, off.flags);
+        TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING, off.flags);
         assert_motors(0.0f, 0.0f, 0.0f, 0.0f, off);
         TEST_ASSERT_EQUAL_FLOAT(0.0f, off.roll_rate_pid.out);
         TEST_ASSERT_EQUAL_FLOAT(0.0f, off.rate_setpoint_rad_s.x);
@@ -492,12 +493,12 @@ static void test_failsafe_runs_all_four_at_the_target_throttle_and_leaves_the_pi
     wind_up();
     float i_term = state.roll_rate.i_term;
     FlightOutput out = tick(level_frame(vec(NAN, 0.0f, 0.0f)), target(0.0f, 0.0f, 0.0f, 0.6f));
-    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, out.flags);
     assert_motors(0.6f, 0.6f, 0.6f, 0.6f, out);
     TEST_ASSERT_EQUAL_FLOAT(i_term, state.roll_rate.i_term);
 
     out = tick(level_frame(vec(0.0f, 0.0f, 0.0f)), target(NAN, 0.0f, 0.0f, 1.5f));
-    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, out.flags);
     assert_motors(1.0f, 1.0f, 1.0f, 1.0f, out);
     TEST_ASSERT_EQUAL_FLOAT(i_term, state.roll_rate.i_term);
 
@@ -511,7 +512,7 @@ static void test_failsafe_with_a_throttle_that_is_not_finite_stops_the_motors(vo
     const float throttles[] = {NAN, INFINITY, -INFINITY};
     for (int i = 0; i < 3; i++) {
         FlightOutput out = still(target(0.0f, 0.0f, 0.0f, throttles[i]));
-        TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE, out.flags);
+        TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, out.flags);
         assert_motors(0.0f, 0.0f, 0.0f, 0.0f, out);
     }
 }
@@ -520,7 +521,7 @@ static void test_failsafe_at_zero_throttle_still_leaves_the_pids_untouched(void)
     wind_up();
     float i_term = state.roll_rate.i_term;
     FlightOutput out = tick(level_frame(vec(NAN, 0.0f, 0.0f)), target(0.0f, 0.0f, 0.0f, 0.0f));
-    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, out.flags);
     assert_motors(0.0f, 0.0f, 0.0f, 0.0f, out);
     TEST_ASSERT_EQUAL_FLOAT(i_term, state.roll_rate.i_term);
 }
@@ -555,7 +556,7 @@ static void test_a_mode_the_core_does_not_fly_fails_safe(void) {
         wind_up();
         float i_term = state.roll_rate.i_term;
         FlightOutput out = tick(level_frame(vec(-0.5f, 0.0f, 0.0f)), in_mode(modes[i], hover));
-        TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE, out.flags);
+        TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, out.flags);
         TEST_ASSERT_EQUAL_FLOAT(i_term, state.roll_rate.i_term);
         TEST_ASSERT_EQUAL_FLOAT(0.0f, out.rate_setpoint_rad_s.x);
         flight_reset(&state);
@@ -566,7 +567,7 @@ static void test_a_failsafe_outside_angle_holds_the_last_collective_whatever_the
     align_level();
     still(target(0.0f, 0.0f, 0.0f, 0.6f));
     FlightOutput out = still(unflyable(1.0f));
-    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, out.flags);
     assert_motors(0.6f, 0.6f, 0.6f, 0.6f, out);
     TEST_ASSERT_EQUAL_FLOAT(0.6f, out.collective);
     out = still(unflyable(0.2f));
@@ -582,7 +583,7 @@ static void test_a_failsafe_outside_angle_holds_the_last_collective_whatever_the
     for (int i = 0; i < 4; i++) {
         still(target(0.0f, 0.0f, 0.0f, 0.6f));
         out = still(unflyable(offs[i]));
-        TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE, out.flags);
+        TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, out.flags);
         assert_motors(0.0f, 0.0f, 0.0f, 0.0f, out);
         TEST_ASSERT_EQUAL_FLOAT(0.0f, out.collective);
         out = still(unflyable(1.0f));
@@ -1070,11 +1071,12 @@ static void test_angle_ignores_the_target_fields_it_does_not_read(void) {
     t.altitude_m = INFINITY;
     t.heading_rad = NAN;
     FlightOutput out = still(t);
-    TEST_ASSERT_EQUAL_UINT32(0, out.flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING, out.flags);
     TEST_ASSERT_EQUAL_MEMORY(&plain, &out, sizeof out);
 }
 
-static void test_fresh_navigation_sensors_are_ignored_for_now(void) {
+/* The field is not finite, so the magnetometer is left out like the others. */
+static void test_a_fresh_barometer_and_gps_are_ignored_for_now(void) {
     align_level();
     FlightOutput plain = still(hover);
     flight_reset(&state);
@@ -1086,6 +1088,72 @@ static void test_fresh_navigation_sensors_are_ignored_for_now(void) {
     frame.fresh = SENSOR_FRESH_MAG | SENSOR_FRESH_BARO | SENSOR_FRESH_GPS;
     FlightOutput out = tick(frame, hover);
     TEST_ASSERT_EQUAL_MEMORY(&plain, &out, sizeof out);
+}
+
+static void with_magnetometer(void) {
+    params.attitude.mag_kp = 1.0f;
+    params.attitude.mag_min_horizontal_ut = 5.0f;
+    params.attitude.mag_timeout_s = 9.5f * DT;
+}
+
+/* Level and still, the field pointing right: north is to the right, so the quad faces west. */
+static SensorFrame with_field(uint32_t fresh) {
+    SensorFrame frame = level_frame(vec(0.0f, 0.0f, 0.0f));
+    frame.mag_ut = vec(0.0f, 20.0f, 45.0f);
+    frame.fresh = fresh;
+    return frame;
+}
+
+static void test_a_fresh_field_gives_the_heading_until_the_magnetometer_times_out(void) {
+    with_magnetometer();
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING, tick(with_field(SENSOR_FRESH_BARO | SENSOR_FRESH_GPS), hover).flags);
+    FlightOutput out = tick(with_field(SENSOR_FRESH_MAG), hover);
+    TEST_ASSERT_EQUAL_UINT32(0, out.flags);
+    TEST_ASSERT_TRUE(state.attitude.has_heading);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, -PI_F / 2.0f, 2.0f * atan2f(out.attitude.z, out.attitude.w));
+    for (int i = 0; i < 9; i++) TEST_ASSERT_EQUAL_UINT32(0, tick(with_field(0), hover).flags);
+    TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING, tick(with_field(0), hover).flags);
+    TEST_ASSERT_EQUAL_UINT32(0, tick(with_field(SENSOR_FRESH_MAG), hover).flags);
+}
+
+static void test_a_magnetometer_timeout_of_0_keeps_no_heading_whatever_the_field(void) {
+    with_magnetometer();
+    params.attitude.mag_timeout_s = 0.0f;
+    FlightOutput m3[20];
+    for (int fields = 0; fields < 2; fields++) {
+        flight_reset(&state);
+        for (int i = 0; i < 20; i++) {
+            SensorFrame frame = with_field(fields ? SENSOR_FRESH_MAG : 0);
+            frame.gyro_rad_s = vec(0.0f, 0.0f, 0.1f);
+            FlightOutput out = tick(frame, hover);
+            TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING, out.flags);
+            if (fields) {
+                TEST_ASSERT_EQUAL_MEMORY(&m3[i], &out, sizeof out);
+            } else {
+                m3[i] = out;
+            }
+        }
+    }
+}
+
+static void test_the_estimator_compensates_the_acceleration_the_position_estimate_holds(void) {
+    with_magnetometer();
+    params.attitude.compensated_kp = 1.0f;
+    for (int valid = 0; valid < 2; valid++) {
+        flight_reset(&state);
+        tick(with_field(SENSOR_FRESH_MAG), hover);
+        /* Accelerating east, a level reading means a tilt; uncompensated, kp = 0 corrects nothing. */
+        state.position.acceleration_m_s2 = vec(0.0f, 3.0f, 0.0f);
+        state.position.acceleration_valid = valid;
+        Quat before = state.attitude.attitude;
+        FlightOutput out = tick(with_field(SENSOR_FRESH_MAG), hover);
+        float moved = fabsf(out.attitude.x - before.x) + fabsf(out.attitude.y - before.y);
+        if (valid) {
+            TEST_ASSERT_TRUE(moved > 1e-4f);
+        } else {
+            TEST_ASSERT_EQUAL_FLOAT(0.0f, moved);
+        }
+    }
 }
 
 static void test_the_collective_is_what_the_mixer_gets(void) {
@@ -1150,7 +1218,7 @@ static void test_a_bad_target_still_lets_the_estimator_take_the_frame(void) {
     for (int i = 0; i < 4; i++) {
         float before = state.attitude.attitude.x;
         FlightOutput out = tick(level_frame(vec(1.0f, 0.0f, 0.0f)), bad[i]);
-        TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE, out.flags);
+        TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING, out.flags);
         TEST_ASSERT_TRUE(state.attitude.attitude.x > before);
         TEST_ASSERT_EQUAL_FLOAT(state.attitude.attitude.x, out.attitude.x);
     }
@@ -1189,6 +1257,8 @@ static void test_reset_clears_the_mission_the_estimate_and_the_collective(void) 
     state.position.estimate.has_home = true;
     state.position.estimate.horizontal_valid = true;
     state.position.estimate.position_m = vec(1.0f, 2.0f, 3.0f);
+    state.position.acceleration_m_s2 = vec(1.0f, 0.0f, 0.0f);
+    state.position.acceleration_valid = true;
     state.attitude.has_heading = true;
     still(target(0.1f, -0.2f, 0.0f, 0.5f));
     TEST_ASSERT_EQUAL_FLOAT(0.1f, state.tilt_target_roll_rad);
@@ -1203,6 +1273,8 @@ static void test_reset_clears_the_mission_the_estimate_and_the_collective(void) 
     TEST_ASSERT_FALSE(state.position.estimate.has_home);
     TEST_ASSERT_FALSE(state.position.estimate.horizontal_valid);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, state.position.estimate.position_m.x);
+    TEST_ASSERT_FALSE(state.position.acceleration_valid);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, state.position.acceleration_m_s2.x);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, state.navigation.velocity_north.i_term);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, state.navigation.velocity_east.i_term);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, state.navigation.climb.i_term);
@@ -1297,7 +1369,10 @@ int main(void) {
     RUN_TEST(test_without_altitude_mission_levels_at_the_hover_throttle_and_keeps_its_index);
     RUN_TEST(test_mission_holds_the_heading_the_quad_has_when_its_heading_becomes_known);
     RUN_TEST(test_angle_ignores_the_target_fields_it_does_not_read);
-    RUN_TEST(test_fresh_navigation_sensors_are_ignored_for_now);
+    RUN_TEST(test_a_fresh_barometer_and_gps_are_ignored_for_now);
+    RUN_TEST(test_a_fresh_field_gives_the_heading_until_the_magnetometer_times_out);
+    RUN_TEST(test_a_magnetometer_timeout_of_0_keeps_no_heading_whatever_the_field);
+    RUN_TEST(test_the_estimator_compensates_the_acceleration_the_position_estimate_holds);
     RUN_TEST(test_the_collective_is_what_the_mixer_gets);
     RUN_TEST(test_the_tilt_target_is_the_targets_while_the_rate_loop_runs);
     RUN_TEST(test_the_output_carries_the_estimate_home_and_the_mission_index);

@@ -13,7 +13,7 @@
     {
       "name": "FLIGHT_FLAG_NO_HEADING",
       "bit": 2,
-      "doc": "The attitude has no heading from the magnetometer: no usable field since alignment, or none for the magnetometer timeout. Navigation then holds level with a yaw rate of 0. This core does not set it yet."
+      "doc": "The attitude has no heading from the magnetometer: unaligned, the magnetometer off, no usable field since alignment, or none for the magnetometer timeout. The heading coasts on the gyro, and navigation holds level with a yaw rate of 0."
     },
     {
       "name": "FLIGHT_FLAG_NO_ALTITUDE",
@@ -93,7 +93,7 @@
     },
     {
       "name": "SensorFrame",
-      "doc": "One tick's sensor reads, body FRD. The IMU is read every tick; the others count only when their fresh bit is set, and are ignored otherwise, whatever they hold. This core ignores them all so far.",
+      "doc": "One tick's sensor reads, body FRD. The IMU is read every tick; the others count only when their fresh bit is set, and are ignored otherwise, whatever they hold. This core reads only the magnetometer so far.",
       "fields": [
         { "name": "gyro_rad_s", "type": "Vec3" },
         { "name": "accel_m_s2", "type": "Vec3", "doc": "Specific force: (0, 0, -g) level and at rest." },
@@ -116,8 +116,16 @@
     {
       "name": "EstimatorParams",
       "fields": [
-        { "name": "kp", "type": "f32", "doc": "Correction towards the gravity the accelerometer sees, 1/s." },
-        { "name": "ki", "type": "f32", "doc": "Drives the gyro bias estimate, 1/s^2." },
+        {
+          "name": "kp",
+          "type": "f32",
+          "doc": "Correction towards the gravity the accelerometer sees, 1/s, whenever the GPS acceleration is not compensated."
+        },
+        {
+          "name": "ki",
+          "type": "f32",
+          "doc": "Drives the gyro bias estimate from the tilt and the heading error, 1/s^2."
+        },
         {
           "name": "bias_limit_rad_s",
           "type": "f32",
@@ -142,7 +150,7 @@
         {
           "name": "mag_kp",
           "type": "f32",
-          "doc": "Correction of the heading towards the magnetometer's, about the world vertical only, 1/s."
+          "doc": "Correction of the heading towards the magnetometer's, about the world vertical only, 1/s; not positive corrects nothing. The first usable field after alignment or the timeout sets the heading outright whatever the gain, so mag_timeout_s is what turns the magnetometer off."
         },
         {
           "name": "mag_min_horizontal_ut",
@@ -158,12 +166,12 @@
         {
           "name": "mag_timeout_s",
           "type": "f32",
-          "doc": "Without a usable fresh field this long, the heading coasts on the gyro and FLIGHT_FLAG_NO_HEADING is set."
+          "doc": "Without a usable fresh field this long, the heading coasts on the gyro and FLIGHT_FLAG_NO_HEADING is set; it runs from the alignment window's last field too. Not positive and finite turns the magnetometer off: no heading from it at all, as in M3."
         },
         {
           "name": "compensated_kp",
           "type": "f32",
-          "doc": "Accelerometer correction gain while the GPS acceleration is compensated, 1/s; at or below 0 the compensation is off."
+          "doc": "Accelerometer correction gain while the GPS acceleration is compensated, which takes a heading too, 1/s; at or below 0 the compensation is off. This core has no GPS acceleration yet, so it runs on kp."
         }
       ]
     },

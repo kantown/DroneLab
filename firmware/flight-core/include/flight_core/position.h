@@ -20,9 +20,13 @@ typedef struct {
 
 typedef struct {
     PositionEstimate estimate;
+    /* World NED: the GPS velocity's low-passed change between fixes, which the attitude estimator
+       takes off the accelerometer while valid. Nothing sets it yet. */
+    Vec3 acceleration_m_s2;
+    bool acceleration_valid;
 } PositionState;
 
-/* No home and nothing valid. */
+/* No home and nothing valid, the acceleration included. */
 void position_reset(PositionState *state);
 
 #endif
