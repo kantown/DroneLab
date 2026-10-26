@@ -13,6 +13,8 @@ export interface Field<T> {
   parse(text: string): number | null;
   // Says what parse takes, under a field whose text it refuses.
   error: string;
+  // Significant digits shown, 6 unless a value needs more.
+  digits?: number;
 }
 
 export interface FieldGroupProps<T> {
@@ -34,7 +36,7 @@ export function FieldGroup<T extends object>({ legend, fields, value, disabled, 
     const parsed = draft === undefined ? null : field.parse(draft);
     if (parsed === null) return;
     // Against what the field shows rather than the stored value, which can have more digits.
-    if (parsed === Number(show(field.get(value)))) return edit(field.key, undefined);
+    if (parsed === Number(show(field.get(value), field.digits))) return edit(field.key, undefined);
     onApply(field.set(value, parsed));
   };
 
@@ -63,7 +65,7 @@ export function FieldGroup<T extends object>({ legend, fields, value, disabled, 
                 autoComplete="off"
                 spellCheck={false}
                 disabled={disabled}
-                value={draft ?? show(field.get(value))}
+                value={draft ?? show(field.get(value), field.digits)}
                 aria-invalid={invalid}
                 aria-describedby={invalid ? `${input}-error` : undefined}
                 onChange={(e) => edit(field.key, e.target.value)}

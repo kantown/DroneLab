@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
-import { defaultQuadParams } from '@dronelab/physics';
-import type { QuadInitial, QuadSample } from '@dronelab/scenarios';
+import { FLIGHT_MODE_MISSION } from '@dronelab/flight-wasm';
+import { defaultQuadParams, geodeticFromNed, type Geodetic } from '@dronelab/physics';
+import { angleTarget, type QuadInitial, type QuadSample, type QuadWaypoint } from '@dronelab/scenarios';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { BufferGeometry, Material, type Camera, type Object3D, PerspectiveCamera, type Scene } from 'three';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { QuadView, viewHeight, type CreateRenderer, type QuadViewProps, type SceneRenderer } from '../src/QuadView';
 import { sceneVector } from '../src/scene';
@@ -289,4 +290,115 @@ it('lists the position every 0.1 s in NED, in metres', () => {
   const rows = [...container.querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent));
   expect(rows).toHaveLength(6);
   expect(rows[1]).toEqual(['0.1', '0.00', '+0.40', '-1.20']);
+});
+
+describe('navigation', () => {
+  const origin: Geodetic = { latitudeRad: 0.9, longitudeRad: 0.3, altitudeM: 50 };
+  const point = (x: number, y: number, altitudeM: number): QuadWaypoint => ({ ...geodeticFromNed(origin, { x, y, z: 0 }), altitudeM });
+  const mission = [point(10, 0, 4), point(10, 10, 6)];
+  const flying = run.map((s, k) => ({ ...s, output: { ...s.output, missionIndex: k >= 5 ? 1 : 0 } }));
+  const navigation: QuadViewProps['navigation'] = { events: [], origin, target: { ...angleTarget({ rollRad: 0, pitchRad: 0, yawRateRadS: 0, throttle: 0.5 }), mode: FLIGHT_MODE_MISSION }, mission };
+  const positions = (name: string) => lastScene().getObjectByName(name)!.children.map((c) => c.position.toArray().map((v) => Number(v.toFixed(6))));
+  const targetAt = () => lastScene().getObjectByName('target')!.position.toArray().map((v) => Number(v.toFixed(6)));
+
+  it('draws the waypoints above the start and rings the one flown next, at the hovered time too', () => {
+    const { rerender } = measured({ samples: flying, navigation });
+    // Started 1 m up: 4 and 6 m above home are 5 and 7 m up.
+    expect(positions('waypoints')).toEqual([
+      [10, 5, 0],
+      [10, 7, 10],
+    ]);
+    expect(targetAt()).toEqual([10, 7, 10]);
+    rerender(<QuadView {...props({ samples: flying, navigation, hoverS: 0.1 })} />);
+    expect(targetAt()).toEqual([10, 5, 0]);
+  });
+
+  it('names the waypoints, the route and the target in the legend only with navigation', () => {
+    const keys = () => [...document.querySelectorAll('.quad-view .legend li')].map((li) => li.textContent);
+    const { rerender } = measured();
+    expect(keys()).toEqual(['Clockwise prop', 'Counter-clockwise prop', 'Nose', 'Track']);
+    rerender(<QuadView {...props({ navigation })} />);
+    expect(keys()).toEqual(['Clockwise prop', 'Counter-clockwise prop', 'Nose', 'Track', 'Waypoints and route', 'Target']);
+    expect(lastScene().getObjectByName('target')?.visible).toBe(true);
+  });
+
+  it('draws none without it', () => {
+    measured();
+    expect([positions('waypoints'), lastScene().getObjectByName('target')?.visible]).toEqual([[], false]);
+  });
+
+  it('drops the last run’s waypoints, route and target for a run without navigation, and frames without them', () => {
+    const { rerender } = measured({ samples: flying, navigation });
+    expect(positions('waypoints')).toHaveLength(2);
+    const camera = lastCamera();
+    const quad = sceneVector(run[10]!.positionM);
+    const framed = camera.position.distanceTo(quad);
+
+    rerender(<QuadView {...props({ samples: flying, initial: { ...initial } })} />);
+    const route = lastScene().getObjectByName('route') as Object3D & { geometry: BufferGeometry };
+    expect([positions('waypoints'), route.geometry.getAttribute('position').count, lastScene().getObjectByName('target')?.visible]).toEqual([[], 0, false]);
+    expect(camera.position.distanceTo(quad)).toBeLessThan(framed / 2);
+  });
+
+  it('frames the waypoints from the first draw, the container measured before them or after', () => {
+    const quad = sceneVector(run[10]!.positionM);
+    const takesThemIn = () => {
+      const camera = lastCamera();
+      const waypoints = lastScene().getObjectByName('waypoints')!.children;
+      camera.updateMatrixWorld();
+      return (
+        // Far enough back for the farthest of them.
+        camera.position.distanceTo(quad) > Math.max(...waypoints.map((w) => w.position.distanceTo(quad))) &&
+        waypoints.flatMap((w) => w.position.clone().project(camera).toArray()).every((v) => Math.abs(v) <= 1)
+      );
+    };
+    measured({ navigation });
+    expect(takesThemIn()).toBe(true);
+
+    cleanup();
+    fake.render.mockClear();
+    // As a browser may: measured as soon as it is observed, before the model is placed.
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private callback: ResizeCallback) {}
+        observe() {
+          this.callback([{ contentRect: { width: 600 } }]);
+        }
+        disconnect() {}
+      },
+    );
+    render(<QuadView {...props({ navigation })} />);
+    expect(fake.render).toHaveBeenCalled();
+    expect(takesThemIn()).toBe(true);
+  });
+
+  it('frames another run afresh from behind, its waypoints in view, and keeps the camera through an edit', () => {
+    const { rerender } = measured();
+    const camera = lastCamera();
+    const quad = sceneVector(run[10]!.positionM);
+    const from = () => camera.position.clone().sub(quad).normalize();
+    const close = camera.position.distanceTo(quad);
+    const inView = () => {
+      camera.updateMatrixWorld();
+      return lastScene()
+        .getObjectByName('waypoints')!
+        .children.every((w) => w.position.clone().project(camera).toArray().every((v) => Math.abs(v) <= 1));
+    };
+
+    fireEvent.click(screen.getByRole('button', { name: 'Above' }));
+    rerender(<QuadView {...props({ navigation })} />);
+    expect(from().y).toBeLessThan(0.6);
+    expect(camera.position.distanceTo(quad)).toBeGreaterThan(2 * close);
+    expect(inView()).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Above' }));
+    const above = camera.position.toArray();
+    const edited = { ...navigation!, events: [{ tick: 3, event: { kind: 'mission' as const, waypoints: [mission[0]!], current: 0 } }] };
+    rerender(<QuadView {...props({ navigation: edited })} />);
+    expect(camera.position.toArray()).toEqual(above);
+
+    rerender(<QuadView {...props({ navigation: edited, initial: { ...initial } })} />);
+    expect(from().y).toBeLessThan(0.6);
+  });
 });

@@ -46,7 +46,7 @@ describe('parseInRange', () => {
 
 describe('show', () => {
   it('rounds to six significant digits and drops trailing zeros', () => {
-    expect([0.1 + 0.2, 229.18311805232929, 0.06, -22.918311805232928, 1e-7, 0].map(show)).toEqual([
+    expect([0.1 + 0.2, 229.18311805232929, 0.06, -22.918311805232928, 1e-7, 0].map((v) => show(v))).toEqual([
       '0.3',
       '229.183',
       '0.06',
@@ -54,6 +54,11 @@ describe('show', () => {
       '1e-7',
       '0',
     ]);
+  });
+
+  it('takes more digits when asked, as a latitude in degrees needs', () => {
+    expect(show(52.213200000001, 10)).toBe('52.2132');
+    expect(show(52.21321234567, 10)).toBe('52.21321235');
   });
 });
 

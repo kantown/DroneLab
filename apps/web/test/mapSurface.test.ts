@@ -47,10 +47,39 @@ const fakes = vi.hoisted(() => {
   class FakeMarker {
     lngLat: [number, number] | undefined;
     rotation = 0;
+    draggable = false;
+    handlers = new Map<string, Handler>();
     addTo = vi.fn(() => this);
     remove = vi.fn(() => this);
     constructor(readonly options: { element: HTMLElement; rotationAlignment: string }) {
       markers.push(this);
+    }
+    on(type: string, handler: Handler) {
+      this.handlers.set(type, handler);
+      return this;
+    }
+    // As MapLibre drags it: the pointer moves the marker, and the drop reads where the marker is.
+    grab() {
+      this.handlers.get('dragstart')?.({});
+    }
+    move(at: [number, number]) {
+      this.lngLat = at;
+    }
+    release() {
+      this.handlers.get('dragend')?.({});
+    }
+    drop(at: [number, number]) {
+      this.grab();
+      this.move(at);
+      this.release();
+    }
+    getLngLat() {
+      const [lng, lat] = this.lngLat!;
+      return { lng, lat };
+    }
+    setDraggable(on: boolean) {
+      this.draggable = on;
+      return this;
     }
     setLngLat(at: [number, number]) {
       this.lngLat = at;
@@ -83,6 +112,8 @@ const workerUrls = fakes.module.setWorkerUrl.mock.calls.map(([url]) => url);
 
 const colors: MapColors = { truth: '#000001', fix: '#000002', route: '#000003', page: '#000004', surface: '#000005' };
 const onError = vi.fn();
+const onClick = vi.fn();
+const onWaypointMoved = vi.fn();
 const options = (dark = false): MapSurfaceOptions => ({
   bounds: [
     [1, 2],
@@ -90,6 +121,8 @@ const options = (dark = false): MapSurfaceOptions => ({
   ],
   theme: { dark, colors },
   onError,
+  onClick,
+  onWaypointMoved,
 });
 
 const overlays = (change: Partial<MapOverlays> = {}): MapOverlays => ({
@@ -110,6 +143,7 @@ const overlays = (change: Partial<MapOverlays> = {}): MapOverlays => ({
     [1.7, 2.7],
   ],
   target: [1.7, 2.7],
+  editable: true,
   ...change,
 });
 
@@ -127,6 +161,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  onClick.mockClear();
+  onWaypointMoved.mockClear();
 });
 
 it('points MapLibre at its worker as Vite serves it', () => {
@@ -251,6 +287,66 @@ describe('the markers', () => {
     expect(now[2]).toMatchObject({ lngLat: [1.7, 2.7] });
     expect(now[2]?.getElement().classList.contains('next')).toBe(true);
     expect(first?.getElement().classList.contains('next')).toBe(false);
+  });
+});
+
+describe('editing', () => {
+  it('lets the waypoints be dragged only while the run takes edits', () => {
+    const surface = maplibreSurface(container, options());
+    surface.draw(overlays());
+    expect(marker('map-waypoint').map((m) => m.draggable)).toEqual([true, true]);
+    surface.draw(overlays({ editable: false }));
+    expect(marker('map-waypoint').map((m) => m.draggable)).toEqual([false, false]);
+    expect(marker('map-vehicle')[0]?.draggable).toBe(false);
+  });
+
+  it('reports where a waypoint was dropped, and puts it back until a draw moves it there', () => {
+    const surface = maplibreSurface(container, options());
+    surface.draw(overlays());
+    const second = marker('map-waypoint')[1]!;
+    second.drop([1.75, 2.75]);
+    expect(onWaypointMoved).toHaveBeenCalledExactlyOnceWith(1, [1.75, 2.75]);
+    expect(second.lngLat).toEqual([1.7, 2.7]);
+
+    surface.draw(overlays({ waypoints: [{ at: [1.8, 2.8], altitudeM: 7, next: false }] }));
+    marker('map-waypoint')[0]!.drop([1.9, 2.9]);
+    expect(onWaypointMoved).toHaveBeenLastCalledWith(0, [1.9, 2.9]);
+    expect(marker('map-waypoint')[0]?.lngLat).toEqual([1.8, 2.8]);
+  });
+
+  it('leaves a waypoint being dragged where the pointer has it through a draw, so the drop’s place wins', () => {
+    const surface = maplibreSurface(container, options());
+    surface.draw(overlays());
+    const second = marker('map-waypoint')[1]!;
+    second.grab();
+    second.move([1.75, 2.75]);
+    // The run plays on.
+    surface.draw(overlays());
+    expect(second.lngLat).toEqual([1.75, 2.75]);
+    second.release();
+    expect(onWaypointMoved).toHaveBeenCalledExactlyOnceWith(1, [1.75, 2.75]);
+    expect(second.lngLat).toEqual([1.7, 2.7]);
+
+    // Dropped, it is drawn where the run has it again.
+    surface.draw(overlays({ waypoints: [{ at: [1.6, 2.6], altitudeM: 5, next: false }, { at: [1.8, 2.8], altitudeM: 5, next: true }] }));
+    expect(second.lngLat).toEqual([1.8, 2.8]);
+  });
+
+  it('reports a click on the map, but not one on a marker', () => {
+    const surface = maplibreSurface(container, options());
+    surface.draw(overlays());
+    const canvas = document.createElement('canvas');
+    map().fire('click', { lngLat: { lng: 1.25, lat: 2.5 }, originalEvent: { target: canvas } });
+    expect(onClick).toHaveBeenCalledExactlyOnceWith([1.25, 2.5]);
+
+    const holder = document.createElement('div');
+    holder.className = 'maplibregl-marker';
+    const label = document.createElement('span');
+    holder.append(label);
+    map().fire('click', { lngLat: { lng: 1, lat: 2 }, originalEvent: { target: label } });
+    map().fire('click', { lngLat: { lng: 1, lat: 2 }, originalEvent: { target: holder } });
+    map().fire('click', { lngLat: { lng: 3, lat: 4 }, originalEvent: { target: null } });
+    expect(onClick.mock.calls).toEqual([[[1.25, 2.5]], [[3, 4]]]);
   });
 });
 

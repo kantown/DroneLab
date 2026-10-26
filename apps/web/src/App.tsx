@@ -5,22 +5,28 @@ import {
   evaluateAxisRun,
   evaluateQuadRun,
   quadRollRecovery,
+  quadSquareMission,
+  relocateQuadScenario,
   tiltRad,
   type ImportedAxisRecording,
+  type QuadEventAt,
   type QuadRecording,
   type QuadScenario,
   type QuadVerdict,
+  type QuadWaypoint,
   type Tilt,
 } from '@dronelab/scenarios';
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useMemo, useState } from 'react';
 
 import { AxisRunCharts, AxisRunSubtitle } from './AxisRunView';
 import { formatDeg } from './chart';
 import { ImuPanel, keepTunedImu } from './ImuPanel';
 import { KickControl } from './KickControl';
+import { keepMission } from './map';
 import { QuadCharts } from './QuadCharts';
 import { isAxisRecording } from './recordingFile';
 import { RecordingPanel } from './RecordingPanel';
+import { keepTunedSensors, SensorPanel } from './SensorPanel';
 import { SetpointPanel } from './SetpointPanel';
 import { RunProgress, Timeline } from './Timeline';
 import { keepTunedGains, TuningPanel } from './TuningPanel';
@@ -28,6 +34,7 @@ import { useQuadSim } from './useQuadSim';
 import { useReplay } from './useReplay';
 import { useTimeline } from './useTimeline';
 import { ViewBoundary } from './ViewBoundary';
+import './run-tools.css';
 
 const DEG = 180 / Math.PI;
 
@@ -40,6 +47,10 @@ async function loadFlightCore(): Promise<FlightCore> {
   if (!response.ok) throw new Error(`flight_core.wasm: HTTP ${response.status}`);
   return createFlightCore(await response.arrayBuffer());
 }
+
+const BUILT_IN: readonly QuadScenario[] = [quadRollRecovery, quadSquareMission];
+const NO_WAYPOINTS: readonly QuadWaypoint[] = [];
+const NO_EVENTS: readonly QuadEventAt[] = [];
 
 const capitalized = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 const tiltText = ({ rollRad, pitchRad }: Tilt) => `roll ${formatDeg(rollRad * DEG)}, pitch ${formatDeg(pitchRad * DEG)}`;
@@ -66,7 +77,25 @@ function Verdict({ verdict }: { verdict: QuadVerdict }) {
   );
 }
 
-export function App({ scenario: initialScenario = quadRollRecovery }: { scenario?: QuadScenario }) {
+// The built-in scenarios, after the one the page was given if it is not one of them.
+function ScenarioPicker({ given, chosen, disabled, onChoose }: { given: QuadScenario; chosen: QuadScenario; disabled: boolean; onChoose(scenario: QuadScenario): void }) {
+  const id = useId();
+  const choices = BUILT_IN.includes(given) ? BUILT_IN : [given, ...BUILT_IN];
+  return (
+    <div className="scenario-picker">
+      <label htmlFor={id}>Scenario</label>
+      <select id={id} value={choices.indexOf(chosen)} disabled={disabled} onChange={(e) => onChoose(choices[Number(e.target.value)]!)}>
+        {choices.map((choice, i) => (
+          <option key={i} value={i}>
+            {capitalized(choice.name)}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+export function App({ scenario: given = quadRollRecovery }: { scenario?: QuadScenario }) {
   const [core, setCore] = useState<FlightCore | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [replay, setReplay] = useState<QuadRecording | null>(null);
@@ -75,7 +104,10 @@ export function App({ scenario: initialScenario = quadRollRecovery }: { scenario
   // was typed in them.
   const [viewed, setViewed] = useState<ImportedAxisRecording | null>(null);
   const [hoverS, setHoverS] = useState<number | null>(null);
-  const scenario = replay?.scenario ?? initialScenario;
+  const [chosen, setChosen] = useState(given);
+  // The chosen scenario started at a place picked on the map.
+  const [moved, setMoved] = useState<QuadScenario | null>(null);
+  const scenario = replay?.scenario ?? moved ?? chosen;
 
   useEffect(() => {
     loadFlightCore().then(setCore, (e: unknown) => setLoadError(String(e)));
@@ -84,12 +116,25 @@ export function App({ scenario: initialScenario = quadRollRecovery }: { scenario
   const { live, error: simError } = useQuadSim(scenario, core);
   const replayCheck = useReplay(live, replay);
   const error = loadError ?? simError;
-  // During a replay Reset plays the recording again; otherwise it keeps any retune and IMU change.
+  // During a replay Reset plays the recording again; otherwise it keeps any retune, IMU and sensor
+  // change and the mission as edited.
   const timeline = useTimeline(
     viewed ? null : live,
     scenario.controlDtS,
-    (from) => replay?.events ?? [...keepTunedGains(from, scenario.flight), ...keepTunedImu(from, scenario.imu.params)],
+    (from) =>
+      replay?.events ?? [
+        ...keepTunedGains(from, scenario.flight),
+        ...keepTunedImu(from, scenario.imu.params),
+        ...keepTunedSensors(from, scenario),
+        ...keepMission(from, scenario.mission ?? []),
+      ],
   );
+  const { origin, mission = NO_WAYPOINTS, target } = scenario;
+  const startAltitudeM = -scenario.initial.positionM.z;
+  const events = live?.events ?? NO_EVENTS;
+  // Stable while the run adds no events, so the views do not redraw what they drew from them.
+  const navigation = useMemo(() => origin && { events, origin, target, mission }, [events, origin, target, mission]);
+  const place = useMemo(() => origin && { origin, startAltitudeM, mission }, [origin, startAltitudeM, mission]);
 
   const finished = live?.done ? live : null;
   const verdict = useMemo(() => finished && evaluateQuadRun(finished.samples, scenario.criteria), [finished, scenario.criteria]);
@@ -126,12 +171,23 @@ export function App({ scenario: initialScenario = quadRollRecovery }: { scenario
               disabled={viewed !== null}
             />
             <div hidden={viewed !== null}>
+              <ScenarioPicker
+                given={given}
+                chosen={chosen}
+                disabled={replay !== null}
+                onChoose={(picked) => {
+                  setChosen(picked);
+                  setMoved(null);
+                  timeline.play();
+                }}
+              />
               <KickControl live={live} />
               <SetpointPanel
                 live={live}
                 defaults={scenario.target}
                 hoverThrottle={hoverCommand(scenario.vehicle)}
                 replaying={replay !== null}
+                origin={origin}
               />
               <ViewBoundary name="3D view">
                 <Suspense fallback={<p className="subtitle">Loading the 3D view…</p>}>
@@ -141,10 +197,11 @@ export function App({ scenario: initialScenario = quadRollRecovery }: { scenario
                     controlDtS={scenario.controlDtS}
                     vehicle={scenario.vehicle}
                     initial={scenario.initial}
+                    navigation={navigation}
                   />
                 </Suspense>
               </ViewBoundary>
-              {scenario.origin ? (
+              {origin ? (
                 <ViewBoundary name="map">
                   <Suspense fallback={<p className="subtitle">Loading the map…</p>}>
                     <MapView
@@ -152,10 +209,19 @@ export function App({ scenario: initialScenario = quadRollRecovery }: { scenario
                       events={live.events}
                       hoverS={hoverS}
                       controlDtS={scenario.controlDtS}
-                      origin={scenario.origin}
+                      origin={origin}
                       initial={scenario.initial}
-                      target={scenario.target}
-                      mission={scenario.mission}
+                      target={target}
+                      mission={mission}
+                      onApply={live.done || replay ? undefined : live.apply}
+                      onStartAt={
+                        replay
+                          ? undefined
+                          : (at) => {
+                              setMoved(relocateQuadScenario(scenario, at));
+                              timeline.play();
+                            }
+                      }
                     />
                   </Suspense>
                 </ViewBoundary>
@@ -166,6 +232,7 @@ export function App({ scenario: initialScenario = quadRollRecovery }: { scenario
                 samples={live.samples}
                 events={live.events}
                 imu={scenario.imu.params}
+                place={place}
                 durationS={scenario.durationS}
                 controlDtS={scenario.controlDtS}
                 criteria={scenario.criteria}
@@ -174,6 +241,7 @@ export function App({ scenario: initialScenario = quadRollRecovery }: { scenario
               />
               <TuningPanel live={live} defaults={scenario.flight} replaying={replay !== null} />
               <ImuPanel live={live} defaults={scenario.imu.params} replaying={replay !== null} />
+              {(scenario.gps || scenario.baro || scenario.mag) && <SensorPanel live={live} scenario={scenario} replaying={replay !== null} />}
             </div>
             {viewed && <AxisRunCharts recording={viewed} />}
           </>

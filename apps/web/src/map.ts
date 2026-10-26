@@ -1,9 +1,11 @@
 import { FLIGHT_MODE_MISSION, FLIGHT_MODE_POSITION, SENSOR_FRESH_GPS } from '@dronelab/flight-wasm';
-import { geodeticFromNed, wrapAngle, type Geodetic, type Vec3 } from '@dronelab/physics';
-import type { QuadEventAt, QuadInitial, QuadSample, QuadTarget, QuadWaypoint } from '@dronelab/scenarios';
+import { geodeticFromNed, nedFromGeodetic, wrapAngle, type Geodetic, type Vec3 } from '@dronelab/physics';
+import type { Place, QuadEventAt, QuadInitial, QuadOutput, QuadSample, QuadTarget, QuadWaypoint } from '@dronelab/scenarios';
 
 import { nearestIndex } from './chart';
+import { sameValues } from './fields';
 import { headingDeg } from './heading';
+import type { SceneNavigation } from './scene';
 
 const DEG = 180 / Math.PI;
 
@@ -30,6 +32,8 @@ export interface MapOverlays {
   route: LngLat[];
   // Where POSITION or MISSION flies; null in the other modes.
   target: LngLat | null;
+  // Whether the waypoints can be dragged.
+  editable: boolean;
 }
 
 export interface MapColors {
@@ -60,6 +64,10 @@ export interface MapSurfaceOptions {
   theme: MapTheme;
   // The tiles, or the style that names them, failed to load.
   onError(message: string): void;
+  // On the map itself, not on a marker.
+  onClick(at: LngLat): void;
+  // Where a dragged waypoint was dropped. The marker goes back until a draw moves it there.
+  onWaypointMoved(index: number, at: LngLat): void;
 }
 
 // Throws when the map cannot start.
@@ -119,12 +127,24 @@ export function shownSample(samples: readonly QuadSample[], hoverS: number | nul
   return { index: nearestIndex(samples.map((s) => s.tS), hoverS), hovered: true };
 }
 
-export function shownOverlays(run: MapRun, { index, hovered }: Shown): Omit<MapOverlays, 'track' | 'fixes'> {
-  const { samples, events, origin } = run;
-  const { lngLat, fromNed } = placer(origin);
+// The core reports home as zero until it has one.
+export function homeOf(output: QuadOutput): Geodetic | undefined {
+  if (output.homeLatitudeRad === 0 && output.homeLongitudeRad === 0) return undefined;
+  return { latitudeRad: output.homeLatitudeRad, longitudeRad: output.homeLongitudeRad, altitudeM: 0 };
+}
+
+export interface InForce {
+  mission: readonly QuadWaypoint[];
+  // The waypoint the core flies next, as its output has it; -1 for an empty mission not flown yet.
+  next: number;
+  target: QuadTarget;
+}
+
+// The mission and the target at the shown sample. Hovered, what had been applied by that tick; at the
+// latest, everything so far, which a paused run may have added since its last sample.
+export function inForce(run: Pick<MapRun, 'samples' | 'events' | 'target' | 'mission'>, { index, hovered }: Shown): InForce {
+  const { samples, events } = run;
   const shown = samples[index];
-  // Hovered, what had been applied by that tick; at the latest, everything so far, which a paused run
-  // may have added since its last sample.
   const tick = hovered ? index : Infinity;
   const edit = lastBy(events, 'mission', tick);
   const mission = edit?.event.waypoints ?? run.mission;
@@ -134,20 +154,30 @@ export function shownOverlays(run: MapRun, { index, hovered }: Shown): Omit<MapO
   // mission_load clamps it.
   const loaded = edit === undefined || edit.tick <= index;
   const start = Math.min(edit?.event.current ?? 0, mission.length - 1);
-  const next = shown && loaded ? shown.output.missionIndex : start;
+  return { mission, next: shown && loaded ? shown.output.missionIndex : start, target };
+}
 
-  const pose = shown ?? run.initial;
-  const output = shown?.output;
-  // The core reports home as zero until it has one.
-  const home: Geodetic | undefined =
-    output && (output.homeLatitudeRad !== 0 || output.homeLongitudeRad !== 0)
-      ? { latitudeRad: output.homeLatitudeRad, longitudeRad: output.homeLongitudeRad, altitudeM: 0 }
-      : undefined;
-  const waypoints = mission.map((w, i) => ({ at: lngLat(w.latitudeRad, w.longitudeRad), altitudeM: w.altitudeM, next: i === next }));
+// Where POSITION or MISSION flies, as `points` place the mission; null in the other modes.
+function flownTo<P>({ target, next }: InForce, points: readonly P[], place: (target: QuadTarget) => P): P | null {
+  if (target.mode === FLIGHT_MODE_POSITION) return place(target);
+  if (target.mode === FLIGHT_MODE_MISSION) return points[next] ?? null;
+  return null;
+}
 
-  let targetAt: LngLat | null = null;
-  if (target.mode === FLIGHT_MODE_POSITION) targetAt = lngLat(target.latitudeRad, target.longitudeRad);
-  else if (target.mode === FLIGHT_MODE_MISSION) targetAt = waypoints[next]?.at ?? null;
+export function shownOverlays(run: MapRun, shown: Shown): Omit<MapOverlays, 'track' | 'fixes' | 'editable'> {
+  const { origin } = run;
+  const { lngLat, fromNed } = placer(origin);
+  const force = inForce(run, shown);
+
+  const pose = run.samples[shown.index] ?? run.initial;
+  const output = run.samples[shown.index]?.output;
+  const home = output && homeOf(output);
+  const waypoints = force.mission.map((w, i) => ({ at: lngLat(w.latitudeRad, w.longitudeRad), altitudeM: w.altitudeM, next: i === force.next }));
+  const targetAt = flownTo(
+    force,
+    waypoints.map((w) => w.at),
+    (t) => lngLat(t.latitudeRad, t.longitudeRad),
+  );
 
   return {
     vehicle: { at: fromNed(origin, pose.positionM), headingDeg: headingDeg(pose) },
@@ -157,6 +187,63 @@ export function shownOverlays(run: MapRun, { index, hovered }: Shown): Omit<MapO
     route: waypoints.map((w) => w.at),
     target: targetAt,
   };
+}
+
+// The same for the 3D view, in world NED from the origin. Altitudes are above home, which is at the
+// start's: the core takes its barometer reference there.
+export function sceneNavigation(run: MapRun, shown: Shown): SceneNavigation {
+  const { origin, initial } = run;
+  const ned = ({ latitudeRad, longitudeRad, altitudeM }: Place & { altitudeM: number }): Vec3 => {
+    const { x, y } = nedFromGeodetic(origin, { latitudeRad, longitudeRad, altitudeM: origin.altitudeM });
+    return { x, y, z: initial.positionM.z - altitudeM };
+  };
+  const force = inForce(run, shown);
+  const waypoints = force.mission.map(ned);
+  return { waypoints, target: flownTo(force, waypoints, ned) };
+}
+
+// A point picked on the map, its longitude wrapped back into one turn.
+export const placeAt = ([lng, lat]: LngLat): Place => ({ latitudeRad: lat / DEG, longitudeRad: wrapAngle(lng / DEG) });
+
+export interface MissionEdit {
+  waypoints: QuadWaypoint[];
+  // The waypoint to fly next once it loads.
+  current: number;
+}
+
+// The first waypoint of a new mission; each later one starts at the altitude of the one before.
+export const NEW_WAYPOINT_ALTITUDE_M = 5;
+
+// Each edit keeps the waypoint flown next: a removal before it moves it down a place, a removal of it
+// hands on to the one after, or to the new last. The sim takes an index into the list, or 0 for an
+// empty one.
+const edited = (waypoints: QuadWaypoint[], current: number): MissionEdit => ({
+  waypoints,
+  current: Math.max(0, Math.min(current, waypoints.length - 1)),
+});
+
+export function addWaypoint({ mission, next }: InForce, place: Place): MissionEdit {
+  const altitudeM = mission.at(-1)?.altitudeM ?? NEW_WAYPOINT_ALTITUDE_M;
+  return edited([...mission, { ...place, altitudeM }], next);
+}
+
+export function moveWaypoint({ mission, next }: InForce, index: number, place: Place): MissionEdit {
+  return edited(
+    mission.map((w, i) => (i === index ? { ...w, ...place } : w)),
+    next,
+  );
+}
+
+export function removeWaypoint({ mission, next }: InForce, index: number): MissionEdit {
+  return edited(
+    mission.filter((_, i) => i !== index),
+    index < next ? next - 1 : next,
+  );
+}
+
+// Reset keeps the mission as the run left it, flown from its first waypoint as a new run flies one.
+export function keepMission(live: { mission: readonly QuadWaypoint[] }, scenario: readonly QuadWaypoint[]): QuadEventAt[] {
+  return sameValues(live.mission, scenario) ? [] : [{ tick: 0, event: { kind: 'mission', waypoints: [...live.mission], current: 0 } }];
 }
 
 // The origin and the scenario's waypoints.

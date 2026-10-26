@@ -147,7 +147,8 @@ export function extendValues<T extends { tS: number }, L extends { value(item: T
 }
 
 // linePath of each series in `data`, appending to `prev` while the values only grew and the scales
-// held, so a frame formats its new points alone.
+// held, so a frame formats its new points alone. A series with a period, an angle wrapped into one
+// turn, also breaks where it jumps by more than half of it, rather than drawing across the plot.
 export interface SeriesPaths {
   values: number[][];
   x: Scale;
@@ -157,20 +158,29 @@ export interface SeriesPaths {
   broken: boolean[];
 }
 
-export function extendPaths(prev: SeriesPaths | null, data: Pick<SeriesValues<unknown, unknown>, 'count' | 'times' | 'values'>, x: Scale, y: Scale): SeriesPaths {
+export function extendPaths(
+  prev: SeriesPaths | null,
+  data: Pick<SeriesValues<unknown, unknown>, 'count' | 'times' | 'values'>,
+  x: Scale,
+  y: Scale,
+  periods: readonly (number | undefined)[] = [],
+): SeriesPaths {
   const extend = prev !== null && prev.values === data.values && prev.x === x && prev.y === y && data.count >= prev.count;
   const start = extend ? prev.count : 0;
   const d = extend ? [...prev.d] : data.values.map(() => '');
   const broken = extend ? [...prev.broken] : data.values.map(() => true);
   data.values.forEach((values, k) => {
+    const period = periods[k];
     for (let i = start; i < data.count; i++) {
+      const v = values[i]!;
       const px = x(data.times[i]!);
-      const py = y(values[i]!);
+      const py = y(v);
       if (!Number.isFinite(px) || !Number.isFinite(py)) {
         broken[k] = true;
         continue;
       }
-      d[k] += segment(px, py, broken[k]!);
+      const wrapped = period !== undefined && Math.abs(v - values[i - 1]!) > period / 2;
+      d[k] += segment(px, py, broken[k]! || wrapped);
       broken[k] = false;
     }
   });

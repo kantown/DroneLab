@@ -1,10 +1,21 @@
-import { FLIGHT_FLAG_UNALIGNED, type PidOutput } from '@dronelab/flight-wasm';
-import type { Vec3 } from '@dronelab/physics';
-import { tiltErrorRad, tiltRad, type QuadCriteria, type QuadEventAt, type QuadSample } from '@dronelab/scenarios';
-import type { ImuParams } from '@dronelab/sim-sensors';
+import {
+  FLIGHT_FLAG_NO_ALTITUDE,
+  FLIGHT_FLAG_NO_HEADING,
+  FLIGHT_FLAG_NO_POSITION,
+  FLIGHT_FLAG_UNALIGNED,
+  FLIGHT_MODE_ANGLE,
+  FLIGHT_MODE_MISSION,
+  FLIGHT_MODE_POSITION,
+  type FlightMode,
+  type PidOutput,
+} from '@dronelab/flight-wasm';
+import { geodeticFromNed, nedFromGeodetic, rotate, type Geodetic, type Quat, type Vec3 } from '@dronelab/physics';
+import { tiltErrorRad, tiltRad, type QuadCriteria, type QuadEventAt, type QuadSample, type QuadWaypoint } from '@dronelab/scenarios';
+import { isaAltitudeM, type ImuParams } from '@dronelab/sim-sensors';
 import { memo, useMemo, type ReactNode } from 'react';
 
 import { everyNth, formatDeg, formatSigned } from './chart';
+import { homeOf } from './map';
 import { TimeChartView, useWidth, type Band, type Marker, type TimeSeries } from './TimeChart';
 import './pid.css';
 import './quad.css';
@@ -62,21 +73,48 @@ const degrees = (digits: number) => (v: number) => `${formatSigned(v, digits)}°
 const degreesPerS = (v: number) => `${formatSigned(v, 2)}°/s`;
 const signed = (digits: number) => (v: number) => formatSigned(v, digits);
 
-// What a sample alone does not hold: the true gyro bias comes from the IMU params in force at its tick.
+// What a sample alone does not hold: the true gyro bias comes from the IMU params in force at its tick,
+// and the navigation charts need the run's place.
 export interface PanelContext {
   trueGyroBiasRadS(tS: number): Vec3;
+  navigation?: NavigationContext;
 }
 
-export function panelContext(imu: ImuParams, events: readonly QuadEventAt[], controlDtS: number): PanelContext {
-  const changes = events.flatMap((e) => (e.event.kind === 'imu' ? [{ tick: e.tick, bias: e.event.params.gyroBiasRadS }] : []));
-  return {
-    trueGyroBiasRadS(tS) {
-      const tick = Math.round(tS / controlDtS);
-      let bias = imu.gyroBiasRadS;
-      for (const change of changes) if (change.tick <= tick) bias = change.bias;
-      return bias;
-    },
+export interface NavigationContext {
+  origin: Geodetic;
+  // Above the origin, at the start: where the core's barometer reference, and so home, is.
+  startAltitudeM: number;
+  // Of the mission in force at tS.
+  missionLength(tS: number): number;
+}
+
+// The run's place, for a run that has one.
+export interface ChartPlace {
+  origin: Geodetic;
+  startAltitudeM: number;
+  // The scenario's, until a mission event replaces it.
+  mission: readonly QuadWaypoint[];
+}
+
+// The value of the last change at or before tS, `initial` before the first.
+function inForceAt<T>(changes: readonly { tick: number; value: T }[], initial: T, controlDtS: number) {
+  return (tS: number) => {
+    const tick = Math.round(tS / controlDtS);
+    let value = initial;
+    for (const change of changes) if (change.tick <= tick) value = change.value;
+    return value;
   };
+}
+
+export function panelContext(imu: ImuParams, events: readonly QuadEventAt[], controlDtS: number, place?: ChartPlace): PanelContext {
+  const biases = events.flatMap((e) => (e.event.kind === 'imu' ? [{ tick: e.tick, value: e.event.params.gyroBiasRadS }] : []));
+  const context: PanelContext = { trueGyroBiasRadS: inForceAt(biases, imu.gyroBiasRadS, controlDtS) };
+  if (place) {
+    const lengths = events.flatMap((e) => (e.event.kind === 'mission' ? [{ tick: e.tick, value: e.event.waypoints.length }] : []));
+    const { origin, startAltitudeM, mission } = place;
+    context.navigation = { origin, startAltitudeM, missionLength: inForceAt(lengths, mission.length, controlDtS) };
+  }
+  return context;
 }
 
 const constant = (series: readonly TimeSeries<QuadSample>[]) => () => series;
@@ -87,6 +125,106 @@ const biasSeries = ({ trueGyroBiasRadS }: PanelContext): TimeSeries<QuadSample>[
     { key: `quad-${axis}`, label: `Estimate ${axis}`, value: (s: QuadSample) => estimatedBias(s, axis) * DEG },
     { key: `quad-true-${axis}`, label: `True ${axis}`, value: (s: QuadSample) => trueGyroBiasRadS(s.tS)[axis] * DEG },
   ]);
+
+const flagged = (s: QuadSample, flags: number) => (s.output.flags & flags) !== 0;
+
+// From true north, clockwise, within ±180°.
+const headingDeg = (attitude: Quat) => {
+  const nose = rotate(attitude, { x: 1, y: 0, z: 0 });
+  return Math.atan2(nose.y, nose.x) * DEG;
+};
+
+// North and east of the origin. The estimate is from home, which the core gives as zero until it has
+// one; the GPS holds its last fix, zero before the first.
+const NAV_AXES = { north: 'x', east: 'y' } as const;
+const positionSeries = (axis: keyof typeof NAV_AXES, { origin }: NavigationContext): TimeSeries<QuadSample>[] => {
+  const k = NAV_AXES[axis];
+  const fromOrigin = (latitudeRad: number, longitudeRad: number) => nedFromGeodetic(origin, { latitudeRad, longitudeRad, altitudeM: origin.altitudeM })[k];
+  return [
+    { key: 'quad-true', label: `True ${axis}`, value: (s) => s.positionM[k] },
+    {
+      key: 'quad-sensor',
+      label: 'GPS',
+      value: ({ sensors: { gps } }) => (gps.latitudeRad === 0 && gps.longitudeRad === 0 ? NaN : fromOrigin(gps.latitudeRad, gps.longitudeRad)),
+    },
+    {
+      key: 'quad-estimate',
+      label: 'Estimate',
+      value: (s) => {
+        const home = homeOf(s.output);
+        if (!home || flagged(s, FLIGHT_FLAG_NO_POSITION)) return NaN;
+        const { latitudeRad, longitudeRad } = geodeticFromNed(home, s.output.positionM);
+        return fromOrigin(latitudeRad, longitudeRad);
+      },
+    },
+  ];
+};
+
+// Above the origin. The barometer reads as an altimeter set to standard would, less the origin's
+// altitude above sea level, so its offset shows; the core takes the start as its reference.
+const altitudeSeries = ({ origin, startAltitudeM }: NavigationContext): TimeSeries<QuadSample>[] => [
+  { key: 'quad-true', label: 'True altitude', value: (s) => -s.positionM.z },
+  {
+    key: 'quad-sensor',
+    label: 'Barometer',
+    value: ({ sensors: { pressurePa } }) => (pressurePa === 0 ? NaN : isaAltitudeM(pressurePa) - origin.altitudeM),
+  },
+  {
+    key: 'quad-estimate',
+    label: 'Estimate',
+    value: (s) => (flagged(s, FLIGHT_FLAG_NO_ALTITUDE) ? NaN : startAltitudeM - s.output.positionM.z),
+  },
+];
+
+// World NED, up for the vertical. A setpoint only where a navigation loop sets it: horizontally in
+// POSITION and MISSION, vertically in ALTITUDE too.
+const horizontalLoop = (mode: FlightMode) => mode === FLIGHT_MODE_POSITION || mode === FLIGHT_MODE_MISSION;
+const VELOCITY = {
+  north: { k: 'x', sign: 1, lost: FLIGHT_FLAG_NO_POSITION, flown: horizontalLoop },
+  east: { k: 'y', sign: 1, lost: FLIGHT_FLAG_NO_POSITION, flown: horizontalLoop },
+  up: { k: 'z', sign: -1, lost: FLIGHT_FLAG_NO_ALTITUDE, flown: (mode: FlightMode) => mode !== FLIGHT_MODE_ANGLE },
+} as const;
+const velocitySeries = (axis: keyof typeof VELOCITY): TimeSeries<QuadSample>[] => {
+  const { k, sign, lost, flown } = VELOCITY[axis];
+  return [
+    { key: 'quad-target', label: 'Setpoint', value: (s) => (flown(s.target.mode) ? sign * s.output.velocitySetpointMS[k] : NaN) },
+    { key: 'quad-true', label: `True ${axis}`, value: (s) => sign * s.velocityMS[k] },
+    { key: 'quad-estimate', label: 'Estimate', value: (s) => (flagged(s, FLIGHT_FLAG_UNALIGNED | lost) ? NaN : sign * s.output.velocityMS[k]) },
+  ];
+};
+
+const HEADING_SERIES: readonly TimeSeries<QuadSample>[] = [
+  { key: 'quad-true', label: 'True heading', value: (s) => headingDeg(s.attitude), period: 360 },
+  {
+    key: 'quad-estimate',
+    label: 'Estimate',
+    value: (s) => (flagged(s, FLIGHT_FLAG_UNALIGNED | FLIGHT_FLAG_NO_HEADING) ? NaN : headingDeg(s.output.attitude)),
+    period: 360,
+  },
+];
+
+const metres = (v: number) => `${formatSigned(v, 2)} m`;
+const metresPerS = (v: number) => `${formatSigned(v, 2)} m/s`;
+
+const positionPanel = (axis: keyof typeof NAV_AXES) => ({
+  title: `Position ${axis}`,
+  caption: `Position ${axis} of the origin in metres: the truth, the GPS fix the core last got, and its estimate`,
+  series: (context: PanelContext) => positionSeries(axis, context.navigation!),
+  unit: 'm',
+  describe: (durationS: number) => `True ${axis} position, the GPS fix and the estimate over ${durationS} s, in metres`,
+  format: metres,
+  cell: signed(2),
+});
+
+const velocityPanel = (axis: keyof typeof VELOCITY) => ({
+  title: `Velocity ${axis}`,
+  caption: `Velocity ${axis} in m/s: the setpoint the navigation loops fly, the truth and the estimate`,
+  series: constant(velocitySeries(axis)),
+  unit: 'm/s',
+  describe: (durationS: number) => `Velocity ${axis} setpoint, truth and estimate over ${durationS} s, in metres per second`,
+  format: metresPerS,
+  cell: signed(2),
+});
 
 const ratePanel = (loop: keyof typeof LOOPS, name: string) => ({
   title: `${name} rate loop`,
@@ -166,6 +304,41 @@ export const QUAD_PANELS = {
     describe: (durationS: number) => `Altitude over ${durationS} s, in metres`,
     format: (v: number) => `${formatSigned(v, 2)} m`,
     cell: signed(2),
+  },
+  positionNorth: positionPanel('north'),
+  positionEast: positionPanel('east'),
+  navAltitude: {
+    title: 'Altitude',
+    caption: 'Altitude above the origin in metres, up positive: the truth, the barometer as an altimeter reads it, and the estimate',
+    series: (context: PanelContext) => altitudeSeries(context.navigation!),
+    unit: 'm',
+    describe: (durationS: number) => `True altitude, the barometer's and the estimate over ${durationS} s, in metres`,
+    format: metres,
+    cell: signed(2),
+  },
+  velocityNorth: velocityPanel('north'),
+  velocityEast: velocityPanel('east'),
+  velocityUp: velocityPanel('up'),
+  heading: {
+    title: 'Heading',
+    caption: 'Heading in degrees from true north, clockwise: the truth and the estimate',
+    series: constant(HEADING_SERIES),
+    unit: '°',
+    describe: (durationS: number) => `True heading and its estimate over ${durationS} s, in degrees`,
+    format: degrees(1),
+    cell: signed(1),
+  },
+  mission: {
+    title: 'Mission',
+    caption: 'The waypoint the core flies next, counted from 1 as on the map; none while the mission is empty',
+    series: (context: PanelContext) => {
+      const { missionLength } = context.navigation!;
+      return [{ key: 'quad-true', label: 'Waypoint', value: (s: QuadSample) => (missionLength(s.tS) === 0 ? NaN : s.output.missionIndex + 1) }];
+    },
+    unit: '',
+    describe: (durationS: number) => `The waypoint flown next over ${durationS} s`,
+    format: (v: number) => `waypoint ${v}`,
+    cell: (v: number) => String(v),
   },
   rollLoop: ratePanel('roll', 'Roll'),
   rollPid: pidPanel('roll', 'Roll', 'added to the left motors and taken from the right'),
@@ -250,6 +423,8 @@ export interface QuadChartsProps {
   events: readonly QuadEventAt[];
   // In force from tick 0, until an imu event changes them.
   imu: ImuParams;
+  // Without one, the run has no navigation charts.
+  place?: ChartPlace;
   durationS: number;
   controlDtS: number;
   criteria: QuadCriteria;
@@ -258,19 +433,31 @@ export interface QuadChartsProps {
   onHover(tS: number | null): void;
 }
 
-const SECTIONS: readonly { title: string; panels: readonly QuadPanelName[] }[] = [
+type Sections = readonly { title: string; panels: readonly QuadPanelName[] }[];
+
+const ATTITUDE: Sections = [
   { title: 'Attitude', panels: ['roll', 'pitch', 'yaw', 'tiltError'] },
   { title: 'Rate loops', panels: ['rollLoop', 'rollPid', 'pitchLoop', 'pitchPid', 'yawLoop', 'yawPid'] },
-  { title: 'Motors and altitude', panels: ['motors', 'altitude'] },
-  { title: 'IMU and estimator', panels: ['gyro', 'accel', 'gyroBias'] },
+];
+const IMU: Sections = [{ title: 'IMU and estimator', panels: ['gyro', 'accel', 'gyroBias'] }];
+const SECTIONS: Sections = [...ATTITUDE, { title: 'Motors and altitude', panels: ['motors', 'altitude'] }, ...IMU];
+// Its altitude chart has the barometer and the estimate.
+const NAVIGATION_SECTIONS: Sections = [
+  ...ATTITUDE,
+  { title: 'Motors', panels: ['motors'] },
+  {
+    title: 'Navigation',
+    panels: ['positionNorth', 'positionEast', 'navAltitude', 'velocityNorth', 'velocityEast', 'velocityUp', 'heading', 'mission'],
+  },
+  ...IMU,
 ];
 
 // Small multiples rather than one plot: roll and pitch each have their own target, and the rates, the
 // motors, the altitude and the accelerometer have units of their own.
-export function QuadCharts({ samples, events, imu, ...rest }: QuadChartsProps) {
+export function QuadCharts({ samples, events, imu, place, ...rest }: QuadChartsProps) {
   const { width, measure } = useWidth();
   const marks = useMemo(() => quadMarks(samples, events), [samples, events]);
-  const context = useMemo(() => panelContext(imu, events, rest.controlDtS), [imu, events, rest.controlDtS]);
+  const context = useMemo(() => panelContext(imu, events, rest.controlDtS, place), [imu, events, rest.controlDtS, place]);
   const view = (panel: QuadPanelName) =>
     width > 0 && <QuadChartView {...rest} samples={samples} marks={marks} context={context} panel={panel} width={width} />;
 
@@ -290,7 +477,7 @@ export function QuadCharts({ samples, events, imu, ...rest }: QuadChartsProps) {
           Kick
         </li>
       </ul>
-      {SECTIONS.map((section, s) => (
+      {(context.navigation ? NAVIGATION_SECTIONS : SECTIONS).map((section, s) => (
         <section key={section.title} className="quad-section">
           <h3>{section.title}</h3>
           {section.panels.map((panel, i) => (
@@ -322,7 +509,7 @@ function QuadPanelBlock({ panel, context, children }: { panel: QuadPanelName; co
 const usePanelSeries = (panel: QuadPanelName, context: PanelContext) =>
   useMemo(() => QUAD_PANELS[panel].series(context), [panel, context]);
 
-export interface QuadChartViewProps extends Omit<QuadChartsProps, 'events' | 'imu'> {
+export interface QuadChartViewProps extends Omit<QuadChartsProps, 'events' | 'imu' | 'place'> {
   marks: QuadMarks;
   context: PanelContext;
   panel: QuadPanelName;

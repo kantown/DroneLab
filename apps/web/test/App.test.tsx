@@ -329,7 +329,7 @@ it('places the map at the time hovered on any chart, and back at the latest when
   const readout = () => document.querySelector('.map-view .view-readout')?.textContent;
   expect(readout()).toMatch(/^Latest: t = 10\.000 s · 51\.56\d{4}° N, 17\.18\d{4}° E$/);
 
-  const plot = screen.getByRole('img', { name: /^Altitude / });
+  const plot = screen.getByRole('img', { name: /^True altitude, the barometer/ });
   plot.getBoundingClientRect = () => ({ left: 0 }) as DOMRect;
   fireEvent.pointerMove(plot, { clientX: 48 + 536 * 0.1 });
   expect(readout()).toMatch(/^Hovered: t = 1\.000 s · /);

@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
 import { createFlightCore, type FlightCore } from '@dronelab/flight-wasm';
-import { quadRollRecovery, runQuadScenario, type QuadEvent, type QuadScenario } from '@dronelab/scenarios';
+import { quadRollRecovery, quadSquareMission, runQuadScenario, type QuadEvent, type QuadScenario } from '@dronelab/scenarios';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
 
@@ -158,6 +158,26 @@ it('publishes the IMU params an imu event sets, and the scenario ones again afte
   expect(live().imuParams).toEqual(imu);
   act(() => live().reset());
   expect(live().imuParams).toEqual(scenario.imu.params);
+});
+
+it('publishes the navigation sensors’ params and the mission each event sets, none for a sensor left out', async () => {
+  const { live, rerender, core } = await renderLive(quadSquareMission);
+  const { gps, baro, mag, mission } = quadSquareMission;
+  expect(live()).toMatchObject({ gpsParams: gps!.params, baroParams: baro!.params, magParams: mag!.params, mission });
+
+  const changed = {
+    gps: { ...gps!.params, outage: true },
+    baro: { ...baro!.params, offsetPa: 30 },
+    mag: { ...mag!.params, sigmaUt: 1 },
+  };
+  act(() => live().apply({ kind: 'gps', params: changed.gps }));
+  act(() => live().apply({ kind: 'baro', params: changed.baro }));
+  act(() => live().apply({ kind: 'mag', params: changed.mag }));
+  act(() => live().apply({ kind: 'mission', waypoints: mission!.slice(1), current: 0 }));
+  expect(live()).toMatchObject({ gpsParams: changed.gps, baroParams: changed.baro, magParams: changed.mag, mission: mission!.slice(1) });
+
+  rerender({ s: scenario, c: core });
+  expect(live()).toMatchObject({ gpsParams: undefined, baroParams: undefined, magParams: undefined, mission: [] });
 });
 
 it('resets to tick 0 with an optional schedule, keeping step and apply stable', async () => {

@@ -47,3 +47,15 @@
 .key.view-track {
   background: var(--text-secondary);
 }
+
+.key.view-route {
+  background: repeating-linear-gradient(90deg, var(--text-secondary) 0 4px, transparent 4px 7px);
+}
+
+.key.view-target {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--quad-slot-2);
+  border-radius: 50%;
+  background: none;
+}

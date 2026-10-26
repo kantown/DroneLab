@@ -308,6 +308,23 @@ describe('extendPaths', () => {
     const fewer = fresh(items.slice(0, 2));
     expect(extendPaths(extendPaths(null, values, x, y), { ...values, count: 2 }, x, y).d).toEqual(extendPaths(null, fewer, x, y).d);
   });
+
+  it('breaks a series with a period where it jumps by more than half of it, across frames too', () => {
+    const turn = [170, 179, -179, -170, -100, 0, 179].map((v, i) => ({ tS: i * 0.5, a: v, b: v }));
+    const wide = linearScale([-180, 180], [100, 0]);
+    const all = fresh(turn);
+    const paths = extendPaths(null, all, x, wide, [360]);
+    const segments = (d: string) => d.split('M').filter(Boolean).length;
+    // 179 to -179 wraps; -100 to 0 and 0 to 179 are under half a turn.
+    expect(segments(paths.d[0]!)).toBe(2);
+    expect(paths.d[1]).toBe(linePath(turn.map((i) => [x(i.tS), wide(i.b)])));
+    const early = fresh(turn.slice(0, 2));
+    const first = extendPaths(null, early, x, wide, [360]);
+    const grown = extendPaths(first, extendValues(early, turn, lines), x, wide, [360]);
+    expect(grown.d[0]!.startsWith(first.d[0]!)).toBe(true);
+    expect(grown.d[0]).toBe(paths.d[0]);
+    expect(segments(extendPaths(null, all, x, wide, [720]).d[0]!)).toBe(1);
+  });
 });
 
 describe('roundedDomain', () => {

@@ -88,3 +88,26 @@
   align-items: baseline;
   overflow-wrap: anywhere;
 }
+
+.scenario-picker {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 16px 0;
+  color: var(--text-secondary);
+}
+
+.scenario-picker select {
+  min-height: 36px;
+  padding: 6px 8px;
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--page);
+  border: 1px solid var(--axis);
+  border-radius: 8px;
+}
+
+.scenario-picker select:disabled {
+  color: var(--text-muted);
+  border-color: var(--grid);
+}

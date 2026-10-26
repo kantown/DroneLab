@@ -1,13 +1,48 @@
+import { FLIGHT_MISSION_CAPACITY } from '@dronelab/flight-wasm';
 import type { Geodetic } from '@dronelab/physics';
-import type { QuadEventAt, QuadInitial, QuadSample, QuadTarget, QuadWaypoint } from '@dronelab/scenarios';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import type { Place, QuadEvent, QuadEventAt, QuadInitial, QuadSample, QuadTarget, QuadWaypoint } from '@dronelab/scenarios';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
-import { formatLngLat, initialBounds, runLines, shownOverlays, shownSample, type CreateMapSurface, type MapSurface, type MapTheme } from './map';
+import {
+  addWaypoint,
+  formatLngLat,
+  inForce,
+  initialBounds,
+  moveWaypoint,
+  placeAt,
+  removeWaypoint,
+  runLines,
+  shownOverlays,
+  shownSample,
+  type CreateMapSurface,
+  type LngLat,
+  type MapSurface,
+  type MapTheme,
+} from './map';
 import { maplibreSurface } from './mapSurface';
+import { flyHere } from './modes';
 import './map.css';
+import './pid.css';
 import './view.css';
 
+const DEG = 180 / Math.PI;
 const NO_WAYPOINTS: readonly QuadWaypoint[] = [];
+
+type Tool = 'waypoint' | 'fly' | 'start';
+
+const TOOLS: readonly { tool: Tool; label: string; hint: string }[] = [
+  { tool: 'waypoint', label: 'Add a waypoint', hint: 'A click adds a waypoint at the end, at the altitude of the last; a waypoint dragged moves.' },
+  {
+    tool: 'fly',
+    label: 'Fly here',
+    hint: 'A click flies there in Position mode: from another mode at the altitude and heading the core estimates, in Position at those it was given.',
+  },
+  {
+    tool: 'start',
+    label: 'Start here',
+    hint: 'A click starts a new run there, in the field and declination of that place, the scenario’s waypoints moved with it.',
+  },
+];
 
 const css = (el: Element, name: string, fallback: string) => getComputedStyle(el).getPropertyValue(name).trim() || fallback;
 
@@ -33,6 +68,10 @@ export interface MapViewProps {
   initial: QuadInitial;
   target: QuadTarget;
   mission?: readonly QuadWaypoint[];
+  // Undefined while the run takes no edits: once it is over, and in a replay.
+  onApply?(event: QuadEvent): void;
+  // Undefined in a replay, which starts where it was recorded.
+  onStartAt?(place: Place): void;
   createSurface?: CreateMapSurface;
 }
 
@@ -45,8 +84,11 @@ export function MapView({
   initial,
   target,
   mission = NO_WAYPOINTS,
+  onApply,
+  onStartAt,
   createSurface = maplibreSurface,
 }: MapViewProps) {
+  const id = useId();
   const container = useRef<HTMLDivElement>(null);
   const [surface, setSurface] = useState<MapSurface | null>(null);
   // In the commit that replaces a map, the draw effect still sees the old one in state; only the one
@@ -54,13 +96,24 @@ export function MapView({
   const live = useRef<MapSurface | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tileError, setTileError] = useState<string | null>(null);
+  const [tool, setTool] = useState<Tool>('waypoint');
+  // Why the last Start here started nothing: a place the scenario cannot be moved to.
+  const [startProblem, setStartProblem] = useState<string | null>(null);
+  // The map is not started again for new handlers, so it calls whatever these are now.
+  const actions = useRef<{ click(at: LngLat): void; moved(index: number, at: LngLat): void }>({ click() {}, moved() {} });
 
   useEffect(() => {
     const el = container.current;
     if (!el) return;
     let created: MapSurface;
     try {
-      created = createSurface(el, { bounds: initialBounds(origin, mission), theme: mapTheme(el), onError: setTileError });
+      created = createSurface(el, {
+        bounds: initialBounds(origin, mission),
+        theme: mapTheme(el),
+        onError: setTileError,
+        onClick: (at) => actions.current.click(at),
+        onWaypointMoved: (index, at) => actions.current.moved(index, at),
+      });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       return;
@@ -89,9 +142,47 @@ export function MapView({
     [samples, events, origin, initial, target, mission, shown],
   );
 
+  // Dragging a hovered mission would edit one no longer in force.
+  const editable = onApply !== undefined && !shown.hovered;
   useEffect(() => {
-    if (surface && surface === live.current) surface.draw({ ...lines, ...marks });
-  }, [surface, lines, marks]);
+    if (surface && surface === live.current) surface.draw({ ...lines, ...marks, editable });
+  }, [surface, lines, marks, editable]);
+
+  // What an edit changes: the mission and target as they are now, whatever is hovered.
+  const latest = useMemo(
+    () => inForce({ samples, events, target, mission }, { index: samples.length - 1, hovered: false }),
+    [samples, events, target, mission],
+  );
+  const full = latest.mission.length >= FLIGHT_MISSION_CAPACITY;
+
+  // apply() throws once the run is over, and a click can still land after the last tick.
+  const edit = (event: QuadEvent) => {
+    try {
+      onApply?.(event);
+    } catch {
+      // The run ended after the last render; the next one takes the edits away.
+    }
+  };
+
+  useEffect(() => {
+    actions.current = {
+      click(at) {
+        const place = placeAt(at);
+        if (tool === 'start') {
+          try {
+            onStartAt?.(place);
+            setStartProblem(null);
+          } catch (e) {
+            setStartProblem(e instanceof Error ? e.message : String(e));
+          }
+        } else if (tool === 'fly') edit({ kind: 'setpoint', target: flyHere(latest.target, place, samples.at(-1)?.output) });
+        else if (!full) edit({ kind: 'mission', ...addWaypoint(latest, place) });
+      },
+      moved(index, at) {
+        edit({ kind: 'mission', ...moveWaypoint(latest, index, placeAt(at)) });
+      },
+    };
+  });
 
   const tS = samples[shown.index]?.tS;
   const readout = tS === undefined ? 'Before the first tick' : `${shown.hovered ? 'Hovered' : 'Latest'}: t = ${tS.toFixed(3)} s`;
@@ -148,6 +239,60 @@ export function MapView({
           </p>
         )}
       </div>
+      <fieldset className="gains choices map-tools">
+        <legend>A click on the map</legend>
+        {TOOLS.map((t) => (
+          <label key={t.tool}>
+            <input
+              type="radio"
+              name={`${id}-tool`}
+              checked={tool === t.tool}
+              disabled={t.tool === 'start' ? !onStartAt : !onApply}
+              onChange={() => setTool(t.tool)}
+            />
+            {t.label}
+          </label>
+        ))}
+      </fieldset>
+      <p className="tuning-hint">
+        {onApply
+          ? TOOLS.find((t) => t.tool === tool)!.hint
+          : onStartAt
+            ? 'The run has ended: Reset to edit it, or start a new run elsewhere.'
+            : 'A replay flies what was recorded.'}
+        {onApply && full && ` The mission holds at most ${FLIGHT_MISSION_CAPACITY} waypoints.`}
+      </p>
+      {startProblem && (
+        <p className="verdict" role="alert">
+          <span className="icon critical" aria-hidden="true">
+            ✗
+          </span>
+          The run cannot start there: {startProblem}
+        </p>
+      )}
+      {latest.mission.length === 0 ? (
+        <p className="tuning-hint">No waypoints.</p>
+      ) : (
+        <ol className="map-waypoints" aria-label="Waypoints">
+          {latest.mission.map((w, i) => (
+            <li key={i} className={i === latest.next ? 'next' : undefined}>
+              <span>
+                {formatLngLat([w.longitudeRad * DEG, w.latitudeRad * DEG])} · {w.altitudeM.toFixed(1)} m above home
+                {i === latest.next && ' · flown next'}
+              </span>
+              <button
+                type="button"
+                className="restore-gains"
+                aria-label={`Remove waypoint ${i + 1}`}
+                disabled={!onApply}
+                onClick={() => edit({ kind: 'mission', ...removeWaypoint(latest, i) })}
+              >
+                Remove
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
     </div>
   );
 }

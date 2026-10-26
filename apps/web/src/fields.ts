@@ -15,13 +15,19 @@ export function parseNonNegative(text: string): number | null {
   return /^\s*-/.test(text) ? null : parseSigned(text);
 }
 
+// A time constant of zero or less means nothing either.
+export function parsePositive(text: string): number | null {
+  const value = parseNonNegative(text);
+  return value !== null && value > 0 ? value : null;
+}
+
 export function parseInRange(text: string, min: number, max: number): number | null {
   const value = parseSigned(text);
   return value !== null && value >= min && value <= max ? value : null;
 }
 
 // Six significant digits hide the float noise the unit conversions leave in the last digits.
-export const show = (value: number) => String(Number(value.toPrecision(6)));
+export const show = (value: number, digits = 6) => String(Number(value.toPrecision(digits)));
 
 // Whether two trees of plain objects hold the same numbers at the same keys.
 export function sameValues(a: unknown, b: unknown): boolean {

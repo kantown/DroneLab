@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { checkBaroParams, createBarometer, createRng, idealBaroParams, isaPressurePa, ms5611BaroParams, type BaroParams } from '../src/index';
+import { checkBaroParams, createBarometer, createRng, idealBaroParams, isaAltitudeM, isaPressurePa, ms5611BaroParams, type BaroParams } from '../src/index';
 
 describe('isaPressurePa', () => {
   // ICAO Doc 7488 tables.
@@ -14,6 +14,12 @@ describe('isaPressurePa', () => {
 
   it('falls by about 12 Pa per metre near sea level', () => {
     expect(isaPressurePa(0) - isaPressurePa(1)).toBeCloseTo(12.01, 1);
+  });
+});
+
+describe('isaAltitudeM', () => {
+  it.each([-400, 0, 105, 1000, 4807, 11000])('takes the pressure at %d m back to it', (altitudeM) => {
+    expect(isaAltitudeM(isaPressurePa(altitudeM))).toBeCloseTo(altitudeM, 6);
   });
 });
 

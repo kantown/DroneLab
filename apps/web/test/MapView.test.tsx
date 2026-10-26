@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
-import { FLIGHT_MODE_MISSION, FLIGHT_MODE_POSITION, SENSOR_FRESH_BARO, SENSOR_FRESH_GPS } from '@dronelab/flight-wasm';
+import { FLIGHT_MISSION_CAPACITY, FLIGHT_MODE_MISSION, FLIGHT_MODE_POSITION, SENSOR_FRESH_BARO, SENSOR_FRESH_GPS } from '@dronelab/flight-wasm';
 import { geodeticFromNed, type Geodetic, type Vec3 } from '@dronelab/physics';
-import { angleTarget, type QuadEventAt, type QuadInitial, type QuadSample, type QuadTarget, type QuadWaypoint } from '@dronelab/scenarios';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { angleTarget, type Place, type QuadEventAt, type QuadInitial, type QuadSample, type QuadTarget, type QuadWaypoint } from '@dronelab/scenarios';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { formatLngLat, type CreateMapSurface, type LngLat, type MapOverlays, type MapSurface, type MapSurfaceOptions } from '../src/map';
 import { MapView, type MapViewProps } from '../src/MapView';
+import { flyHere } from '../src/modes';
 import { about, quadSample } from './quad-samples';
 
 const DEG = 180 / Math.PI;
@@ -176,6 +177,7 @@ it('draws every overlay of the latest sample through the geodesy, with the event
     waypoints: waypoints(edited, 1),
     route: edited.map(lngLat),
     target: lngLat(edited[1]!),
+    editable: false,
   });
   expect(readout()).toBe(`Latest: t = 0.500 s · ${formatLngLat(ned(origin, { x: 5, y: 20, z: -1 }))}`);
 });
@@ -229,6 +231,7 @@ it('shows the start before the first tick', () => {
     waypoints: waypoints(mission, 0),
     route: mission.map(lngLat),
     target: null,
+    editable: false,
   });
   expect(readout()).toBe(`Before the first tick · ${formatLngLat(ned(origin, initial.positionM))}`);
 });
@@ -398,4 +401,168 @@ it('credits OpenFreeMap, OpenMapTiles and OpenStreetMap', () => {
     'https://www.openmaptiles.org/',
     'https://www.openstreetmap.org/copyright',
   ]);
+});
+
+describe('editing', () => {
+  const onApply = vi.fn<NonNullable<MapViewProps['onApply']>>();
+  const onStartAt = vi.fn<NonNullable<MapViewProps['onStartAt']>>();
+  afterEach(() => {
+    onApply.mockReset();
+    onStartAt.mockReset();
+  });
+
+  const editing = (change: Partial<MapViewProps> = {}) => props({ onApply, onStartAt, ...change });
+  const click = (at: LngLat) => act(() => started.at(-1)?.options.onClick(at));
+  const tool = (name: string) => within(screen.getByRole('group', { name: 'A click on the map' })).getByRole<HTMLInputElement>('radio', { name });
+  const hint = () => document.querySelector('.map-tools + .tuning-hint')?.textContent;
+  const remove = (n: number) => screen.getByRole<HTMLButtonElement>('button', { name: `Remove waypoint ${n}` });
+  // North-west of the origin, given east of the antimeridian's far side, as an unwrapped map can.
+  const at: LngLat = [0.3 * DEG - 0.001 + 360, 0.9 * DEG + 0.002];
+  const place = { latitudeRad: (0.9 * DEG + 0.002) / DEG, longitudeRad: expect.closeTo(0.3 - 0.001 / DEG, 12) };
+
+  it('lets the waypoints be dragged while the run takes edits and nothing is hovered', () => {
+    const { rerender } = render(<MapView {...editing()} />);
+    expect(drawn()?.editable).toBe(true);
+    rerender(<MapView {...editing({ hoverS: 0.2 })} />);
+    expect(drawn()?.editable).toBe(false);
+    rerender(<MapView {...props({ onStartAt })} />);
+    expect(drawn()?.editable).toBe(false);
+  });
+
+  it('adds a waypoint at the end on a click, at the last one’s altitude, flying on to the one flown next', () => {
+    render(<MapView {...editing()} />);
+    expect(tool('Add a waypoint').checked).toBe(true);
+    click(at);
+    expect(onApply.mock.calls).toEqual([[{ kind: 'mission', waypoints: [...edited, { ...place, altitudeM: 7 }], current: 1 }]]);
+  });
+
+  it('edits a mission loaded since the latest sample, as a paused run has it', () => {
+    const pending: QuadEventAt = { tick: 11, event: { kind: 'mission', waypoints: [edited[2]!], current: 0 } };
+    render(<MapView {...editing({ events: [...events, pending] })} />);
+    click(at);
+    expect(onApply.mock.calls).toEqual([[{ kind: 'mission', waypoints: [edited[2], { ...place, altitudeM: 7 }], current: 0 }]]);
+  });
+
+  it('moves a dragged waypoint to where it was dropped', () => {
+    render(<MapView {...editing()} />);
+    act(() => started[0]?.options.onWaypointMoved(2, at));
+    expect(onApply.mock.calls).toEqual([[{ kind: 'mission', waypoints: [edited[0], edited[1], { ...place, altitudeM: 7 }], current: 1 }]]);
+  });
+
+  it('removes a waypoint by its button; one before the waypoint flown next keeps it flown next', () => {
+    render(<MapView {...editing()} />);
+    fireEvent.click(remove(1));
+    fireEvent.click(remove(2));
+    fireEvent.click(remove(3));
+    expect(onApply.mock.calls).toEqual([
+      [{ kind: 'mission', waypoints: [edited[1], edited[2]], current: 0 }],
+      [{ kind: 'mission', waypoints: [edited[0], edited[2]], current: 1 }],
+      [{ kind: 'mission', waypoints: [edited[0], edited[1]], current: 1 }],
+    ]);
+  });
+
+  it('lists the waypoints in force with their place and altitude, marking the one flown next', () => {
+    render(<MapView {...editing({ hoverS: 0.1 })} />);
+    const items = within(screen.getByRole('list', { name: 'Waypoints' })).getAllByRole('listitem');
+    expect(items.map((item) => item.firstChild?.textContent)).toEqual(
+      edited.map((w, i) => `${formatLngLat(lngLat(w))} · ${w.altitudeM.toFixed(1)} m above home${i === 1 ? ' · flown next' : ''}`),
+    );
+    expect(items.map((item) => item.className)).toEqual(['', 'next', '']);
+  });
+
+  it('says when there are no waypoints', () => {
+    render(<MapView {...editing({ mission: [], events: [] })} />);
+    expect(screen.queryByRole('list', { name: 'Waypoints' })).toBeNull();
+    expect(screen.getByText('No waypoints.')).toBeTruthy();
+  });
+
+  it('flies to a clicked point in Position mode with Fly here', () => {
+    render(<MapView {...editing()} />);
+    fireEvent.click(tool('Fly here'));
+    expect(hint()).toBe(
+      'A click flies there in Position mode: from another mode at the altitude and heading the core estimates, in Position at those it was given.',
+    );
+    click(at);
+    const target = flyHere({ ...angle, mode: FLIGHT_MODE_MISSION }, { latitudeRad: place.latitudeRad, longitudeRad: 0.3 - 0.001 / DEG }, run[10]!.output);
+    expect(onApply).toHaveBeenCalledOnce();
+    const [event] = onApply.mock.lastCall!;
+    expect(event).toEqual({ kind: 'setpoint', target: { ...target, longitudeRad: expect.closeTo(target.longitudeRad, 12) } });
+    expect(event).toMatchObject({ target: { mode: FLIGHT_MODE_POSITION } });
+  });
+
+  it('says why Start here started nothing, until a start goes through', () => {
+    const refuse = vi.fn<(place: Place) => void>(() => {
+      throw new Error('place.latitudeRad must be within ±1.4835298641951802 (85°), got 1.5');
+    });
+    const { rerender } = render(<MapView {...editing({ onStartAt: refuse })} />);
+    fireEvent.click(tool('Start here'));
+    expect(() => click(at)).not.toThrow();
+    expect(refuse).toHaveBeenCalledOnce();
+    expect(screen.getByRole('alert').textContent).toBe('✗The run cannot start there: place.latitudeRad must be within ±1.4835298641951802 (85°), got 1.5');
+    rerender(<MapView {...editing()} />);
+    click(at);
+    expect(onStartAt.mock.calls).toEqual([[place]]);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('starts a new run at a clicked point with Start here, editing nothing', () => {
+    render(<MapView {...editing()} />);
+    fireEvent.click(tool('Start here'));
+    click(at);
+    expect(onStartAt.mock.calls).toEqual([[place]]);
+    expect(onApply).not.toHaveBeenCalled();
+  });
+
+  it('calls the handlers of the latest render without starting another map', () => {
+    const { rerender } = render(<MapView {...editing()} />);
+    const later = vi.fn();
+    rerender(<MapView {...editing({ onApply: later })} />);
+    click(at);
+    expect(started).toHaveLength(1);
+    expect([onApply.mock.calls.length, later.mock.calls.length]).toEqual([0, 1]);
+  });
+
+  it('once the run is over, edits nothing and offers only Start here', () => {
+    render(<MapView {...props({ onStartAt })} />);
+    expect([tool('Add a waypoint').disabled, tool('Fly here').disabled, tool('Start here').disabled]).toEqual([true, true, false]);
+    expect(remove(1).disabled).toBe(true);
+    expect(hint()).toBe('The run has ended: Reset to edit it, or start a new run elsewhere.');
+    click(at);
+    fireEvent.click(tool('Start here'));
+    click(at);
+    expect(onStartAt.mock.calls).toEqual([[place]]);
+  });
+
+  it('in a replay, offers nothing and says why', () => {
+    render(<MapView {...props()} />);
+    expect([tool('Add a waypoint').disabled, tool('Fly here').disabled, tool('Start here').disabled]).toEqual([true, true, true]);
+    expect(hint()).toBe('A replay flies what was recorded.');
+    click(at);
+  });
+
+  it('adds none to a full mission and says so', () => {
+    const full = Array.from({ length: FLIGHT_MISSION_CAPACITY }, () => edited[0]!);
+    const { rerender } = render(<MapView {...editing({ mission: full.slice(1), events: [] })} />);
+    expect(hint()).toBe('A click adds a waypoint at the end, at the altitude of the last; a waypoint dragged moves.');
+    click(at);
+    expect(onApply).toHaveBeenCalledOnce();
+    rerender(<MapView {...editing({ mission: full, events: [] })} />);
+    click(at);
+    expect(onApply).toHaveBeenCalledOnce();
+    expect(hint()).toBe(
+      `A click adds a waypoint at the end, at the altitude of the last; a waypoint dragged moves. The mission holds at most ${FLIGHT_MISSION_CAPACITY} waypoints.`,
+    );
+    fireEvent.click(tool('Fly here'));
+    click(at);
+    expect(onApply).toHaveBeenCalledTimes(2);
+    // Over, nothing can be added anyway.
+    rerender(<MapView {...editing({ mission: full, events: [], onApply: undefined })} />);
+    expect(hint()).toBe('The run has ended: Reset to edit it, or start a new run elsewhere.');
+  });
+
+  it('drops an edit that lands after the run ended, before the render that takes the edits away', () => {
+    render(<MapView {...editing({ onApply: () => { throw new Error('the run ended'); } })} />);
+    expect(() => click(at)).not.toThrow();
+    expect(() => fireEvent.click(remove(1))).not.toThrow();
+  });
 });
