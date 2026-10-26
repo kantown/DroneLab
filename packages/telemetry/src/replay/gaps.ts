@@ -8,7 +8,6 @@ import {
 
 import type { FrameEntry, LogModel } from '../log/read';
 import { HEADER_INTERVAL_US } from '../log/stream';
-import { DESCRIPTION_BYTES } from '../log/writer';
 
 // A frame's place in its header copy: LOG_START is 0, the SCHEMA chunk at offset o is 1 + o / max.
 function headerPosition(model: LogModel, frame: FrameEntry): number | undefined {
@@ -18,9 +17,9 @@ function headerPosition(model: LogModel, frame: FrameEntry): number | undefined 
   return 1 + readSchemaChunk(view, frame.offset + FRAME_HEADER_SIZE).offset / FRAME_SCHEMA_CHUNK_MAX;
 }
 
+// The log's own description, which a lost chunk does not change: the hash says which it is.
 function copyLength(model: LogModel): number {
-  const total = model.description === undefined ? DESCRIPTION_BYTES.length : new TextEncoder().encode(model.description).length;
-  return 1 + Math.ceil(total / FRAME_SCHEMA_CHUNK_MAX);
+  return 1 + Math.ceil(model.contract.byteLength / FRAME_SCHEMA_CHUNK_MAX);
 }
 
 // The index of the first frame after a gap that may have lost a frame the core reads, or the frame

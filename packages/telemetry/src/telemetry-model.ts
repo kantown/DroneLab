@@ -8,10 +8,10 @@ import {
   MESSAGE_TYPE_SIM_TRUTH,
   type ControlTarget,
   type LogStart,
-  type Message,
 } from '@dronelab/protocol';
 
 import type { Link, LinkFrame } from './link';
+import type { Fields, LogMessage } from './log/contract';
 import type { LogMarker, TickView } from './log/read';
 
 // The TickViews a link has delivered, as playback and live telemetry show them. A discontinuity
@@ -19,7 +19,7 @@ import type { LogMarker, TickView } from './log/read';
 export class TelemetryModel {
   private tickList: TickView[] = [];
   private markerList: LogMarker[] = [];
-  private targets: { timeUs: number; target: ControlTarget }[] = [];
+  private targets: { timeUs: number; target: Fields<ControlTarget> }[] = [];
   private readonly stop: () => void;
 
   constructor(private readonly link: Link) {
@@ -50,27 +50,26 @@ export class TelemetryModel {
     this.stop();
   }
 
-  private message(message: Message, frame: LinkFrame) {
+  // A tick frame without its tick never gets past the message layer.
+  private message(message: LogMessage, frame: LinkFrame) {
     const { timeUs } = frame;
     switch (message.type) {
       case MESSAGE_TYPE_CONTROL_TARGET:
         this.targets.push({ timeUs, target: message.payload });
         return;
-      case MESSAGE_TYPE_MARKER: {
-        const { tick, kind, deltaBodyRateRadS } = message.payload;
-        this.markerList.push({ tick, timeUs, kind, deltaBodyRateRadS });
+      case MESSAGE_TYPE_MARKER:
+        this.markerList.push({ ...message.payload, timeUs });
         return;
-      }
       case MESSAGE_TYPE_SENSOR_FRAME: {
         const { tick, dtS, sensors } = message.payload;
-        Object.assign(this.view(tick, timeUs), { dtS, sensors });
+        Object.assign(this.view(tick!, timeUs), { dtS, sensors });
         return;
       }
       case MESSAGE_TYPE_FLIGHT_OUTPUT:
-        this.view(message.payload.tick, timeUs).output = message.payload.output;
+        this.view(message.payload.tick!, timeUs).output = message.payload.output;
         return;
       case MESSAGE_TYPE_SIM_TRUTH:
-        this.view(message.payload.tick, timeUs).truth = message.payload;
+        this.view(message.payload.tick!, timeUs).truth = message.payload;
         return;
     }
   }

@@ -1,5 +1,4 @@
 import {
-  CONTRACT_HASH,
   CONTRACT_SCHEMA,
   FRAME_CRC_SIZE,
   FRAME_HEADER_SIZE,
@@ -101,6 +100,7 @@ const clean = (headers: number) => ({
   tickRepeats: 0,
   orphanOutputs: 0,
   heldDropped: 0,
+  contract: { missingFields: [], unknownFields: [], changedFields: [], unreadMessages: {}, unknownValues: {}, unknownBits: {} },
 });
 
 const TICK_TYPES: readonly number[] = [MESSAGE_TYPE_SENSOR_FRAME, MESSAGE_TYPE_FLIGHT_OUTPUT, MESSAGE_TYPE_SIM_TRUTH];
@@ -204,11 +204,6 @@ describe('readLog refuses', () => {
   it('a newer format version, by number', () => {
     expect(readLog(simLog({ ticks: 2, start: logStart({ formatVersion: 2 }) }))).toEqual({ ok: false, reason: "log format version 2 is newer than this reader's 1" });
     expect(readLog(simLog({ ticks: 2, start: logStart({ formatVersion: 0 }) }))).toEqual({ ok: false, reason: 'log format version 0 is unknown' });
-  });
-
-  it('another contract hash, naming both', () => {
-    const result = readLog(simLog({ ticks: 2, start: logStart({ contractHash: 0x1234abcd }) }));
-    expect(result).toEqual({ ok: false, reason: `the log's contract 0x1234abcd is not this reader's 0x${CONTRACT_HASH.toString(16).padStart(8, '0')}` });
   });
 });
 
@@ -487,7 +482,7 @@ describe('the frame index', () => {
   it('holds every frame where it is, with its status, time, tick and the frames lost before it', () => {
     const { model } = read(bytes);
     expect(Array.from({ length: model.frameCount }, (_, i) => model.frame(i))).toEqual(
-      frames.map((f) => ({ ...f, status: 'accepted', timeUs: f.timestampUs, lostBefore: 0, ...(TICK_TYPES.includes(f.type) ? { tick: tickOf(bytes, f) } : {}) })),
+      frames.map((f) => ({ ...f, ownType: f.type, status: 'accepted', timeUs: f.timestampUs, lostBefore: 0, ...(TICK_TYPES.includes(f.type) ? { tick: tickOf(bytes, f) } : {}) })),
     );
     expect(model.frame(frames.findIndex((f) => f.type === MESSAGE_TYPE_SENSOR_FRAME)).tick).toBe(0);
   });
@@ -503,6 +498,7 @@ describe('the frame index', () => {
       offset: original.offset + original.size,
       size: original.size,
       type: original.type,
+      ownType: original.type,
       sequence: original.sequence,
       timestampUs: original.timestampUs,
       status: 'duplicate',

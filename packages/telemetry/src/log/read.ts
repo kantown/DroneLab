@@ -14,13 +14,6 @@ import {
   MESSAGE_TYPE_RESET,
   MESSAGE_TYPE_SENSOR_FRAME,
   MESSAGE_TYPE_SIM_TRUTH,
-  decodeMessage,
-  readControlTarget,
-  readFlightParams,
-  readMarker,
-  readSimTruth,
-  readTickInput,
-  readTickOutput,
   type ControlTarget,
   type FlightOutput,
   type FlightParams,
@@ -34,33 +27,50 @@ import {
 
 import type { Column, RunColumns } from '../compare';
 import type { TimedChunk } from '../transport';
-import { OWN_DESCRIPTION, leaves, readLeaf, type Leaf } from './description';
-import { LogStream, decodeLogStart, headerRefusal, isLogStart, type FrameStatus, type LogReport, type StreamFrame, type StreamState } from './stream';
+import { LogContract, type Fields, type LogMessage } from './contract';
+import { readLeaf, type Leaf } from './description';
+import {
+  DescriptionChunks,
+  LogStream,
+  contractOf,
+  decodeLogStart,
+  headerRefusal,
+  hex,
+  isLogStart,
+  isSchemaChunk,
+  type FrameStatus,
+  type LogReport,
+  type StreamFrame,
+  type StreamState,
+} from './stream';
 
-// What a log holds for one tick. Every field but the tick and its time may be missing, and the views
-// treat a missing field as they treat missing truth.
+// What a log holds for one tick. Every field but the tick and its time may be missing, at any depth
+// under another contract, and the views treat a missing field as they treat missing truth.
 export interface TickView {
   tick: number;
   // Unwrapped, of the tick's first frame.
   timeUs: number;
   // The dt the core was given.
   dtS?: number;
-  sensors?: SensorFrame;
+  sensors?: Fields<SensorFrame>;
   // The one in effect for the tick's update.
-  target?: ControlTarget;
-  output?: FlightOutput;
-  truth?: SimTruth;
+  target?: Fields<ControlTarget>;
+  output?: Fields<FlightOutput>;
+  truth?: Fields<SimTruth>;
 }
 
 export interface FrameEntry {
   // Bytes into the log.
   offset: number;
   size: number;
+  // As the log numbers it.
   type: number;
+  // This reader's type for the frame's message, matched by name, when it knows the message.
+  ownType?: number;
   sequence: number;
   timestampUs: number;
   status: FrameStatus;
-  // Accepted and reserved frames only.
+  // Accepted, reserved and unread frames only.
   timeUs?: number;
   lostBefore: number;
   tick?: number;
@@ -75,27 +85,25 @@ export interface Change<T> {
 }
 
 export interface Mission {
-  current: number;
-  waypoints: Waypoint[];
+  current?: number;
+  waypoints: Fields<Waypoint>[];
 }
 
 export interface LogMarker {
   // A logged MARKER's; ARM and DISARM carry none.
   tick?: number;
   timeUs: number;
-  kind: MarkerKind | 'arm' | 'disarm';
+  // Absent for a kind this reader does not know.
+  kind?: MarkerKind | 'arm' | 'disarm';
   // Body FRD; a kick's.
-  deltaBodyRateRadS?: Vec3;
+  deltaBodyRateRadS?: Fields<Vec3>;
 }
 
 const NONE = -1;
 
 const view = (bytes: Uint8Array) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
-const INPUT_LEAVES = leaves(OWN_DESCRIPTION, 'TickInput').filter((leaf) => leaf.path !== 'tick');
-const TARGET_LEAVES = leaves(OWN_DESCRIPTION, 'ControlTarget', 'target.');
-const OUTPUT_LEAVES = leaves(OWN_DESCRIPTION, 'TickOutput').filter((leaf) => leaf.path !== 'tick');
-const TRUTH_LEAVES = leaves(OWN_DESCRIPTION, 'SimTruth', 'truth.').filter((leaf) => leaf.path !== 'truth.tick');
+type Of<T extends LogMessage['type']> = Extract<LogMessage, { type: T }>;
 
 interface Pending {
   list: Change<unknown>[];
@@ -114,10 +122,11 @@ class Builder {
     timeUs: [] as number[],
     lostBefore: [] as number[],
     tick: [] as number[],
+    ownType: [] as number[],
   };
   readonly ticks = { tick: [] as number[], timeUs: [] as number[], input: [] as number[], output: [] as number[], truth: [] as number[], target: [] as number[] };
-  readonly params: Change<FlightParams>[] = [];
-  readonly targets: Change<ControlTarget>[] = [];
+  readonly params: Change<Fields<FlightParams>>[] = [];
+  readonly targets: Change<Fields<ControlTarget>>[] = [];
   readonly missions: Change<Mission>[] = [];
   readonly resets: Change<undefined>[] = [];
   readonly markers: LogMarker[] = [];
@@ -126,7 +135,7 @@ class Builder {
   private target = NONE;
   private lastInputTick: number | undefined;
 
-  add(f: StreamFrame): void {
+  add(f: StreamFrame, contract: LogContract): void {
     const frames = this.frames;
     const index = frames.offset.length;
     if (f.timeUs !== undefined) this.firstTimeUs ??= f.timeUs;
@@ -139,27 +148,11 @@ class Builder {
     frames.timeUs.push(f.timeUs ?? NONE);
     frames.lostBefore.push(f.lostBefore);
     frames.tick.push(f.tick ?? NONE);
+    frames.ownType.push(f.ownType ?? NONE);
     const timeUs = f.timeUs ?? NONE;
-    if (f.status === 'reserved' && (f.type === MESSAGE_TYPE_ARM || f.type === MESSAGE_TYPE_DISARM)) this.markers.push({ timeUs, kind: f.type === MESSAGE_TYPE_ARM ? 'arm' : 'disarm' });
+    if (f.status === 'reserved' && (f.ownType === MESSAGE_TYPE_ARM || f.ownType === MESSAGE_TYPE_DISARM)) this.markers.push({ timeUs, kind: f.ownType === MESSAGE_TYPE_ARM ? 'arm' : 'disarm' });
     if (f.status !== 'accepted') return;
-    const payload = view(f.payload);
-    switch (f.type) {
-      case MESSAGE_TYPE_PARAMS:
-        return this.change(this.params, index, timeUs, readFlightParams(payload, 0));
-      case MESSAGE_TYPE_RESET:
-        return this.change(this.resets, index, timeUs, undefined);
-      case MESSAGE_TYPE_MISSION_LOAD: {
-        const message = decodeMessage(f.type, f.payload) as { payload: { current: number }; items: Waypoint[] };
-        return this.change(this.missions, index, timeUs, { current: message.payload.current, waypoints: message.items });
-      }
-      case MESSAGE_TYPE_CONTROL_TARGET:
-        this.target = index;
-        return this.change(this.targets, index, timeUs, readControlTarget(payload, 0));
-      case MESSAGE_TYPE_MARKER: {
-        const marker = readMarker(payload, 0);
-        this.markers.push({ tick: marker.tick, timeUs, kind: marker.kind, deltaBodyRateRadS: marker.deltaBodyRateRadS });
-        return;
-      }
+    switch (f.ownType) {
       case MESSAGE_TYPE_SENSOR_FRAME:
         this.entry(f.tick!, 'input', index, timeUs);
         this.lastInputTick = f.tick!;
@@ -170,6 +163,21 @@ class Builder {
         return this.entry(f.tick!, 'output', index, timeUs);
       case MESSAGE_TYPE_SIM_TRUTH:
         return this.entry(f.tick!, 'truth', index, timeUs);
+    }
+    const message = contract.decode(f.type, f.payload);
+    switch (message.type) {
+      case MESSAGE_TYPE_PARAMS:
+        return this.change(this.params, index, timeUs, message.payload);
+      case MESSAGE_TYPE_RESET:
+        return this.change(this.resets, index, timeUs, undefined);
+      case MESSAGE_TYPE_MISSION_LOAD:
+        return this.change(this.missions, index, timeUs, { current: message.payload.current, waypoints: message.items });
+      case MESSAGE_TYPE_CONTROL_TARGET:
+        this.target = index;
+        return this.change(this.targets, index, timeUs, message.payload);
+      case MESSAGE_TYPE_MARKER:
+        this.markers.push({ ...message.payload, timeUs });
+        return;
     }
   }
 
@@ -212,8 +220,8 @@ interface ResumePoints {
 
 // The frame layer of a straight play reads each chunk as it comes, so a damaged length that claims
 // more bytes than have come holds them until later chunks show its CRC bad.
-function resumePoints(header: LogStart, chunks: readonly TimedChunk[]): ResumePoints {
-  const stream = new LogStream({ header, start: 'file' });
+function resumePoints(header: LogStart, contract: LogContract, chunks: readonly TimedChunk[]): ResumePoints {
+  const stream = new LogStream({ header, contract, start: 'file' });
   const points: ResumePoints = { timeUs: [], state: [], at: [], end: stream.state };
   let at = 0;
   chunks.forEach((chunk, i) => {
@@ -231,8 +239,8 @@ function resumePoints(header: LogStart, chunks: readonly TimedChunk[]): ResumePo
 }
 
 export class LogModel {
-  readonly params: readonly Change<FlightParams>[];
-  readonly targets: readonly Change<ControlTarget>[];
+  readonly params: readonly Change<Fields<FlightParams>>[];
+  readonly targets: readonly Change<Fields<ControlTarget>>[];
   readonly missions: readonly Change<Mission>[];
   readonly resets: readonly Change<undefined>[];
   readonly markers: readonly LogMarker[];
@@ -249,8 +257,10 @@ export class LogModel {
     readonly bytes: Uint8Array,
     // The first intact LOG_START.
     readonly start: LogStart,
-    // The contract description the header carries, when a complete one came.
+    // The contract description the header carries, when a complete one came: always, under another
+    // contract than this reader's.
     readonly description: string | undefined,
+    readonly contract: LogContract,
     built: Builder,
   ) {
     ({ frames: this.frames, ticks: this.ticks, params: this.params, targets: this.targets, missions: this.missions, resets: this.resets, markers: this.markers } = built);
@@ -274,6 +284,7 @@ export class LogModel {
       status: f.status[index]!,
       lostBefore: f.lostBefore[index]!,
     };
+    if (f.ownType[index] !== NONE) entry.ownType = f.ownType[index];
     if (f.timeUs[index] !== NONE) entry.timeUs = f.timeUs[index];
     if (f.tick[index] !== NONE) entry.tick = f.tick[index];
     return entry;
@@ -301,17 +312,14 @@ export class LogModel {
     const t = this.ticks;
     if (!(index >= 0 && index < this.tickCount)) throw new RangeError(`tick view ${index} is not in [0, ${this.tickCount})`);
     const tick: TickView = { tick: t.tick[index]!, timeUs: t.timeUs[index]! };
-    const input = this.payloadAt(t.input[index]!);
-    if (input !== undefined) {
-      const { dtS, sensors } = readTickInput(this.data, input);
-      Object.assign(tick, { dtS, sensors });
-    }
-    const target = this.payloadAt(t.target[index]!);
-    if (target !== undefined) tick.target = readControlTarget(this.data, target);
-    const output = this.payloadAt(t.output[index]!);
-    if (output !== undefined) tick.output = readTickOutput(this.data, output).output;
-    const truth = this.payloadAt(t.truth[index]!);
-    if (truth !== undefined) tick.truth = readSimTruth(this.data, truth);
+    const input = this.message<typeof MESSAGE_TYPE_SENSOR_FRAME>(t.input[index]!);
+    if (input) Object.assign(tick, { dtS: input.payload.dtS, sensors: input.payload.sensors });
+    const target = this.message<typeof MESSAGE_TYPE_CONTROL_TARGET>(t.target[index]!);
+    if (target) tick.target = target.payload;
+    const output = this.message<typeof MESSAGE_TYPE_FLIGHT_OUTPUT>(t.output[index]!);
+    if (output) tick.output = output.payload.output;
+    const truth = this.message<typeof MESSAGE_TYPE_SIM_TRUTH>(t.truth[index]!);
+    if (truth) tick.truth = truth.payload;
     return tick;
   }
 
@@ -321,11 +329,12 @@ export class LogModel {
     if (!this.columnCache) {
       const t = this.ticks;
       const columns = new Map<string, Column>();
+      const c = this.contract;
       for (const [slot, list] of [
-        [t.input, INPUT_LEAVES],
-        [t.target, TARGET_LEAVES],
-        [t.output, OUTPUT_LEAVES],
-        [t.truth, TRUTH_LEAVES],
+        [t.input, c.leaves('TickInput').filter((leaf) => leaf.path !== 'tick')],
+        [t.target, c.leaves('ControlTarget', 'target.')],
+        [t.output, c.leaves('TickOutput').filter((leaf) => leaf.path !== 'tick')],
+        [t.truth, c.leaves('SimTruth', 'truth.').filter((leaf) => leaf.path !== 'truth.tick')],
       ] as const) {
         if (slot.every((frame) => frame === NONE)) continue;
         for (const leaf of list) columns.set(leaf.path, this.column(slot, leaf));
@@ -367,7 +376,7 @@ export class LogModel {
   // playback resumes after a discontinuity at it, and the bytes before that chunk its frame layer
   // still holds.
   resumeAt(timeUs: number): { state: StreamState; pending: Uint8Array } {
-    const points = (this.resumeCache ??= resumePoints(this.start, this.chunks()));
+    const points = (this.resumeCache ??= resumePoints(this.start, this.contract, this.chunks()));
     const times = points.timeUs;
     let lo = 0;
     let hi = times.length;
@@ -385,13 +394,23 @@ export class LogModel {
     return frame === NONE ? undefined : this.frames.offset[frame]! + FRAME_HEADER_SIZE;
   }
 
-  // Typed when every row has the value, so a 300 s log's f32 columns take 4 bytes a value.
+  private message<T extends LogMessage['type']>(frame: number): Of<T> | undefined {
+    const at = this.payloadAt(frame);
+    if (at === undefined) return undefined;
+    const f = this.frames;
+    return this.contract.decode(f.type[frame]!, this.bytes.subarray(at, f.offset[frame]! + f.size[frame]! - FRAME_CRC_SIZE)) as Of<T>;
+  }
+
+  // Typed when every row has the value, so a 300 s log's f32 columns take 4 bytes a value. A value
+  // mapped by name may be one this reader does not know, so its column is never typed.
   private column(slot: readonly number[], leaf: Leaf): Column {
-    const full = slot.every((frame) => frame !== NONE);
-    const values: Float32Array | Float64Array | (number | undefined)[] = full ? (leaf.kind === 'f32' ? new Float32Array(slot.length) : new Float64Array(slot.length)) : new Array<number | undefined>(slot.length);
+    const typed = leaf.map === undefined && slot.every((frame) => frame !== NONE);
+    const values: Float32Array | Float64Array | (number | undefined)[] = typed ? (leaf.kind === 'f32' ? new Float32Array(slot.length) : new Float64Array(slot.length)) : new Array<number | undefined>(slot.length);
     for (let row = 0; row < slot.length; row++) {
       const at = this.payloadAt(slot[row]!);
-      if (at !== undefined) values[row] = readLeaf(this.data, at, leaf);
+      if (at === undefined) continue;
+      const raw = readLeaf(this.data, at, leaf);
+      values[row] = leaf.map ? leaf.map(raw) : raw;
     }
     return leaf.flags ? { values, flags: leaf.flags } : { values };
   }
@@ -404,10 +423,12 @@ interface Scan {
   // Where the second segment starts, or the end.
   segmentEnd: number;
   segments: number;
+  // The first complete one in the first segment that hashes to the header's contract.
+  description?: Uint8Array;
 }
 
-// The first intact LOG_START wherever it is, and where each other session's LOG_START starts a
-// segment.
+// The first intact LOG_START wherever it is, the first complete description of its contract, and
+// where each other session's LOG_START starts a segment.
 function scan(bytes: Uint8Array): Scan | undefined {
   const parser = new FrameParser();
   parser.push(bytes);
@@ -415,22 +436,26 @@ function scan(bytes: Uint8Array): Scan | undefined {
   let position = 0;
   let found: Scan | undefined;
   let session = 0;
+  const chunks = new DescriptionChunks();
   for (let result = parser.next(); result; result = parser.next()) {
     if (result.kind !== 'frame') {
       position += result.kind === 'fault' ? result.skipped : result.bytes;
       continue;
     }
     const { frame } = result;
+    const at = position;
+    position += FRAME_HEADER_SIZE + frame.payload.length + FRAME_CRC_SIZE;
     if (isLogStart(frame)) {
       const start = decodeLogStart(frame.payload);
       if (!found) found = { start, segmentEnd: bytes.length, segments: 1 };
       else if (start.sessionId !== session) {
-        if (found.segments === 1) found.segmentEnd = position;
+        if (found.segments === 1) found.segmentEnd = at;
         found.segments++;
       }
       session = start.sessionId;
-    }
-    position += FRAME_HEADER_SIZE + frame.payload.length + FRAME_CRC_SIZE;
+    } else if (isSchemaChunk(frame)) chunks.add(frame.payload);
+    else continue;
+    if (found?.segments === 1) found.description ??= chunks.find(found.start.contractHash);
   }
   return found;
 }
@@ -441,9 +466,13 @@ export class LogReader {
   private readonly builder = new Builder();
   private readonly stream: LogStream;
 
-  // Throws for a header this reader refuses.
-  constructor(private readonly start: LogStart) {
-    this.stream = new LogStream({ header: start, start: 'file', onFrame: (frame) => this.builder.add(frame) });
+  // Throws for a header this reader refuses, and for one under another contract without it.
+  constructor(
+    private readonly start: LogStart,
+    private readonly contract = LogContract.OWN,
+  ) {
+    if (contract.hash !== start.contractHash) throw new Error(`the log's contract ${hex(start.contractHash)} needs its description`);
+    this.stream = new LogStream({ header: start, contract, start: 'file', onFrame: (frame) => this.builder.add(frame, contract) });
   }
 
   push(bytes: Uint8Array): void {
@@ -454,7 +483,7 @@ export class LogReader {
   finish(bytes: Uint8Array): { model: LogModel; report: LogReport } {
     this.stream.finish();
     this.builder.finish();
-    return { model: new LogModel(bytes, this.start, this.stream.description, this.builder), report: this.stream.report };
+    return { model: new LogModel(bytes, this.start, this.stream.description, this.contract, this.builder), report: this.stream.report };
   }
 }
 
@@ -464,8 +493,10 @@ export function readLog(bytes: Uint8Array): ReadLogResult {
   if (!found) return { ok: false, reason: 'not a log: no intact LOG_START in any header copy' };
   const refusal = headerRefusal(found.start);
   if (refusal) return { ok: false, reason: refusal };
+  const contract = contractOf(found.start.contractHash, found.description);
+  if (typeof contract === 'string') return { ok: false, reason: contract };
   const segment = bytes.subarray(0, found.segmentEnd);
-  const reader = new LogReader(found.start);
+  const reader = new LogReader(found.start, contract);
   reader.push(segment);
   const { model, report } = reader.finish(segment);
   report.restarts = found.segments - 1;

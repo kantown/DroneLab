@@ -1,5 +1,7 @@
 import {
   CONTRACT_HASH,
+  CONTRACT_SCHEMA,
+  FRAME_SCHEMA_CHUNK_MAX,
   LOG_FLAG_ORIGIN,
   LOG_FLAG_ZERO_SIGNS_LOST,
   LOG_FORMAT_VERSION,
@@ -35,6 +37,7 @@ import {
   type ReplayOptions,
   type ReplayResult,
 } from '../src';
+import { changed, foreignLog, laidOut, type Contract } from './contracts';
 import { ALIGNED, MISSION, PARAMS, callIndex, calls, coreStart, flightCore, modelOf, movedAfter, read, record, replaced, target, tickIndex, without } from './core-runs';
 import { DT_US, concat, framesOf, flipped, rawFrame, rearranged, writeLog, type ParsedFrame, type Timed } from './logs';
 
@@ -455,39 +458,99 @@ describe('replayOpenLoop', () => {
   });
 
   describe('under another contract', () => {
-    // A log read under another hash and format version, with frames that keep this contract's layout.
-    const relabelled = (model: LogModel, description: string | undefined): LogModel =>
-      Object.create(model, {
-        start: { value: { ...model.start, contractHash: 0x1234abcd, formatVersion: LOG_FORMAT_VERSION + 1 } },
-        description: { value: description },
-      }) as LogModel;
-    const described = (change: (description: ContractDescription) => void) => {
-      const description = structuredClone(OWN_DESCRIPTION);
-      change(description);
-      return JSON.stringify(description);
-    };
+    const logOf = (contract: Contract, run: readonly Timed[]) => read(foreignLog(contract, run, { start: coreStart() }));
+    const range = (from: number, count: number) => Array.from({ length: count }, (_, i) => from + i);
+    // HEARTBEAT, reserved here, with a payload whose struct takes the description a chunk past this one.
+    const heartbeat = changed((d) => {
+      d.structs.Heartbeat = laidOut(d, range(0, 16).map((i) => [`uptime_counter_${i}`, 'u32'] as const));
+      d.messages.MESSAGE_TYPE_HEARTBEAT = { id: d.messages.MESSAGE_TYPE_HEARTBEAT!.id, payload: 'Heartbeat', size: d.structs.Heartbeat.size };
+    });
+    const chunks = (text: string) => Math.ceil(new TextEncoder().encode(text).length / FRAME_SCHEMA_CHUNK_MAX);
 
-    it('replays one whose description differs only where replay does not read', async () => {
-      const description = described((d) => {
-        d.messages.MESSAGE_TYPE_HEARTBEAT = { id: 1, payload: 'Vec3', size: 12 };
-      });
-      const result = await replay(relabelled(modelOf(base), description));
+    it('replays one that differs only in a reserved message as an exact match, under this contract', async () => {
+      const model = logOf(heartbeat, base);
+      expect(model.contract.own).toBe(false);
+      expect(chunks(heartbeat.text)).toBe(chunks(CONTRACT_SCHEMA) + 1);
+      const result = await replay(model);
       expect(result.verdict).toEqual({ kind: 'match', ticks: TICKS });
       expect(result.log!.start).toMatchObject({ contractHash: CONTRACT_HASH, formatVersion: LOG_FORMAT_VERSION });
     });
 
-    it('refuses one whose SensorFrame differs, naming SENSOR_FRAME and the field', async () => {
-      const description = described((d) => {
-        d.structs.SensorFrame!.fields = d.structs.SensorFrame!.fields.map((field) => (field[0] === 'pressure_pa' ? ['pressure_pa', 'i32', 36] : field));
+    describe('with header copies a chunk longer than this contract writes', () => {
+      const bytes = foreignLog(heartbeat, long, { start: coreStart() });
+      const frames = framesOf(bytes);
+      const mid = frames.findIndex((frame, i) => i > 0 && frame.type === MESSAGE_TYPE_LOG_START);
+      const copy = 1 + chunks(heartbeat.text);
+
+      it.each([
+        ["a mid-log copy's last chunk", () => [mid + copy - 1]],
+        ['a whole mid-log copy', () => range(mid, copy)],
+      ])('still get the full comparison when losing %s', async (_, lost) => {
+        expect(frames.slice(mid, mid + copy + 1).map((frame) => frame.type)).toEqual([MESSAGE_TYPE_LOG_START, ...range(0, copy - 1).map(() => MESSAGE_TYPE_SCHEMA), MESSAGE_TYPE_SENSOR_FRAME]);
+        const model = read(rearranged(bytes, (kept) => kept.filter((_, i) => !lost().includes(i))));
+        expect(await verdictOf(model)).toEqual({ kind: 'match', ticks: LONG_TICKS });
       });
-      expect(await verdictOf(relabelled(modelOf(base), description))).toEqual({
+    });
+
+    it("feeds by name a log whose replayed messages have one another's ids", async () => {
+      const swapped = changed((d) => {
+        const m = d.messages;
+        [m.MESSAGE_TYPE_SENSOR_FRAME!.id, m.MESSAGE_TYPE_MARKER!.id] = [m.MESSAGE_TYPE_MARKER!.id, 40];
+        [m.MESSAGE_TYPE_FLIGHT_OUTPUT!.id, m.MESSAGE_TYPE_SIM_TRUTH!.id] = [m.MESSAGE_TYPE_SIM_TRUTH!.id, 41];
+        m.MESSAGE_TYPE_PARAMS!.id = 42;
+        m.MESSAGE_TYPE_RESET!.id = 43;
+        m.MESSAGE_TYPE_MISSION_LOAD!.id = 44;
+        m.MESSAGE_TYPE_CONTROL_TARGET!.id = 45;
+      });
+      const stepper = replayOpenLoop(logOf(swapped, base), await flightCore());
+      expect(stepper.progress).toEqual({ ticks: 0, of: TICKS });
+      stepper.step(10);
+      expect(stepper.progress).toEqual({ ticks: 10, of: TICKS });
+      expect(stepper.run().verdict).toEqual({ kind: 'match', ticks: TICKS });
+      const nudgedAt = withOutput(base, 310, (output) => ({ ...output, collective: nudged(output.collective) }));
+      expect(await verdictOf(logOf(swapped, nudgedAt))).toMatchObject({ kind: 'divergence', divergence: { tick: 310, path: 'output.collective' } });
+    });
+
+    it('refuses one whose SensorFrame differs, naming SENSOR_FRAME and the field', async () => {
+      const contract = changed((d) => void (d.structs.SensorFrame!.fields = d.structs.SensorFrame!.fields.map((field) => (field[0] === 'pressure_pa' ? ['pressure_pa', 'i32', field[2]] : field))));
+      expect(await verdictOf(logOf(contract, base))).toEqual({
         kind: 'refused',
         reason: 'the log lays out what replay feeds otherwise: SENSOR_FRAME: sensors.pressure_pa is i32 in the log, f32 in the core',
       });
     });
 
-    it('refuses one with no complete description', async () => {
-      expect(await verdictOf(relabelled(modelOf(base), undefined))).toEqual({ kind: 'refused', reason: 'the log carries no complete description of its contract' });
+    it('refuses one whose waypoints are laid out at another stride, though it reads them by name', async () => {
+      const model = logOf(
+        changed((d) => void (d.messages.MESSAGE_TYPE_MISSION_LOAD!.itemSize = 16)),
+        base,
+      );
+      expect(model.missions.map(({ value }) => value)).toEqual(modelOf(base).missions.map(({ value }) => value));
+      expect(await verdictOf(model)).toEqual({ kind: 'refused', reason: 'the log lays out what replay feeds otherwise: MISSION_LOAD: its itemSize is 16 in the log, 12 in the core' });
+    });
+
+    it('refuses one whose waypoints are another struct, which it leaves unread', async () => {
+      const contract = changed((d) => {
+        d.structs.Point = d.structs.Waypoint!;
+        delete d.structs.Waypoint;
+        d.messages.MESSAGE_TYPE_MISSION_LOAD!.item = 'Point';
+      });
+      const result = readLog(foreignLog(contract, base, { start: coreStart() }));
+      if (!result.ok) throw new Error(result.reason);
+      expect(result.model.missions).toEqual([]);
+      expect(result.report.contract.unreadMessages).toEqual({ MESSAGE_TYPE_MISSION_LOAD: 1 });
+      expect(await verdictOf(result.model)).toEqual({ kind: 'refused', reason: 'the log lays out what replay feeds otherwise: MISSION_LOAD: its item is Point in the log, Waypoint in the core' });
+    });
+
+    it('refuses one whose params are shorter without reading them, though they end the log', async () => {
+      const contract = changed((d) => {
+        d.structs.FlightParams = laidOut(d, [['angle_kp', 'f32']]);
+        d.messages.MESSAGE_TYPE_PARAMS!.size = d.structs.FlightParams.size;
+      });
+      const bytes = foreignLog(contract, base.slice(0, 1), { start: coreStart() });
+      const params = framesOf(bytes).find((frame) => frame.type === contract.description.messages.MESSAGE_TYPE_PARAMS!.id)!;
+      const model = read(bytes.subarray(0, params.offset + params.size));
+      expect(model.params.map(({ value }) => value)).toEqual([{ angleKp: PARAMS.angleKp }]);
+      expect(await verdictOf(model)).toMatchObject({ kind: 'refused', reason: expect.stringMatching(/^the log lays out what replay feeds otherwise: PARAMS: /) });
     });
   });
 
@@ -511,10 +574,10 @@ describe('replayOpenLoop', () => {
         rollRate: { ...params.rollRate, kp: 0.09 },
         attitude: { ...params.attitude, magOffsetUt: { ...params.attitude.magOffsetUt, y: 2 } },
       });
-      expect(seen.params).toEqual(recorded.params.map(({ value }) => pin(value)));
+      expect(seen.params).toEqual(recorded.params.map(({ value }) => pin(value as FlightParams)));
       expect(seen.params[1]!.angleKp).toBe(changedParams.angleKp);
       expect(result.log!.params.map(({ value }) => value)).toEqual(seen.params.map((params) => ({ ...params, rollRate: { ...params.rollRate, kp: Math.fround(0.09) } })));
-      expect(recorded.params[0]!.value.rollRate.kp).toBe(Math.fround(PARAMS.rollRate.kp));
+      expect(recorded.params[0]!.value.rollRate!.kp).toBe(Math.fround(PARAMS.rollRate.kp));
     });
 
     it('first diverge at the first aligned tick for a roll rate gain, every tick before it matching', async () => {
