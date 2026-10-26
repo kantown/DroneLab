@@ -129,3 +129,13 @@ it('draws the tilt error without a pass band when there are no criteria', () => 
   expect(html).toContain('series-quad-error');
   expect(html).not.toContain('class="band"');
 });
+
+it('marks a log’s release at its marker’s tick, as its samples skip the ticks it lost', () => {
+  // Ticks 5 to 9 lost: tick 20, the first released, is the 15th sample.
+  const lost = samples.filter((_, tick) => tick < 5 || tick >= 10);
+  expect(quadMarks(lost, []).releaseTick).toBe(15);
+  expect(quadMarks(lost, [{ tick: 18, event: { kind: 'kick', deltaBodyRateRadS: { x: 1, y: 0, z: 0 } } }], 20)).toMatchObject({ releaseTick: 20, kickTicks: [] });
+  render(<QuadCharts samples={lost} events={[]} imu={idealImuParams} durationS={0.2} controlDtS={DT_S} releaseTick={20} hoverS={null} onHover={() => {}} />);
+  act(() => resize?.([{ contentRect: { width: 600 } }]));
+  expect(screen.getAllByRole('img', { name: /, released at t = 0\.040 s,/ }).length).toBeGreaterThan(0);
+});

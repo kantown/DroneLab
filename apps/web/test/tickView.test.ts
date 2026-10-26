@@ -55,7 +55,7 @@ describe('sampleTickView', () => {
 
 describe('tickSamples', () => {
   const views = tickViews(flightSamples(40));
-  const place = { startUs: 0, origin: ORIGIN };
+  const place = { startUs: 0, origin: ORIGIN, truth: false };
 
   it('gives charts and views the same sample from a tick with truth, timed from the start', () => {
     const view = views[30]!;
@@ -97,6 +97,13 @@ describe('tickSamples', () => {
     expect({ ...scene, positionM: 0, attitude: 0, velocityMS: 0 }).toEqual({ ...chart, positionM: 0, attitude: 0, velocityMS: 0 });
   });
 
+  it('draws nothing in the views either for a tick that lost its truth in a log with truth', () => {
+    const view = withoutTruth(views[30]!);
+    const { chart, scene } = tickSamples(view, { ...place, truth: true });
+    expect(scene).toBe(chart);
+    expect(Object.values(scene.positionM).every(Number.isNaN)).toBe(true);
+  });
+
   it('holds a tick without truth before the log’s release marker', () => {
     const view = withoutTruth(views[30]!);
     expect(tickSamples(view, { ...place, releaseTick: 31 }).chart.held).toBe(true);
@@ -107,7 +114,7 @@ describe('tickSamples', () => {
     const early = withoutTruth(views[5]!);
     expect(tickSamples(early, place).scene.positionM).toBe(early.output?.positionM);
     const late = withoutTruth(views[30]!);
-    expect(tickSamples(late, { startUs: 0 }).scene.positionM).toBe(late.output?.positionM);
+    expect(tickSamples(late, { startUs: 0, truth: false }).scene.positionM).toBe(late.output?.positionM);
   });
 
   it('draws nothing for a tick with no frame but its truth, and no home, fix or reading', () => {

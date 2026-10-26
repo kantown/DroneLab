@@ -237,3 +237,22 @@ it('plays a new log from its start, and nothing without one', () => {
   expect(result.current).toBeNull();
   expect(frames.pending).toBe(0);
 });
+
+it('resets to the start paused while it plays', () => {
+  const { playback } = play();
+  frames.frame(16);
+  frames.frame(20);
+  act(() => playback().reset());
+  expect(playback().timeS).toBe(0);
+  expect(playback().playing).toBe(false);
+  expect(frames.pending).toBe(0);
+});
+
+it('plays a new log even when the last one was paused', () => {
+  const { playback, rerender } = play();
+  act(() => playback().togglePlay());
+  expect(playback().playing).toBe(false);
+  rerender({ r: logRun(writeLog(tickMessages(views.slice(0, 50))), 'other.dlog') });
+  expect(playback().playing).toBe(true);
+  expect(frames.pending).toBe(1);
+});

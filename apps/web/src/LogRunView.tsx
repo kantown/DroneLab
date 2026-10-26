@@ -77,7 +77,7 @@ export function LogRunView({ playback, vehicle, hoverS, onHover }: LogRunViewPro
                 label: 'Map',
                 keep: true,
                 panel: origin ? (
-                  <ViewBoundary name="map">
+                  <ViewBoundary name="map" retry={samples.scene}>
                     <Suspense fallback={<p className="subtitle">Loading the map…</p>}>
                       <MapView
                         samples={samples.scene}
@@ -104,7 +104,7 @@ export function LogRunView({ playback, vehicle, hoverS, onHover }: LogRunViewPro
                 label: '3D',
                 keep: true,
                 panel: (
-                  <ViewBoundary name="3D view">
+                  <ViewBoundary name="3D view" retry={samples.scene}>
                     <Suspense fallback={<p className="subtitle">Loading the 3D view…</p>}>
                       <QuadView samples={samples.scene} hoverS={hoverS} controlDtS={controlDtS} vehicle={vehicle} initial={initial} navigation={navigation} />
                     </Suspense>
@@ -127,6 +127,7 @@ export function LogRunView({ playback, vehicle, hoverS, onHover }: LogRunViewPro
           durationS={run.durationS}
           controlDtS={controlDtS}
           lacks={lacks}
+          releaseTick={run.releaseTick}
           hoverS={hoverS}
           onHover={onHover}
         />

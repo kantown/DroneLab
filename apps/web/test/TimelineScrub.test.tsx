@@ -29,17 +29,37 @@ const range = () => screen.getByRole<HTMLInputElement>('slider', { name: 'Time' 
 
 it('shows the playhead’s time on a scrubber over the whole log', () => {
   render(<Timeline {...props()} />);
-  expect(range()).toMatchObject({ min: '0', max: '10', step: '0.002', value: '1.234' });
+  expect(range()).toMatchObject({ min: '0', max: '5000', step: '1', value: '617' });
   expect(range().getAttribute('aria-valuetext')).toBe('1.234 s');
   expect(screen.getByText(/^t = /).textContent).toBe('t = 1.234 s / 10 s');
   expect(screen.getByRole('group', { name: 'Timeline' }).className).toBe('timeline timeline-scrubbed');
 });
 
-it('seeks to where the scrubber is moved', () => {
+it('seeks to where the scrubber is moved, a control period a step', () => {
   const onSeek = vi.fn();
   render(<Timeline {...props(onSeek)} />);
-  fireEvent.change(range(), { target: { value: '4.5' } });
-  expect(onSeek).toHaveBeenCalledWith(4.5);
+  fireEvent.change(range(), { target: { value: '2250' } });
+  expect(onSeek).toHaveBeenLastCalledWith(4.5);
+});
+
+it('seeks to the log’s very end from the scrubber’s, at an f32 period that does not divide the log', () => {
+  const onSeek = vi.fn();
+  const dtS = Math.fround(0.002);
+  const view = render(<Timeline {...props(onSeek, { controlDtS: dtS, durationS: 0.598, scrub: { timeS: 0.1, markers: [], onSeek } })} />);
+  expect(range()).toMatchObject({ max: '299', value: '50' });
+  fireEvent.change(range(), { target: { value: '298' } });
+  expect(onSeek).toHaveBeenLastCalledWith(298 * dtS);
+  fireEvent.change(range(), { target: { value: '299' } });
+  expect(onSeek).toHaveBeenLastCalledWith(0.598);
+  view.rerender(<Timeline {...props(onSeek, { controlDtS: dtS, durationS: 0.598, scrub: { timeS: 0.598, markers: [], onSeek } })} />);
+  expect(range().value).toBe('299');
+
+  view.rerender(<Timeline {...props(onSeek, { controlDtS: 0, durationS: 0.598, scrub: { timeS: 0.25, markers: [], onSeek } })} />);
+  expect(range()).toMatchObject({ max: '598', value: '250' });
+  view.rerender(<Timeline {...props(onSeek, { durationS: 0, scrub: { timeS: 0, markers: [], onSeek } })} />);
+  expect(range()).toMatchObject({ max: '1', value: '0' });
+  fireEvent.change(range(), { target: { value: '1' } });
+  expect(onSeek).toHaveBeenLastCalledWith(0);
 });
 
 it('marks the log’s markers along it, ARM and DISARM among them', () => {

@@ -1,21 +1,32 @@
 // @vitest-environment happy-dom
-import { CORE_PLATFORM_NATIVE, CORE_PLATFORM_STM32, CORE_PLATFORM_UNKNOWN, LOG_SOURCE_FLIGHT, LOG_SOURCE_HIL, type LogStart } from '@dronelab/flight-wasm';
+import {
+  CORE_PLATFORM_NATIVE,
+  CORE_PLATFORM_STM32,
+  CORE_PLATFORM_UNKNOWN,
+  LOG_SOURCE_FLIGHT,
+  LOG_SOURCE_HIL,
+  MARKER_KIND_RELEASE,
+  MESSAGE_TYPE_MARKER,
+  MESSAGE_TYPE_MISSION_LOAD,
+  type LogStart,
+} from '@dronelab/flight-wasm';
 import { defaultQuadParams } from '@dronelab/physics';
 import { readLog } from '@dronelab/telemetry';
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { logRunOf, type LogRun } from '../src/logRun';
 import { LogRunView } from '../src/LogRunView';
+import type { MapViewProps } from '../src/MapView';
 import type { QuadChartsProps } from '../src/QuadCharts';
 import type { QuadViewProps } from '../src/QuadView';
 import { tickSamples } from '../src/tickView';
 import { useLogPlayback, type LogPlayback } from '../src/useLogPlayback';
 import { fakeFrames } from './frames';
-import { flightSamples, logStart, tickMessages, tickViews, withoutTruth, writeLog } from './logs';
+import { flightSamples, logStart, tickMessages, tickViews, withoutTruth, writeLog, type LogEntry } from './logs';
 
-// What the page hands the charts and the 3D view.
-const seen = vi.hoisted(() => ({ charts: [] as QuadChartsProps[], quadViews: [] as QuadViewProps[] }));
+// What the page hands the charts, the map and the 3D view.
+const seen = vi.hoisted(() => ({ charts: [] as QuadChartsProps[], maps: [] as MapViewProps[], quadViews: [] as QuadViewProps[] }));
 vi.mock('../src/QuadCharts', () => ({
   QuadCharts: (props: QuadChartsProps) => {
     seen.charts.push(props);
@@ -28,12 +39,18 @@ vi.mock('../src/QuadView', () => ({
     return null;
   },
 }));
-vi.mock('../src/MapView', () => ({ MapView: () => <p>The map</p> }));
+vi.mock('../src/MapView', () => ({
+  MapView: (props: MapViewProps) => {
+    seen.maps.push(props);
+    return <p>The map</p>;
+  },
+}));
 
 const views = tickViews(flightSamples(80));
 
 beforeEach(() => {
   seen.charts.length = 0;
+  seen.maps.length = 0;
   seen.quadViews.length = 0;
   fakeFrames();
   vi.stubGlobal(
@@ -50,8 +67,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function logRun(start: Partial<LogStart> = {}, { truth = true } = {}): LogRun {
-  const read = readLog(writeLog(tickMessages(views, { truth }), logStart(start)));
+// With `mission`, a mission loaded at the start and a release marked at tick 20.
+function logRun(start: Partial<LogStart> = {}, { truth = true, mission = false } = {}): LogRun {
+  const entries = tickMessages(views, { truth });
+  if (mission) {
+    const load: LogEntry = {
+      message: { type: MESSAGE_TYPE_MISSION_LOAD, payload: { current: 0 }, items: [{ latitudeBam: 300_000_000, longitudeBam: 120_000_000, altitudeM: 4 }] },
+      timeUs: 0,
+    };
+    const release: LogEntry = { message: { type: MESSAGE_TYPE_MARKER, payload: { tick: 20, kind: MARKER_KIND_RELEASE, deltaBodyRateRadS: { x: 0, y: 0, z: 0 } } }, timeUs: 40_000 };
+    entries.splice(entries.findIndex((entry) => entry.timeUs >= 40_000), 0, release);
+    entries.unshift(load);
+  }
+  const read = readLog(writeLog(entries, logStart(start)));
   if (!read.ok) throw new Error(read.reason);
   return logRunOf({ fileName: 'flight.dlog', model: read.model, report: read.report });
 }
@@ -123,12 +151,12 @@ it('opens on the 3D view of a log without an origin, and says why there is no ma
 
 it('hands the charts the samples with nothing for truth the log lacks, and what it lacks', () => {
   shownToEnd(logRun({}, { truth: false }));
-  expect(seen.charts.at(-1)?.samples).toEqual(views.map((view) => tickSamples(withoutTruth(view), { startUs: 0 }).chart));
+  expect(seen.charts.at(-1)?.samples).toEqual(views.map((view) => tickSamples(withoutTruth(view), { startUs: 0, truth: false }).chart));
   expect(seen.charts.at(-1)?.lacks).toEqual({ truth: true, imuParams: true });
   cleanup();
 
   shownToEnd(logRun());
-  expect(seen.charts.at(-1)?.samples).toEqual(views.map((view) => tickSamples(view, { startUs: 0 }).chart));
+  expect(seen.charts.at(-1)?.samples).toEqual(views.map((view) => tickSamples(view, { startUs: 0, truth: true }).chart));
   expect(seen.charts.at(-1)?.lacks).toEqual({ truth: false, imuParams: true });
 });
 
@@ -143,4 +171,20 @@ it('hands the 3D view the run’s navigation where it has an origin, and none wi
   render(<Shown run={logRun({ flags: 0 })} />);
   await waitFor(() => expect(seen.quadViews.length).toBeGreaterThan(0));
   expect(seen.quadViews.at(-1)?.navigation).toBeUndefined();
+});
+
+it('hands the charts, the map and the 3D view the run’s start, its mission, its events and its release', async () => {
+  const run = logRun({}, { mission: true });
+  expect(run.mission).toHaveLength(1);
+  expect(run.events.length).toBeGreaterThan(0);
+  expect(run.initial.positionM.z).toBe(-1);
+  render(<Shown run={run} />);
+  await waitFor(() => expect(seen.maps.length).toBeGreaterThan(0));
+  expect(run.releaseTick).toBe(20);
+  expect(seen.charts.at(-1)).toMatchObject({ events: run.events, place: { origin: run.origin, startAltitudeM: 1, mission: run.mission }, releaseTick: 20 });
+  expect(seen.maps.at(-1)).toMatchObject({ events: run.events, origin: run.origin, initial: run.initial, target: run.target, mission: run.mission, tools: false });
+
+  fireEvent.click(screen.getByRole('tab', { name: '3D' }));
+  await waitFor(() => expect(seen.quadViews.length).toBeGreaterThan(0));
+  expect(seen.quadViews.at(-1)?.initial).toBe(run.initial);
 });

@@ -19,12 +19,12 @@ import { DT_S, flightSamples, logFile, logStart, tickMessages, tickViews, withou
 
 // The page's map and 3D view, standing in for MapLibre and WebGL so the test sees what the page hands
 // them.
-const seen = vi.hoisted(() => ({ draws: [] as MapOverlays[], quadViews: [] as { samples: readonly QuadSample[] }[] }));
+const seen = vi.hoisted(() => ({ draws: [] as MapOverlays[], quadViews: [] as { samples: readonly QuadSample[]; hoverS: number | null }[] }));
 vi.mock('../src/mapSurface', () => ({
   maplibreSurface: () => ({ draw: (overlays: MapOverlays) => seen.draws.push(overlays), resize() {}, restyle() {}, dispose() {} }),
 }));
 vi.mock('../src/QuadView', () => ({
-  QuadView: (props: { samples: readonly QuadSample[] }) => {
+  QuadView: (props: { samples: readonly QuadSample[]; hoverS: number | null }) => {
     seen.quadViews.push(props);
     return null;
   },
@@ -108,7 +108,7 @@ it('plays an imported log on the bar’s timeline over the live run, which waits
   frames.frame(16);
   frames.frame(50);
   expect(time()).toBe('t = 0.050 s / 0.598 s');
-  fireEvent.change(screen.getByRole('slider', { name: 'Time' }), { target: { value: '0.3' } });
+  fireEvent.change(screen.getByRole('slider', { name: 'Time' }), { target: { value: '150' } });
   expect(time()).toBe('t = 0.300 s / 0.598 s');
   fireEvent.click(button('Run to end'));
   expect(screen.getByText('Paused at 100 %')).toBeTruthy();
@@ -124,7 +124,7 @@ it('plays an imported log on the bar’s timeline over the live run, which waits
 it('draws a log’s run from its TickViews, on the map, in 3D and on the charts', async () => {
   await importLog(withTruth);
   fireEvent.click(button('Run to end'));
-  const place = { startUs: 0, origin: { latitudeRad: fromBinaryAngle(logStart().originLatitudeBam), longitudeRad: fromBinaryAngle(logStart().originLongitudeBam), altitudeM: 100 } };
+  const place = { startUs: 0, truth: true, origin: { latitudeRad: fromBinaryAngle(logStart().originLatitudeBam), longitudeRad: fromBinaryAngle(logStart().originLongitudeBam), altitudeM: 100 } };
   const scene = views.map((view) => tickSamples(view, place).scene);
   await waitFor(() => expect(seen.draws.at(-1)?.track).toEqual(runLines(scene, Math.fround(DT_S), place.origin).track));
   expect(within(screen.getByRole('region', { name: 'Views' })).getByText('True position and track')).toBeTruthy();
@@ -137,7 +137,7 @@ it('draws a log’s run from its TickViews, on the map, in 3D and on the charts'
 it('draws a log without truth from its estimate: the track on the map, the attitude in 3D, and the charts say there is no truth', async () => {
   await importLog(writeLog(tickMessages(views, { truth: false })));
   fireEvent.click(button('Run to end'));
-  const place = { startUs: 0, origin: { latitudeRad: fromBinaryAngle(logStart().originLatitudeBam), longitudeRad: fromBinaryAngle(logStart().originLongitudeBam), altitudeM: 100 } };
+  const place = { startUs: 0, truth: false, origin: { latitudeRad: fromBinaryAngle(logStart().originLatitudeBam), longitudeRad: fromBinaryAngle(logStart().originLongitudeBam), altitudeM: 100 } };
   const estimates = views.map((view) => tickSamples(withoutTruth(view), place).scene);
   const truths = views.map((view) => tickSamples(view, place).scene);
   const track = runLines(estimates, Math.fround(DT_S), place.origin).track;
@@ -149,6 +149,57 @@ it('draws a log without truth from its estimate: the track on the map, the attit
   fireEvent.click(screen.getByRole('tab', { name: '3D' }));
   await waitFor(() => expect(seen.quadViews.at(-1)?.samples.at(-1)?.attitude).toEqual(views.at(-1)!.output!.attitude));
   expect(screen.getAllByText('The log has no truth, so the true values are not drawn.').length).toBeGreaterThan(0);
+});
+
+it('ends a log from the scrubber’s end, where only Reset still moves it', async () => {
+  await importLog(withTruth);
+  const slider = screen.getByRole<HTMLInputElement>('slider', { name: 'Time' });
+  fireEvent.change(slider, { target: { value: slider.max } });
+  expect(time()).toBe('t = 0.598 s / 0.598 s');
+  expect(screen.getByText('Paused at 100 %')).toBeTruthy();
+  expect(['Play', 'Step 2 ms', 'Run to end', 'Reset'].map((name) => button(name).disabled)).toEqual([true, true, true, false]);
+});
+
+it('steps and scrubs a log at its own control period, not the scenario’s', async () => {
+  const dtS = Math.fround(0.004);
+  const slow = flightSamples(100).map((sample, tick) => sampleTickView(sample, tick, dtS));
+  await importLog(writeLog(tickMessages(slow), logStart({ controlDtS: dtS })));
+  fireEvent.click(button('Step 4 ms'));
+  fireEvent.click(button('Step 4 ms'));
+  expect(time()).toBe('t = 0.008 s / 0.396 s');
+  expect(screen.getByRole<HTMLInputElement>('slider', { name: 'Time' }).max).toBe('99');
+});
+
+it('moves the map and the 3D view to the time a log’s chart is hovered', async () => {
+  // Measured, so the charts draw.
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private readonly resized: (entries: { contentRect: { width: number } }[]) => void) {}
+      observe() {
+        this.resized([{ contentRect: { width: 600 } }]);
+      }
+      disconnect() {}
+    },
+  );
+  await importLog(withTruth);
+  fireEvent.click(button('Run to end'));
+  fireEvent.click(screen.getByRole('tab', { name: '3D' }));
+  // The live run's views wait hidden under the log's.
+  const readout = () => screen.getByRole('region', { name: 'Views' }).querySelector('.map-view .view-readout')?.textContent;
+  await waitFor(() => expect(readout()).toMatch(/^Latest: t = 0\.598 s · /));
+  expect(seen.quadViews.at(-1)?.hoverS).toBeNull();
+
+  const plot = screen.getAllByRole('img', { name: / over 0\.598 s/ })[0]!;
+  plot.getBoundingClientRect = () => ({ left: 0 }) as DOMRect;
+  // The plot spans x = 48..584 for the log's 0.598 s.
+  fireEvent.pointerMove(plot, { clientX: 48 + 536 / 2 });
+  expect(readout()).toMatch(/^Hovered: t = 0\.29\d s · /);
+  expect(seen.quadViews.at(-1)?.hoverS).toBeCloseTo(0.299, 3);
+
+  fireEvent.pointerLeave(plot);
+  expect(readout()).toMatch(/^Latest: /);
+  expect(seen.quadViews.at(-1)?.hoverS).toBeNull();
 });
 
 it('marks a log’s ARM and DISARM on the timeline', async () => {
@@ -227,7 +278,7 @@ it('exports the finished live run as a log, which imports to the same views and 
   await waitFor(() => expect(seen.quadViews.at(-1)?.samples).toHaveLength(live.length));
   const played = seen.quadViews.at(-1)!.samples;
   for (let tick = 0; tick < live.length; tick += 50) {
-    expect(played[tick]).toEqual(tickSamples(sampleTickView(live[tick]!, tick, SHORT.controlDtS), { startUs: 0 }).scene);
+    expect(played[tick]).toEqual(tickSamples(sampleTickView(live[tick]!, tick, SHORT.controlDtS), { startUs: 0, truth: true }).scene);
   }
 
   const core = await createFlightCore(wasm);

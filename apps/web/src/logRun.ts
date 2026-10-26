@@ -14,6 +14,7 @@ import type { QuadEventAt, QuadInitial, QuadSample, QuadTarget, QuadWaypoint } f
 import type { LogMarker, LogModel, LogReport, TickView, TimedChunk } from '@dronelab/telemetry';
 
 import type { ImportedLog } from './logFile';
+import { posed } from './map';
 import { MISSING_TARGET, quadTarget, tickSamples, type LogPlace } from './tickView';
 import type { TimelineMarker } from './Timeline';
 
@@ -25,8 +26,6 @@ export interface LogRun extends LogPlace {
   durationS: number;
   // The header's, an f32.
   controlDtS: number;
-  // Whether the log has sim truth; one from hardware has none.
-  truth: boolean;
   // Where the 3D view starts: the first tick's pose, or level at the origin.
   initial: QuadInitial;
   // In force at the start, until an event replaces them, as a scenario's are.
@@ -88,7 +87,7 @@ export function logRunOf({ fileName, model, report }: ImportedLog): LogRun {
       ? { latitudeRad: fromBinaryAngle(start.originLatitudeBam), longitudeRad: fromBinaryAngle(start.originLongitudeBam), altitudeM: start.originAltitudeM }
       : undefined;
   const releaseTick = model.markers.find((marker) => marker.kind === MARKER_KIND_RELEASE)?.tick;
-  const place: LogPlace = { startUs, ...(origin && { origin }), ...(releaseTick !== undefined && { releaseTick }) };
+  const place: LogPlace = { startUs, ...(origin && { origin }), truth: hasTruth(model), ...(releaseTick !== undefined && { releaseTick }) };
   const first = model.tickCount > 0 ? tickSamples(model.tick(0), place).scene : undefined;
   const target = model.targets[0]?.value;
   return {
@@ -99,8 +98,7 @@ export function logRunOf({ fileName, model, report }: ImportedLog): LogRun {
     chunks,
     durationS: ((chunks.at(-1)?.timeUs ?? startUs) - startUs) / 1e6,
     controlDtS: start.controlDtS,
-    truth: hasTruth(model),
-    initial: first && Number.isFinite(first.attitude.w) ? { positionM: first.positionM, attitude: first.attitude } : LEVEL,
+    initial: first && posed(first) ? { positionM: first.positionM, attitude: first.attitude } : LEVEL,
     target: target ? quadTarget(target) : MISSING_TARGET,
     mission: model.missions[0]?.value.waypoints.map(quadWaypoint) ?? [],
     events: logEvents(model),

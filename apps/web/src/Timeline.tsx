@@ -99,20 +99,30 @@ export function Timeline({ controls, tick, done, controlDtS, durationS, disabled
   );
 }
 
+// A header with no period still scrubs, by the millisecond.
+const NO_PERIOD_S = 0.001;
+
 function Scrub({ scrub, controlDtS, durationS, disabled }: { scrub: TimelineScrub; controlDtS: number; durationS: number; disabled: boolean }) {
   const { timeS, markers, onSeek } = scrub;
+  // In whole control periods, the last position the log's end. In seconds, with the f32 period as the
+  // step, the end is off the step grid, and the browser keeps the slider a step short of it.
+  const periodS = controlDtS > 0 ? controlDtS : NO_PERIOD_S;
+  const last = Math.max(1, Math.round(durationS / periodS));
   return (
     <div className="timeline-scrub">
       <input
         type="range"
         aria-label="Time"
         min={0}
-        max={durationS}
-        step={controlDtS}
-        value={timeS}
+        max={last}
+        step={1}
+        value={Math.round(timeS / periodS)}
         aria-valuetext={`${timeS.toFixed(3)} s`}
         disabled={disabled}
-        onChange={(e) => onSeek(Number(e.currentTarget.value))}
+        onChange={(e) => {
+          const at = Number(e.currentTarget.value);
+          onSeek(at >= last ? durationS : at * periodS);
+        }}
       />
       {markers.length > 0 && (
         <ul className="timeline-markers" aria-label="Markers">

@@ -129,6 +129,13 @@ describe('logRunOf', () => {
     expect(bare.initial).toEqual({ positionM: { x: 0, y: 0, z: 0 }, attitude: { w: 1, x: 0, y: 0, z: 0 } });
   });
 
+  it('starts the 3D view level at the origin when the first tick’s estimate has no position', () => {
+    const lost = views.map((view, i) => (i === 0 ? { ...view, output: { ...view.output!, positionM: { x: Number.NaN, y: 0, z: 0 } } } : view));
+    const run = logRunOf(imported(writeLog(tickMessages(lost, { truth: false }))));
+    expect(run.model.tick(0).output?.attitude).toEqual(views[0]!.output!.attitude);
+    expect(run.initial).toEqual({ positionM: { x: 0, y: 0, z: 0 }, attitude: { w: 1, x: 0, y: 0, z: 0 } });
+  });
+
   it('starts a log with no tick, target or mission level at the origin, with nothing to fly', () => {
     const empty = logRunOf(imported(writeLog([])));
     expect(empty.initial).toEqual({ positionM: { x: 0, y: 0, z: 0 }, attitude: { w: 1, x: 0, y: 0, z: 0 } });
@@ -142,7 +149,7 @@ describe('logRunOf', () => {
 });
 
 describe('LogSamples', () => {
-  const place = { startUs: 0, origin: ORIGIN };
+  const place = { startUs: 0, origin: ORIGIN, truth: true };
   const base = tickViews(flightSamples(10));
 
   it('converts each view, and hands back the same lists while nothing changes', () => {

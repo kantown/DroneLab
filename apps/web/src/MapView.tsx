@@ -11,6 +11,7 @@ import {
   initialBounds,
   moveWaypoint,
   placeAt,
+  posed,
   removeWaypoint,
   runLines,
   shownOverlays,
@@ -194,8 +195,8 @@ export function MapView({
     };
   });
 
-  const tS = samples[shown.index]?.tS;
-  const readout = tS === undefined ? 'Before the first tick' : `${shown.hovered ? 'Hovered' : 'Latest'}: t = ${tS.toFixed(3)} s`;
+  const sample = samples[shown.index];
+  const readout = sample === undefined ? 'Before the first tick' : `${shown.hovered ? 'Hovered' : 'Latest'}: t = ${sample.tS.toFixed(3)} s`;
 
   const tools = (
     <>
@@ -291,7 +292,7 @@ export function MapView({
       {tileError && <p className="subtitle">The map tiles could not load: {tileError}.</p>}
       <div className="view-tools">
         <p className="view-readout">
-          {readout} · {formatLngLat(marks.vehicle.at)}
+          {readout} · {sample && !posed(sample) ? 'no data' : formatLngLat(marks.vehicle.at)}
         </p>
         {!error && (
           <p className="map-attribution">

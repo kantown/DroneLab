@@ -403,8 +403,9 @@ export interface QuadMarks {
   kickTicks: number[];
 }
 
-export function quadMarks(samples: readonly QuadSample[], events: readonly QuadEventAt[]): QuadMarks {
-  const release = samples.findIndex((s) => !s.held);
+// A log gives its release marker's tick: its samples skip the ticks it lost, so their index is not the tick.
+export function quadMarks(samples: readonly QuadSample[], events: readonly QuadEventAt[], releasedAt?: number): QuadMarks {
+  const release = releasedAt ?? samples.findIndex((s) => !s.held);
   const releaseTick = release === -1 ? null : release;
   const ticks = (kind: QuadEventAt['event']['kind']) => [...new Set(events.filter((e) => e.event.kind === kind).map((e) => e.tick))];
   return {
@@ -439,6 +440,8 @@ export interface QuadChartsProps {
   // Without them, the tilt error has no pass band.
   criteria?: QuadCriteria;
   lacks?: Lacks;
+  // A log's, from its marker, which its samples cannot tell.
+  releaseTick?: number;
   // Shared by every plot shown and the views, so one crosshair reads them all at the same t.
   hoverS: number | null;
   onHover(tS: number | null): void;
@@ -483,10 +486,10 @@ const MARKS = (
 // Small multiples rather than one plot: roll and pitch each have their own target, and the rates, the
 // motors, the altitude and the accelerometer have units of their own. One group of them at a time,
 // the first until another is picked, and the one picked kept for a run that has it too.
-export function QuadCharts({ samples, events, imu, place, lacks, ...rest }: QuadChartsProps) {
+export function QuadCharts({ samples, events, imu, place, lacks, releaseTick, ...rest }: QuadChartsProps) {
   const { width, measure } = useWidth();
   const [picked, setPicked] = useState<string | null>(null);
-  const marks = useMemo(() => quadMarks(samples, events), [samples, events]);
+  const marks = useMemo(() => quadMarks(samples, events, releaseTick), [samples, events, releaseTick]);
   const context = useMemo(() => panelContext(imu, events, rest.controlDtS, place, lacks), [imu, events, rest.controlDtS, place, lacks]);
   const groups = context.navigation ? NAVIGATION_GROUPS : GROUPS;
   const shown = groups.find((group) => group.title === picked) ?? groups[0]!;

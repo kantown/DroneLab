@@ -156,18 +156,21 @@ export interface LogPlace {
   // The log's start, which is t = 0.
   startUs: number;
   origin?: Geodetic;
+  // Whether the log has sim truth; one from hardware has none.
+  truth: boolean;
   // Of the log's release marker: what a log without truth says of the hold.
   releaseTick?: number;
 }
 
-// What the charts draw, with nothing for truth the log lacks; and what the map and the 3D view draw,
-// the estimate for that truth, so the vehicle and its track still show where the core thinks it is.
+// What the charts draw, with nothing for truth the log lacks; and what the map and the 3D view draw: in
+// a log without truth the estimate for it, so the vehicle and its track still show where the core thinks
+// it is. In one with truth, a tick that lost its truth has none, as the estimate is not where it was.
 export interface TickSamples {
   chart: QuadSample;
   scene: QuadSample;
 }
 
-export function tickSamples(view: TickView, { startUs, origin, releaseTick }: LogPlace): TickSamples {
+export function tickSamples(view: TickView, { startUs, origin, truth: logTruth, releaseTick }: LogPlace): TickSamples {
   const output = view.output ? quadOutput(view.output) : MISSING_OUTPUT;
   const read: Omit<QuadSample, 'held' | keyof typeof MISSING_TRUTH> = {
     tS: (view.timeUs - startUs) / 1e6,
@@ -193,6 +196,6 @@ export function tickSamples(view: TickView, { startUs, origin, releaseTick }: Lo
   const chart: QuadSample = { ...read, ...MISSING_TRUTH, held: releaseTick !== undefined && view.tick < releaseTick };
   return {
     chart,
-    scene: view.output ? { ...chart, positionM: estimatePositionM(output, origin), velocityMS: output.velocityMS, attitude: output.attitude } : chart,
+    scene: !logTruth && view.output ? { ...chart, positionM: estimatePositionM(output, origin), velocityMS: output.velocityMS, attitude: output.attitude } : chart,
   };
 }

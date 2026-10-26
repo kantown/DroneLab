@@ -10,13 +10,18 @@ export const SIM_SOURCES = ['packages/physics/src', 'packages/sim-sensors/src', 
 
 const sha256 = (bytes: Buffer | string) => createHash('sha256').update(bytes);
 
-// Relative to root, with forward slashes on every system; dot files and dot directories left out.
+// A dot file, or one in a dot directory: an editor's swap file or the system's, which no build reads.
+const hidden = (parts: readonly string[]) => parts.some((part) => part.startsWith('.'));
+
+// Relative to root, with forward slashes on every system; hidden files left out.
 function sourceFiles(root: string, dir: string): string[] {
   return readdirSync(join(root, dir), { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => relative(root, join(entry.parentPath, entry.name)).split(sep).join('/'))
-    .filter((path) => !path.split('/').some((part) => part.startsWith('.')));
+    .filter((path) => !hidden(path.split('/')));
 }
+
+const FILE_EVENTS = new Set(['add', 'change', 'unlink']);
 
 // The first 32 bits of the SHA-256 of the sorted `<path> <sha256-hex>` lines of the sources.
 export function simId(root: string, dirs: readonly string[] = SIM_SOURCES): number {
@@ -28,7 +33,7 @@ export function simId(root: string, dirs: readonly string[] = SIM_SOURCES): numb
 }
 
 // Defines __DRONELAB_SIM_ID__ for the page. A define is fixed when the server starts, so a change to a
-// source restarts it.
+// file the id counts restarts it, and nothing else does: a restart reloads the page, which loses its run.
 export function simIdPlugin(root: string, dirs: readonly string[] = SIM_SOURCES): Plugin {
   const watched = dirs.map((dir) => join(root, dir));
   return {
@@ -36,8 +41,9 @@ export function simIdPlugin(root: string, dirs: readonly string[] = SIM_SOURCES)
     config: () => ({ define: { __DRONELAB_SIM_ID__: String(simId(root, dirs)) } }),
     configureServer(server) {
       server.watcher.add(watched);
-      server.watcher.on('all', (_event, path) => {
-        if (watched.some((dir) => path.startsWith(dir + sep))) void server.restart();
+      server.watcher.on('all', (event, path) => {
+        const dir = watched.find((source) => path.startsWith(source + sep));
+        if (dir && FILE_EVENTS.has(event) && !hidden(relative(dir, path).split(sep))) void server.restart();
       });
     },
   };

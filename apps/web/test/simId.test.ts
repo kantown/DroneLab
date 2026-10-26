@@ -118,3 +118,18 @@ it('restarts the dev server on a change to a source, and only to a source', () =
   server.changed?.('add', join(root, 'packages/scenarios/src/wind.ts'));
   expect(server.restart).toHaveBeenCalledTimes(2);
 });
+
+it('restarts it for no file the id leaves out, nor for a directory', () => {
+  const server = serve(simIdPlugin(root));
+  for (const path of ['packages/physics/src/.quad.ts.swp', 'packages/physics/src/.DS_Store', 'packages/scenarios/src/.cache/x.ts']) {
+    server.changed?.('add', join(root, path));
+    server.changed?.('change', join(root, path));
+    server.changed?.('unlink', join(root, path));
+  }
+  server.changed?.('addDir', join(root, 'packages/physics/src/wind'));
+  server.changed?.('unlinkDir', join(root, 'packages/physics/src/wind'));
+  expect(server.restart).not.toHaveBeenCalled();
+
+  server.changed?.('unlink', join(root, 'packages/sim-sensors/src/imu.ts'));
+  expect(server.restart).toHaveBeenCalledTimes(1);
+});

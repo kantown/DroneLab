@@ -98,11 +98,22 @@ function placer(origin: Geodetic) {
   return { lngLat, fromNed };
 }
 
+// A log's tick that lost the frames placing the vehicle has NaN there, which no view may draw.
+export const posed = ({ positionM: p, attitude: q }: QuadInitial) => [p.x, p.y, p.z, q.w, q.x, q.y, q.z].every(Number.isFinite);
+
+// Where the views draw the vehicle at a sample: at the last that places it, so a lost tick keeps it
+// where it was.
+export function poseAt(samples: readonly QuadSample[], index: number, initial: QuadInitial): QuadInitial {
+  for (let i = index; i >= 0; i--) if (posed(samples[i]!)) return samples[i]!;
+  return initial;
+}
+
 // What does not move with the hover: the whole run so far, as the 3D view draws its track.
 export function runLines(samples: readonly QuadSample[], controlDtS: number, origin: Geodetic): Pick<MapOverlays, 'track' | 'fixes'> {
   const { lngLat, fromNed } = placer(origin);
   const every = Math.max(1, Math.round(TRACK_PERIOD_S / controlDtS));
-  const track = samples.filter((_, i) => i % every === 0 || i === samples.length - 1).map((s) => fromNed(origin, s.positionM));
+  const placed = samples.filter(posed);
+  const track = placed.filter((_, i) => i % every === 0 || i === placed.length - 1).map((s) => fromNed(origin, s.positionM));
   const fixes = samples.filter((s) => s.sensors.fresh & SENSOR_FRESH_GPS).map(({ sensors: { gps } }) => lngLat(gps.latitudeRad, gps.longitudeRad));
   return { track, fixes };
 }
@@ -169,7 +180,7 @@ export function shownOverlays(run: MapRun, shown: Shown): Omit<MapOverlays, 'tra
   const { lngLat, fromNed } = placer(origin);
   const force = inForce(run, shown);
 
-  const pose = run.samples[shown.index] ?? run.initial;
+  const pose = poseAt(run.samples, shown.index, run.initial);
   const output = run.samples[shown.index]?.output;
   const home = output && homeOf(output);
   const waypoints = force.mission.map((w, i) => ({ at: lngLat(w.latitudeRad, w.longitudeRad), altitudeM: w.altitudeM, next: i === force.next }));
@@ -181,7 +192,7 @@ export function shownOverlays(run: MapRun, shown: Shown): Omit<MapOverlays, 'tra
 
   return {
     vehicle: { at: fromNed(origin, pose.positionM), headingDeg: headingDeg(pose) },
-    estimate: home && output ? fromNed(home, output.positionM) : null,
+    estimate: home && output && posed(output) ? fromNed(home, output.positionM) : null,
     home: home ? lngLat(home.latitudeRad, home.longitudeRad) : null,
     waypoints,
     route: waypoints.map((w) => w.at),
