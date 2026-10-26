@@ -12,6 +12,7 @@ import {
   tiltRad,
   type QuadCriteria,
   type QuadSample,
+  type QuadEventAt,
   type QuadWaypoint,
 } from '../src/index';
 import { quadOutput } from './quad-fixtures';
@@ -253,6 +254,8 @@ describe('evaluateQuadRun', () => {
       });
     const flown: QuadCriteria = { ...criteria, mission: { maxLegS: 0.0061, maxOvershootM: 0.01 } };
     const along = (k: number, at: readonly [number, number]) => ROUTE.map((p, i) => (i === k ? at : p));
+    const indexed = (index: (k: number) => number) => flying().map((s, k) => ({ ...s, output: { ...s.output, missionIndex: index(k) } }));
+    const loaded = (tick: number, waypoints: QuadWaypoint[], current: number): QuadEventAt[] => [{ tick, event: { kind: 'mission', waypoints, current } }];
 
     it('passes runs that meet every navigation check', () => {
       expect(evaluateQuadRun(holding(), held, { origin })).toEqual(verdict([]));
@@ -272,7 +275,6 @@ describe('evaluateQuadRun', () => {
       expect(evaluateQuadRun(moved(9, climbing), held, { origin })).toEqual(verdict(['settled climb rate violated at t=0.018 s']));
       expect(evaluateQuadRun(stepped(1), { ...criteria, maxAltitudeOvershootM: 0.19 })).toEqual(verdict(['altitude overshoot violated at t=0.012 s']));
 
-      const indexed = (index: (k: number) => number) => flying().map((s, k) => ({ ...s, output: { ...s.output, missionIndex: index(k) } }));
       expect(evaluateQuadRun(indexed((k) => (k === 5 ? 0 : k < 3 ? 0 : 1)), flown, { mission, flight })).toEqual(verdict(['mission order violated at t=0.010 s']));
       expect(evaluateQuadRun(indexed((k) => (k < 3 ? 0 : 2)), flown, { mission, flight })).toEqual(verdict(['mission order violated at t=0.006 s']));
       expect(evaluateQuadRun(flying(), { ...flown, mission: { ...flown.mission!, maxLegS: 0.0059 } }, { mission, flight })).toEqual(
@@ -327,6 +329,47 @@ describe('evaluateQuadRun', () => {
         output: { ...s.output, positionM: { ...s.output.positionM, z: -Math.max(0, (k - 3) * 0.2) } },
       }));
       expect(evaluateQuadRun(climbing, flown, { mission: above, flight })).toEqual(verdict([]));
+    });
+
+    it('judges a mission loaded mid-run from its tick, flown from the waypoint it names', () => {
+      // The first waypoint removed once reached: the one flown next moves down to index 0.
+      const removed = indexed((k) => (k === 3 ? 1 : 0));
+      expect(evaluateQuadRun(removed, flown, { mission, flight, events: loaded(4, [mission[1]!], 0) })).toEqual(verdict([]));
+      expect(evaluateQuadRun(removed, flown, { mission, flight })).toEqual(verdict(['mission order violated at t=0.008 s']));
+      const skipped = indexed((k) => (k < 3 ? 0 : k === 3 ? 1 : 2));
+      expect(evaluateQuadRun(skipped, flown, { mission, flight, events: loaded(4, [mission[1]!], 0) })).toEqual(verdict(['mission order violated at t=0.008 s']));
+
+      // The second waypoint moved mid-leg from 0.4 m further: its leg starts again at the edit.
+      const before = [mission[0]!, { ...place(1, 1.4), altitudeM: 0 }];
+      const quick = { ...flown, mission: { ...flown.mission!, maxLegS: 0.0041 } };
+      expect(evaluateQuadRun(flying(), quick, { mission: before, flight, events: loaded(5, [...mission], 1) })).toEqual(verdict([]));
+      expect(evaluateQuadRun(flying(), quick, { mission, flight })).toEqual(verdict(['mission leg time violated at t=0.012 s']));
+
+      // The leg loaded runs from where the estimate is, not from the waypoint before it, here moved
+      // away: past the second waypoint the estimate strays across that leg, not along it.
+      const away = [{ ...place(3, 1), altitudeM: 0 }, mission[1]!];
+      const strayed = ROUTE.map((p, k) => (k === 4 ? ([0.8, 0.2] as const) : k === 8 ? ([0.7, 1.02] as const) : p));
+      expect(evaluateQuadRun(flying(strayed), flown, { mission, flight, events: loaded(4, away, 1) })).toEqual(verdict([]));
+    });
+
+    it('flies the last mission loaded in a tick, as Reset loads an edited one at 0', () => {
+      const before = [mission[0]!, { ...place(1, 2), altitudeM: 0 }];
+      expect(evaluateQuadRun(flying(), flown, { mission: before, flight, events: loaded(0, [...mission], 0) })).toEqual(verdict([]));
+      expect(evaluateQuadRun(flying(), flown, { mission: before, flight }).failures).toContain('mission not completed');
+    });
+
+    it('flies on from a mission loaded once the last one is done, and has nothing to fly in an empty one', () => {
+      const further = [...mission, { ...place(1, 3), altitudeM: 0 }];
+      const long = { ...flown, mission: { ...flown.mission!, maxLegS: 1 } };
+      expect(evaluateQuadRun(indexed((k) => (k < 3 ? 0 : k < 8 ? 1 : 2)), long, { mission, flight, events: loaded(8, further, 2) })).toEqual(
+        verdict(['mission not completed']),
+      );
+      expect(evaluateQuadRun(flying(), long, { mission, flight, events: loaded(5, [], 0) })).toEqual(verdict(['mission not completed']));
+    });
+
+    it('fails a mission never released, with no leg flown', () => {
+      const held = flying().map((s) => ({ ...s, held: true }));
+      expect(evaluateQuadRun(held, flown, { mission, flight })).toEqual(verdict(['mission not completed']));
     });
 
     it('fails a run whose criteria need what the context does not give', () => {

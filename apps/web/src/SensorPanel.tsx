@@ -61,15 +61,16 @@ function changed(live: LiveQuadSim, { gps, baro, mag }: Sensors): { run: SensorE
 }
 
 // Reset keeps the sensors set in the run, as it keeps the IMU; their seeds stay the scenario's. The
-// scenario's own schedule plays again, so what it had set by the run's tick is not a change.
+// scenario's own schedule plays again, so what it had set by the run's tick is not a change: the sim
+// applies a tick's events as it reaches the tick, before the sample taken in it.
 export function keepTunedSensors(live: LiveQuadSim, scenario: Sensors, schedule: readonly QuadEventAt[] = []): QuadEventAt[] {
   return changed(live, scheduledSensors(scenario, schedule, live.tick)).map(({ run }) => ({ tick: 0, event: run }));
 }
 
-function scheduledSensors({ gps, baro, mag }: Sensors, schedule: readonly QuadEventAt[], before: number): Sensors {
+function scheduledSensors({ gps, baro, mag }: Sensors, schedule: readonly QuadEventAt[], reached: number): Sensors {
   const sensors = { gps, baro, mag };
   for (const { tick, event } of schedule) {
-    if (tick >= before) continue;
+    if (tick > reached) continue;
     if (event.kind === 'gps' && sensors.gps) sensors.gps = { ...sensors.gps, params: event.params };
     if (event.kind === 'baro' && sensors.baro) sensors.baro = { ...sensors.baro, params: event.params };
     if (event.kind === 'mag' && sensors.mag) sensors.mag = { ...sensors.mag, params: event.params };

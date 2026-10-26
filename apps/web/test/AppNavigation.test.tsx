@@ -157,12 +157,12 @@ it('plays a built-in scenario’s schedule, again on Reset, and judges the run o
   // Two runs of 45 s, each 22 500 ticks.
 }, 20_000);
 
-it('keeps on Reset no sensor change its schedule made, even mid-outage', async () => {
+it.each([100, 150])('keeps on Reset no sensor change its schedule made at tick 100, from tick %i', async (tick) => {
   const blobs = captureExports();
   const outage: QuadEventAt[] = [{ tick: 100, event: { kind: 'gps', params: { ...quadGpsOutage.gps!.params, outage: true } } }];
   render(<App scenario={{ ...quadGpsOutage, durationS: 0.4 }} schedule={outage} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
-  steps(150);
+  steps(tick);
   expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'GPS outage' }).checked).toBe(true);
 
   fireEvent.click(button('Reset'));
@@ -188,6 +188,33 @@ it('words each navigation check a built-in scenario sets', async () => {
   pick('Long GPS outage');
   expect(screen.getByText(/0\.15 m and the tilt estimate error < 0\.75° for t ∈ \[15, 100\] s\./)).toBeTruthy();
 });
+
+const [first, ...rest] = quadSquareMission.mission!;
+const back = geodeticFromNed(quadSquareMission.origin!, { x: 5, y: 0, z: 0 });
+it.each([
+  // A removal before the waypoint flown next moves it down to index 0.
+  ['the first waypoint removed', rest, 0],
+  // Judged on the edited list from the start, the quad would have gone 15 m past it.
+  ['the first waypoint moved 15 m back along its leg', [{ ...first!, latitudeRad: back.latitudeRad, longitudeRad: back.longitudeRad }, ...rest], 1],
+])('judges a mission edited mid-run, once past its first waypoint, from the edit: %s', async (_, waypoints, current) => {
+  // At 17 s, past the first waypoint and short of the second.
+  const edit: QuadEventAt[] = [{ tick: 8500, event: { kind: 'mission', waypoints, current } }];
+  render(<App scenario={quadSquareMission} schedule={edit} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
+  fireEvent.click(button('Run to end'));
+  expect(screen.getByText('Pass')).toBeTruthy();
+});
+
+it('replays a recording over a built-in that plays a schedule, playing only the recorded events', async () => {
+  const v1 = await readFile(VERSION_1, 'utf8');
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
+  fireEvent.change(screen.getByRole('combobox', { name: 'Scenario' }), { target: { value: String(BUILT_IN.indexOf('GPS outage')) } });
+  fireEvent.click(button('Run to end'));
+  expect((await importAndRun(v1)).textContent).toBe('✓Replay matches recording');
+  expect(screen.queryByText(/^Error/)).toBeNull();
+  // A run of 45 s, 22 500 ticks.
+}, 20_000);
 
 it('words the mission checks, and fails a mission it could not fly on them', async () => {
   render(<App scenario={square} />);

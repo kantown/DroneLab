@@ -4,19 +4,7 @@ import { hoverCommand } from '@dronelab/physics';
 import {
   evaluateAxisRun,
   evaluateQuadRun,
-  quadAltitudeStep,
-  quadAltitudeStepSchedule,
-  quadCompassOutage,
-  quadCompassOutageSchedule,
-  quadFastLeg,
-  quadGpsOutage,
-  quadGpsOutageSchedule,
-  quadLongGpsOutage,
-  quadLongGpsOutageSchedule,
-  quadPositionHold,
   quadRollRecovery,
-  quadSquareMission,
-  quadUncalibratedCompass,
   relocateQuadScenario,
   tiltRad,
   type ImportedAxisRecording,
@@ -31,6 +19,7 @@ import {
 import { lazy, Suspense, useEffect, useId, useMemo, useState } from 'react';
 
 import { AxisRunCharts, AxisRunSubtitle } from './AxisRunView';
+import { BUILT_IN, NO_EVENTS, type Choice } from './builtIn';
 import { formatDeg } from './chart';
 import { ImuPanel, keepTunedImu } from './ImuPanel';
 import { KickControl } from './KickControl';
@@ -61,24 +50,6 @@ async function loadFlightCore(): Promise<FlightCore> {
 }
 
 const NO_WAYPOINTS: readonly QuadWaypoint[] = [];
-const NO_EVENTS: readonly QuadEventAt[] = [];
-
-// A scenario and the events it plays, such as an outage.
-interface Choice {
-  scenario: QuadScenario;
-  schedule: readonly QuadEventAt[];
-}
-const BUILT_IN: readonly Choice[] = [
-  { scenario: quadRollRecovery, schedule: NO_EVENTS },
-  { scenario: quadPositionHold, schedule: NO_EVENTS },
-  { scenario: quadAltitudeStep, schedule: quadAltitudeStepSchedule },
-  { scenario: quadSquareMission, schedule: NO_EVENTS },
-  { scenario: quadGpsOutage, schedule: quadGpsOutageSchedule },
-  { scenario: quadCompassOutage, schedule: quadCompassOutageSchedule },
-  { scenario: quadLongGpsOutage, schedule: quadLongGpsOutageSchedule },
-  { scenario: quadUncalibratedCompass, schedule: NO_EVENTS },
-  { scenario: quadFastLeg, schedule: NO_EVENTS },
-];
 
 const capitalized = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 const tiltText = ({ rollRad, pitchRad }: Tilt) => `roll ${formatDeg(rollRad * DEG)}, pitch ${formatDeg(pitchRad * DEG)}`;
@@ -191,8 +162,8 @@ export function App({ scenario: given = quadRollRecovery, schedule: givenSchedul
 
   const finished = live?.done ? live : null;
   const verdict = useMemo(
-    () => finished && evaluateQuadRun(finished.samples, scenario.criteria, { origin, mission: finished.mission, flight: finished.params }),
-    [finished, scenario.criteria, origin],
+    () => finished && evaluateQuadRun(finished.samples, scenario.criteria, { origin, mission, flight: finished.params, events: finished.events }),
+    [finished, scenario.criteria, origin, mission],
   );
   const viewedVerdict = useMemo(() => viewed && evaluateAxisRun(viewed.samples, viewed.scenario.criteria), [viewed]);
   const shown = viewed?.scenario ?? scenario;

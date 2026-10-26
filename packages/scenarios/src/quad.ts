@@ -135,7 +135,8 @@ export interface QuadCriteria {
 // Judged on the core's estimate, from home, as the core flies the waypoints: the index steps through
 // them in order and the last is reached within the acceptance radius. A leg runs from the release, or
 // from reaching the waypoint before. The overshoot is how far past a waypoint, along its leg, the
-// quad goes before it reaches the next.
+// quad goes before it reaches the next. Each mission loaded starts the order and the leg anew, from
+// the waypoint it names and where the estimate is.
 export interface QuadMissionCriteria {
   maxLegS: number;
   maxOvershootM: number;
@@ -145,9 +146,11 @@ export interface QuadMissionCriteria {
 export interface QuadRunContext {
   // Where a POSITION target's latitude and longitude are measured from.
   origin?: Geodetic;
-  // The waypoints flown, and the params whose acceptance radius reached them.
+  // The waypoints loaded at tick 0, and the params whose acceptance radius reached them.
   mission?: readonly QuadWaypoint[];
   flight?: FlightParams;
+  // The run's events, whose missions load in their ticks: samples[i] is the one at tick i.
+  events?: readonly QuadEventAt[];
 }
 
 export interface QuadSensor<P> {
@@ -601,12 +604,19 @@ export function evaluateQuadRun(samples: readonly QuadSample[], criteria: QuadCr
   }
 
   if (criteria.mission) {
-    const { mission = [], flight } = context;
+    const { mission = [], flight, events = [] } = context;
     if (mission.length === 0 || !flight) {
       failures.push('no mission to judge');
     } else {
-      const legs = missionLegs(samples, mission, flight.navigation.acceptanceRadiusM);
-      checks.push(['mission order', (s, i) => i === 0 || [0, 1].includes(s.output.missionIndex - samples[i - 1]!.output.missionIndex)]);
+      const loads = missionLoads(mission, events);
+      const legs = missionLegs(samples, loads, flight.navigation.acceptanceRadiusM);
+      checks.push([
+        'mission order',
+        (s, i) => {
+          const loaded = loads.get(i);
+          return [0, 1].includes(s.output.missionIndex - (loaded ? loaded.current : samples[i - 1]!.output.missionIndex));
+        },
+      ]);
       within('mission leg time', criteria.mission.maxLegS, (_, i) => legs.elapsedS[i]!, () => true);
       within('mission overshoot', criteria.mission.maxOvershootM, (_, i) => legs.overshootM[i]!, () => true);
       if (!legs.completed) failures.push('mission not completed');
@@ -649,21 +659,43 @@ function altitudeOvershootM(samples: readonly QuadSample[]): number[] {
   return overshootM;
 }
 
+interface MissionLoad {
+  waypoints: readonly QuadWaypoint[];
+  current: number;
+}
+
+// By tick, the mission the core flies from it: of several loaded in one tick, the last.
+function missionLoads(mission: readonly QuadWaypoint[], events: readonly QuadEventAt[]): Map<number, MissionLoad> {
+  const loads = new Map([[0, { waypoints: mission, current: 0 }]]);
+  for (const { tick, event } of events) if (event.kind === 'mission') loads.set(tick, event);
+  return loads;
+}
+
 // Per sample: the time into the leg being flown, up to the sample that reaches its waypoint and 0
 // after the last, and how far along the last leg completed the estimate is past its waypoint.
-function missionLegs(samples: readonly QuadSample[], mission: readonly QuadWaypoint[], radiusM: number) {
+function missionLegs(samples: readonly QuadSample[], loads: ReadonlyMap<number, MissionLoad>, radiusM: number) {
   const elapsedS = samples.map(() => 0);
   const overshootM = samples.map(() => Number.NEGATIVE_INFINITY);
   const release = samples.findIndex((s) => !s.held);
   if (release < 0) return { elapsedS, overshootM, completed: false };
+  let load = loads.get(0)!;
   let leg = 0;
-  let legStartS = samples[release]!.tS;
-  let from = samples[release]!.output.positionM;
+  let legStartS = 0;
+  let from = ZERO;
   let past: { waypoint: Vec3; along: Vec3 } | null = null;
   let completed = false;
-  for (let i = release; i < samples.length; i++) {
+  for (let i = 0; i < samples.length; i++) {
+    load = loads.get(i) ?? load;
+    if (i < release) continue;
     const s = samples[i]!;
-    if (!completed) {
+    const mission = load.waypoints;
+    if (i === release || loads.has(i)) {
+      leg = load.current;
+      legStartS = s.tS;
+      from = s.output.positionM;
+      completed = false;
+    }
+    if (!completed && mission.length > 0) {
       elapsedS[i] = s.tS - legStartS;
       const waypoint = fromHome(s, mission[leg]!);
       if (leg < mission.length - 1 ? s.output.missionIndex > leg : distance(s.output.positionM, waypoint) < radiusM) {
