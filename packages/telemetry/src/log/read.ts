@@ -307,6 +307,17 @@ export class LogModel {
     return ticks[lo] === tick ? lo : -1;
   }
 
+  // A tick view's tick and time without decoding it, for a lookup over a whole log. `lastUs` is its
+  // last frame's: a play has delivered the tick whole by then, which on hardware can be after its first.
+  tickTime(index: number): { tick: number; timeUs: number; lastUs: number } {
+    const t = this.ticks;
+    if (!(index >= 0 && index < this.tickCount)) throw new RangeError(`tick view ${index} is not in [0, ${this.tickCount})`);
+    const times = this.frames.timeUs;
+    let lastUs = t.timeUs[index]!;
+    for (const frame of [t.input[index]!, t.output[index]!, t.truth[index]!]) if (frame !== NONE) lastUs = Math.max(lastUs, times[frame]!);
+    return { tick: t.tick[index]!, timeUs: t.timeUs[index]!, lastUs };
+  }
+
   // Decoded on each call.
   tick(index: number): TickView {
     const t = this.ticks;

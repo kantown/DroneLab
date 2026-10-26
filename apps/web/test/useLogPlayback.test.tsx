@@ -102,7 +102,7 @@ it('times and scrubs a log from its start, which need not be at 0', () => {
   const late = views.map((view) => ({ ...view, timeUs: view.timeUs + 1_000_000 }));
   const { playback } = play(logRun(writeLog(tickMessages(late))));
   expect(playback().timeS).toBe(0);
-  act(() => playback().seek(0.1));
+  act(() => playback().seekPosition(50));
   expect(playback().timeS).toBeCloseTo(0.1, 9);
   expect(ticksOf(playback().ticks())).toEqual(ticksOf(upTo(0.1)));
 });
@@ -140,19 +140,19 @@ it('steps one tick at a time, paused', () => {
 
 it('gives the same views scrubbed back and forth as a straight play', () => {
   const straight = play().playback;
-  act(() => straight().seek(0.4));
+  act(() => straight().seekPosition(200));
   const ticks = straight().ticks();
   const samples = straight().samples;
   cleanup();
 
   const { playback } = play();
-  act(() => playback().seek(0.5));
-  act(() => playback().seek(0.1));
+  act(() => playback().seekPosition(250));
+  act(() => playback().seekPosition(50));
   expect(playback().ticks()).toEqual(upTo(0.1));
   expect(playback().samples.chart).toHaveLength(51);
-  act(() => playback().seek(0.55));
-  act(() => playback().seek(0.25));
-  act(() => playback().seek(0.4));
+  act(() => playback().seekPosition(275));
+  act(() => playback().seekPosition(125));
+  act(() => playback().seekPosition(200));
   expect(playback().timeS).toBeCloseTo(0.4, 9);
   expect(playback().ticks()).toEqual(ticks);
   expect(playback().ticks()).toEqual(upTo(0.4));
@@ -162,8 +162,8 @@ it('gives the same views scrubbed back and forth as a straight play', () => {
 it('plays on from where it was scrubbed to', () => {
   const { playback } = play();
   frames.frame(16);
-  act(() => playback().seek(0.3));
-  act(() => playback().seek(0.1));
+  act(() => playback().seekPosition(150));
+  act(() => playback().seekPosition(50));
   frames.frame(16);
   frames.frame(20);
   expect(playback().timeS).toBeCloseTo(0.136, 9);
@@ -195,7 +195,7 @@ it('stops playing once it reaches the end, and stays stopped when scrubbed back'
   expect(playback().done).toBe(true);
   expect(playback().playing).toBe(false);
   expect(frames.pending).toBe(0);
-  act(() => playback().seek(0.2));
+  act(() => playback().seekPosition(100));
   expect(playback().done).toBe(false);
   expect(playback().playing).toBe(false);
 });
@@ -205,7 +205,7 @@ it('takes no play at the end, so a scrub back after one stays paused', () => {
     const { playback } = play();
     act(() => playback().runToEnd());
     act(() => playback()[press]());
-    act(() => playback().seek(0.2));
+    act(() => playback().seekPosition(100));
     expect(playback().playing).toBe(false);
     cleanup();
   }
@@ -226,7 +226,7 @@ it('never shows itself playing at the end, not even in the render that gets ther
 
 it('plays a new log from its start, and nothing without one', () => {
   const { playback, rerender, result } = play();
-  act(() => playback().seek(0.2));
+  act(() => playback().seekPosition(100));
   const other = logRun(writeLog(tickMessages(views.slice(0, 50))), 'other.dlog');
   rerender({ r: other });
   expect(playback().run).toBe(other);

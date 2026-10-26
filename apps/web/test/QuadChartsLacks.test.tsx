@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { panelContext, quadMarks, QuadChartView, QuadCharts, type Lacks } from '../src/QuadCharts';
+import { periodClock } from '../src/tickClock';
 import { DT_S, flightSamples, ORIGIN } from './logs';
 
 const samples = flightSamples(100);
@@ -130,12 +131,18 @@ it('draws the tilt error without a pass band when there are no criteria', () => 
   expect(html).not.toContain('class="band"');
 });
 
-it('marks a log’s release at its marker’s tick, as its samples skip the ticks it lost', () => {
+it('marks a log’s release at its marker’s tick, or its first released sample’s, as its samples skip the ticks it lost', () => {
   // Ticks 5 to 9 lost: tick 20, the first released, is the 15th sample.
   const lost = samples.filter((_, tick) => tick < 5 || tick >= 10);
+  const clock = periodClock(DT_S);
   expect(quadMarks(lost, []).releaseTick).toBe(15);
-  expect(quadMarks(lost, [{ tick: 18, event: { kind: 'kick', deltaBodyRateRadS: { x: 1, y: 0, z: 0 } } }], 20)).toMatchObject({ releaseTick: 20, kickTicks: [] });
-  render(<QuadCharts samples={lost} events={[]} imu={idealImuParams} durationS={0.2} controlDtS={DT_S} releaseTick={20} hoverS={null} onHover={() => {}} />);
+  expect(quadMarks(lost, [], { clock }).releaseTick).toBe(20);
+  expect(quadMarks(lost, [], { clock, releaseTick: 25 }).releaseTick).toBe(25);
+  expect(quadMarks(lost, [{ tick: 18, event: { kind: 'kick', deltaBodyRateRadS: { x: 1, y: 0, z: 0 } } }], { clock, releaseTick: 20 })).toMatchObject({
+    releaseTick: 20,
+    kickTicks: [],
+  });
+  render(<QuadCharts samples={lost} events={[]} imu={idealImuParams} durationS={0.2} controlDtS={DT_S} log={{ clock, releaseTick: 20 }} hoverS={null} onHover={() => {}} />);
   act(() => resize?.([{ contentRect: { width: 600 } }]));
   expect(screen.getAllByRole('img', { name: /, released at t = 0\.040 s,/ }).length).toBeGreaterThan(0);
 });

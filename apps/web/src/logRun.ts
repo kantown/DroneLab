@@ -11,10 +11,11 @@ import {
 } from '@dronelab/flight-wasm';
 import { fromBinaryAngle } from '@dronelab/physics';
 import type { QuadEventAt, QuadInitial, QuadSample, QuadTarget, QuadWaypoint } from '@dronelab/scenarios';
-import type { LogMarker, LogModel, LogReport, TickView, TimedChunk } from '@dronelab/telemetry';
+import type { Change, LogMarker, LogModel, LogReport, TickView, TimedChunk } from '@dronelab/telemetry';
 
 import type { ImportedLog } from './logFile';
 import { posed } from './map';
+import { LogClock } from './tickClock';
 import { MISSING_TARGET, quadTarget, tickSamples, type LogPlace } from './tickView';
 import type { TimelineMarker } from './Timeline';
 
@@ -26,9 +27,11 @@ export interface LogRun extends LogPlace {
   durationS: number;
   // The header's, an f32.
   controlDtS: number;
+  clock: LogClock;
   // Where the 3D view starts: the first tick's pose, or level at the origin.
   initial: QuadInitial;
-  // In force at the start, until an event replaces them, as a scenario's are.
+  // In force at the log's first tick, until an event replaces them, as a scenario's are. A log cut at
+  // its front may hold none: a target first seen later applies from its own tick.
   target: QuadTarget;
   mission: readonly QuadWaypoint[];
   // The setpoint changes, mission loads and kicks the log holds, as the views take a run's events.
@@ -61,12 +64,19 @@ function hasTruth(model: LogModel): boolean {
   return false;
 }
 
-function logEvents(model: LogModel): QuadEventAt[] {
+// The change in force at the first tick, and the later ones.
+function split<T>(changes: readonly Change<T>[], firstTick: number) {
+  const later = changes.findIndex((change) => change.tick > firstTick);
+  const at = later === -1 ? changes.length : later;
+  return { start: changes[at - 1]?.value, later: changes.slice(at) };
+}
+
+function logEvents(model: LogModel, firstTick: number): QuadEventAt[] {
   const events: QuadEventAt[] = [
-    ...model.targets.slice(1).map(({ tick, value }): QuadEventAt => ({ tick, event: { kind: 'setpoint', target: quadTarget(value) } })),
-    ...model.missions
-      .slice(1)
-      .map(({ tick, value }): QuadEventAt => ({ tick, event: { kind: 'mission', waypoints: value.waypoints.map(quadWaypoint), current: value.current } })),
+    ...split(model.targets, firstTick).later.map(({ tick, value }): QuadEventAt => ({ tick, event: { kind: 'setpoint', target: quadTarget(value) } })),
+    ...split(model.missions, firstTick).later.map(
+      ({ tick, value }): QuadEventAt => ({ tick, event: { kind: 'mission', waypoints: value.waypoints.map(quadWaypoint), current: value.current } }),
+    ),
     ...model.markers.flatMap((marker): QuadEventAt[] =>
       marker.kind === MARKER_KIND_KICK && marker.tick !== undefined && marker.deltaBodyRateRadS
         ? [{ tick: marker.tick, event: { kind: 'kick', deltaBodyRateRadS: marker.deltaBodyRateRadS } }]
@@ -89,7 +99,8 @@ export function logRunOf({ fileName, model, report }: ImportedLog): LogRun {
   const releaseTick = model.markers.find((marker) => marker.kind === MARKER_KIND_RELEASE)?.tick;
   const place: LogPlace = { startUs, ...(origin && { origin }), truth: hasTruth(model), ...(releaseTick !== undefined && { releaseTick }) };
   const first = model.tickCount > 0 ? tickSamples(model.tick(0), place).scene : undefined;
-  const target = model.targets[0]?.value;
+  const clock = new LogClock(model, startUs, start.controlDtS);
+  const target = split(model.targets, clock.firstTick).start;
   return {
     ...place,
     fileName,
@@ -98,10 +109,11 @@ export function logRunOf({ fileName, model, report }: ImportedLog): LogRun {
     chunks,
     durationS: ((chunks.at(-1)?.timeUs ?? startUs) - startUs) / 1e6,
     controlDtS: start.controlDtS,
+    clock,
     initial: first && posed(first) ? { positionM: first.positionM, attitude: first.attitude } : LEVEL,
     target: target ? quadTarget(target) : MISSING_TARGET,
-    mission: model.missions[0]?.value.waypoints.map(quadWaypoint) ?? [],
-    events: logEvents(model),
+    mission: split(model.missions, clock.firstTick).start?.waypoints.map(quadWaypoint) ?? [],
+    events: logEvents(model, clock.firstTick),
     markers: model.markers.map((marker) => ({ timeS: (marker.timeUs - startUs) / 1e6, ...MARKERS[marker.kind] })),
   };
 }

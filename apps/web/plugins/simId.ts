@@ -4,6 +4,8 @@ import { join, relative, sep } from 'node:path';
 
 import type { Plugin } from 'vite';
 
+import { SIM_ID_DEFINE } from '../src/simId.ts';
+
 // What a sim run is made of: a change here changes the run, and so its session (docs/milestones/m5.md,
 // LogStart).
 export const SIM_SOURCES = ['packages/physics/src', 'packages/sim-sensors/src', 'packages/scenarios/src'];
@@ -32,13 +34,13 @@ export function simId(root: string, dirs: readonly string[] = SIM_SOURCES): numb
   return sha256(lines.join('')).digest().readUInt32BE(0);
 }
 
-// Defines __DRONELAB_SIM_ID__ for the page. A define is fixed when the server starts, so a change to a
+// Defines the sim id for the page. A define is fixed when the server starts, so a change to a
 // file the id counts restarts it, and nothing else does: a restart reloads the page, which loses its run.
 export function simIdPlugin(root: string, dirs: readonly string[] = SIM_SOURCES): Plugin {
   const watched = dirs.map((dir) => join(root, dir));
   return {
     name: 'dronelab-sim-id',
-    config: () => ({ define: { __DRONELAB_SIM_ID__: String(simId(root, dirs)) } }),
+    config: () => ({ define: { [SIM_ID_DEFINE]: String(simId(root, dirs)) } }),
     configureServer(server) {
       server.watcher.add(watched);
       server.watcher.on('all', (event, path) => {

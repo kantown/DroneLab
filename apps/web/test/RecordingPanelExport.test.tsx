@@ -160,3 +160,17 @@ it('offers no log until the run has finished, of no core, of a recording not rea
   fireEvent.click(screen.getByRole('button', { name: 'Close replay' }));
   expect(exportLog().disabled).toBe(false);
 });
+
+it('replays a recording outside a secure context, where it cannot hash the file, and says why it exports no log', async () => {
+  vi.stubGlobal('crypto', { ...crypto, subtle: undefined });
+  try {
+    renderPanel();
+    pick(new File([recordingFile], 'run.json'));
+    await screen.findByRole('button', { name: 'Close replay' });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(exportLog().disabled).toBe(true);
+    expect(screen.getByText(/^Export log needs the hash of the recording’s file/)).toBeTruthy();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

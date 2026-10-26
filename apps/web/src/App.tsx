@@ -242,7 +242,13 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
                   done={playback.done}
                   controlDtS={playback.run.controlDtS}
                   durationS={playback.run.durationS}
-                  scrub={{ timeS: playback.timeS, markers: playback.run.markers, onSeek: playback.seek }}
+                  scrub={{
+                    timeS: playback.timeS,
+                    position: playback.position,
+                    lastPosition: playback.lastPosition,
+                    markers: playback.run.markers,
+                    onSeek: playback.seekPosition,
+                  }}
                 />
               ) : (
                 <Timeline

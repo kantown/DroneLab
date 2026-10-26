@@ -12,10 +12,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../src/App';
 import { runLines, type MapOverlays } from '../src/map';
 import { hex32 } from '../src/LogRunView';
-import { sampleTickView, tickSamples } from '../src/tickView';
+import { tickSamples } from '../src/tickView';
 import { axisRecording } from './axis-runs';
 import { fakeFrames } from './frames';
 import { DT_S, flightSamples, logFile, logStart, tickMessages, tickViews, withoutTruth, writeLog, type LogEntry } from './logs';
+import { sampleTickView } from './sampleTickView';
 
 // The page's map and 3D view, standing in for MapLibre and WebGL so the test sees what the page hands
 // them.
@@ -151,11 +152,15 @@ it('draws a log without truth from its estimate: the track on the map, the attit
   expect(screen.getAllByText('The log has no truth, so the true values are not drawn.').length).toBeGreaterThan(0);
 });
 
-it('ends a log from the scrubber’s end, where only Reset still moves it', async () => {
-  await importLog(withTruth);
+// Through seconds, the end of a 2.002 s log comes out just short of it.
+it('scrubs a log in whole ticks, and ends it from the scrubber’s end, where only Reset still moves it', async () => {
+  await importLog(writeLog(tickMessages(tickViews(flightSamples(1002)))));
   const slider = screen.getByRole<HTMLInputElement>('slider', { name: 'Time' });
+  expect(slider.max).toBe('1001');
+  fireEvent.change(slider, { target: { value: '1000' } });
+  expect(time()).toBe('t = 2.000 s / 2.002 s');
   fireEvent.change(slider, { target: { value: slider.max } });
-  expect(time()).toBe('t = 0.598 s / 0.598 s');
+  expect(time()).toBe('t = 2.002 s / 2.002 s');
   expect(screen.getByText('Paused at 100 %')).toBeTruthy();
   expect(['Play', 'Step 2 ms', 'Run to end', 'Reset'].map((name) => button(name).disabled)).toEqual([true, true, true, false]);
 });

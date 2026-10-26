@@ -50,7 +50,8 @@ export function RecordingPanel({ scenario, live, imported, check, onImport, log 
   // Export writes the live run, which the page does not show while a recording is viewed or a log plays.
   const viewing = imported !== null && isAxisRecording(imported);
   const covered = viewing || log !== null;
-  const toLog = covered ? undefined : logInput(scenario, live, imported && !isAxisRecording(imported) ? imported : null, core);
+  const replayed = imported && !isAxisRecording(imported) ? imported : null;
+  const toLog = covered ? undefined : logInput(scenario, live, replayed, core);
 
   const exportRun = () => {
     try {
@@ -114,8 +115,13 @@ export function RecordingPanel({ scenario, live, imported, check, onImport, log 
       </div>
       {covered ? (
         <p className="tool-hint">Close the {log ? 'log' : 'recording'} to export the live run.</p>
+      ) : !live.done ? (
+        <p className="tool-hint">Export is available once the run has finished.</p>
       ) : (
-        !live.done && <p className="tool-hint">Export is available once the run has finished.</p>
+        replayed &&
+        recordingFileHash(replayed) === undefined && (
+          <p className="tool-hint">Export log needs the hash of the recording’s file, which the browser works out only over https or on localhost.</p>
+        )
       )}
       {problem && (
         <p className="verdict" role="alert">

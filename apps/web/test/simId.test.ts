@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { SIM_SOURCES, simId, simIdPlugin } from '../plugins/simId';
+import { SIM_ID_DEFINE } from '../src/simId';
 
 let root: string;
 
@@ -98,9 +99,9 @@ function serve(plugin: ReturnType<typeof simIdPlugin>): FakeServer {
 
 it('defines the id for the page', () => {
   const config = simIdPlugin(root).config as () => { define: Record<string, string> };
-  expect(config()).toEqual({ define: { __DRONELAB_SIM_ID__: String(simId(root)) } });
+  expect(config()).toEqual({ define: { [SIM_ID_DEFINE]: String(simId(root)) } });
   write('packages/physics/src/quad.ts', 'export const g = 9.80665;\n');
-  expect(config().define.__DRONELAB_SIM_ID__).toBe(String(simId(root)));
+  expect(config().define[SIM_ID_DEFINE]).toBe(String(simId(root)));
 });
 
 it('restarts the dev server on a change to a source, and only to a source', () => {

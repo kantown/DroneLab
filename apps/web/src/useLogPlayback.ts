@@ -19,6 +19,8 @@ interface Snapshot {
   // Every chunk delivered: the playhead is at the end.
   done: boolean;
   samples: LogSampleLists;
+  // Of the last TickView delivered.
+  lastTick: number | undefined;
 }
 
 export interface LogPlayback extends TimelineControls {
@@ -26,7 +28,11 @@ export interface LogPlayback extends TimelineControls {
   timeS: number;
   done: boolean;
   samples: LogSampleLists;
-  seek(timeS: number): void;
+  // The scrubber's, in whole ticks from the log's first; the last is the log's end, which can hold
+  // frames after its last tick.
+  position: number;
+  lastPosition: number;
+  seekPosition(position: number): void;
   // What the telemetry model holds now, which the samples are drawn from.
   ticks(): TickView[];
 }
@@ -48,6 +54,7 @@ export function useLogPlayback(run: LogRun | null): LogPlayback | null {
         timeS: (p.transport.timeUs - p.transport.startUs) / 1e6,
         done: p.transport.ended,
         samples: p.samples.update(p.telemetry.ticks),
+        lastTick: p.telemetry.ticks.at(-1)?.tick,
       },
     );
   }, []);
@@ -104,6 +111,10 @@ export function useLogPlayback(run: LogRun | null): LogPlayback | null {
     transport.seek(timeUs);
     publish();
   };
+  const { clock } = snapshot.player.run;
+  const { lastTick } = snapshot;
+  const lastPosition = Math.max(1, clock.tickSpan);
+  const position = done ? lastPosition : lastTick === undefined ? 0 : Math.min(lastPosition - 1, lastTick - clock.firstTick);
   return {
     run: snapshot.player.run,
     timeS: snapshot.timeS,
@@ -130,7 +141,9 @@ export function useLogPlayback(run: LogRun | null): LogPlayback | null {
     runToEnd() {
       seekUs(transport.endUs);
     },
-    seek: (timeS) => seekUs(transport.startUs + timeS * 1e6),
+    position,
+    lastPosition,
+    seekPosition: (to) => seekUs(to >= lastPosition ? transport.endUs : transport.startUs + clock.seekUs(clock.firstTick + to)),
     ticks: () => telemetry.ticks.slice(),
   };
 }

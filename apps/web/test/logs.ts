@@ -26,7 +26,7 @@ import { geodeticFromNed, toBinaryAngle, type Geodetic } from '@dronelab/physics
 import type { QuadSample } from '@dronelab/scenarios';
 import { headerMessages, type TickView } from '@dronelab/telemetry';
 
-import { sampleTickView } from '../src/tickView';
+import { sampleTickView } from './sampleTickView';
 import { about, quadSample } from './quad-samples';
 
 export const DT_S = 0.002;
@@ -159,4 +159,12 @@ export function withoutTruth(view: TickView): TickView {
   const copy = { ...view };
   delete copy.truth;
   return copy;
+}
+
+// The log from its first frame at or after timeUs, as a recording that started late is read.
+export function cutBefore(bytes: Uint8Array<ArrayBuffer>, timeUs: number): Uint8Array<ArrayBuffer> {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const at = frameOffsets(bytes).find((offset) => view.getUint32(offset + 10, true) >= timeUs);
+  if (at === undefined) throw new Error(`no frame at or after ${timeUs} µs`);
+  return bytes.slice(at);
 }

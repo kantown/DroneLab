@@ -6,6 +6,7 @@ import { nearestIndex } from './chart';
 import { sameValues } from './fields';
 import { headingDeg } from './heading';
 import type { SceneNavigation } from './scene';
+import type { TickClock } from './tickClock';
 
 const DEG = 180 / Math.PI;
 
@@ -81,6 +82,9 @@ export interface MapRun {
   // The scenario's, until an event replaces them.
   target: QuadTarget;
   mission: readonly QuadWaypoint[];
+  // A log's, whose samples skip the ticks it lost and need not start at tick 0; without one, sample k
+  // is tick k.
+  clock?: TickClock;
 }
 
 const TRACK_PERIOD_S = 0.1;
@@ -153,17 +157,18 @@ export interface InForce {
 
 // The mission and the target at the shown sample. Hovered, what had been applied by that tick; at the
 // latest, everything so far, which a paused run may have added since its last sample.
-export function inForce(run: Pick<MapRun, 'samples' | 'events' | 'target' | 'mission'>, { index, hovered }: Shown): InForce {
+export function inForce(run: Pick<MapRun, 'samples' | 'events' | 'target' | 'mission' | 'clock'>, { index, hovered }: Shown): InForce {
   const { samples, events } = run;
   const shown = samples[index];
-  const tick = hovered ? index : Infinity;
+  const at = shown && run.clock ? run.clock.tickAt(shown.tS) : index;
+  const tick = hovered ? at : Infinity;
   const edit = lastBy(events, 'mission', tick);
   const mission = edit?.event.waypoints ?? run.mission;
   const target = lastBy(events, 'setpoint', tick)?.event.target ?? run.target;
   // The shown sample's index is into the mission it flew. One loaded since (at the latest, an edit
   // with no sample yet) starts where its event says, at most at its last waypoint, as the core's
   // mission_load clamps it.
-  const loaded = edit === undefined || edit.tick <= index;
+  const loaded = edit === undefined || edit.tick <= at;
   const start = Math.min(edit?.event.current ?? 0, mission.length - 1);
   return { mission, next: shown && loaded ? shown.output.missionIndex : start, target };
 }

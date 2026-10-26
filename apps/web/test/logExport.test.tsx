@@ -9,9 +9,9 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { logRunOf } from '../src/logRun';
-import { sampleTickView } from '../src/tickView';
 import { useLogPlayback } from '../src/useLogPlayback';
 import { fakeFrames } from './frames';
+import { sampleTickView } from './sampleTickView';
 
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
 

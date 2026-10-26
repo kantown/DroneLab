@@ -164,7 +164,7 @@ it('hands the 3D view the run’s navigation where it has an origin, and none wi
   const run = logRun();
   render(<Shown run={run} />);
   await waitFor(() => expect(seen.quadViews.length).toBeGreaterThan(0));
-  expect(seen.quadViews.at(-1)?.navigation).toEqual({ events: run.events, origin: run.origin, target: run.target, mission: run.mission });
+  expect(seen.quadViews.at(-1)?.navigation).toEqual({ events: run.events, origin: run.origin, target: run.target, mission: run.mission, clock: run.clock });
   cleanup();
   seen.quadViews.length = 0;
 
@@ -181,7 +181,7 @@ it('hands the charts, the map and the 3D view the run’s start, its mission, it
   render(<Shown run={run} />);
   await waitFor(() => expect(seen.maps.length).toBeGreaterThan(0));
   expect(run.releaseTick).toBe(20);
-  expect(seen.charts.at(-1)).toMatchObject({ events: run.events, place: { origin: run.origin, startAltitudeM: 1, mission: run.mission }, releaseTick: 20 });
+  expect(seen.charts.at(-1)).toMatchObject({ events: run.events, place: { origin: run.origin, startAltitudeM: 1, mission: run.mission }, log: { clock: run.clock, releaseTick: 20 } });
   expect(seen.maps.at(-1)).toMatchObject({ events: run.events, origin: run.origin, initial: run.initial, target: run.target, mission: run.mission, tools: false });
 
   fireEvent.click(screen.getByRole('tab', { name: '3D' }));

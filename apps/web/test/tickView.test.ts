@@ -3,9 +3,10 @@ import { fromBinaryAngle, geodeticFromNed, nedFromGeodetic, toBinaryAngle } from
 import { readLog, type TickView } from '@dronelab/telemetry';
 import { describe, expect, it } from 'vitest';
 
-import { MISSING_TARGET, quadTarget, sampleTickView, tickSamples } from '../src/tickView';
+import { MISSING_TARGET, quadTarget, tickSamples } from '../src/tickView';
 import { DT_S, flightSamples, ORIGIN, tickMessages, tickViews, withoutTruth, writeLog } from './logs';
 import { quadSample } from './quad-samples';
+import { sampleTickView } from './sampleTickView';
 
 const f32 = Math.fround;
 

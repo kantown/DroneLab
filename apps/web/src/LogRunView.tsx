@@ -59,11 +59,12 @@ export interface LogRunViewProps {
 // A log's run as the live run is shown, its views and charts drawn from the playback's TickViews.
 export function LogRunView({ playback, vehicle, hoverS, onHover }: LogRunViewProps) {
   const { run, samples } = playback;
-  const { origin, initial, target, mission, events, controlDtS } = run;
+  const { origin, initial, target, mission, events, controlDtS, clock } = run;
   const [view, setView] = useState<View | null>(null);
   const lacks = useMemo(() => ({ truth: !run.truth, imuParams: true }), [run.truth]);
   const place = useMemo(() => origin && { origin, startAltitudeM: -initial.positionM.z, mission }, [origin, initial, mission]);
-  const navigation = useMemo(() => origin && { events, origin, target, mission }, [events, origin, target, mission]);
+  const navigation = useMemo(() => origin && { events, origin, target, mission, clock }, [events, origin, target, mission, clock]);
+  const log = useMemo(() => ({ clock, ...(run.releaseTick !== undefined && { releaseTick: run.releaseTick }) }), [clock, run.releaseTick]);
 
   return (
     <div className="run">
@@ -90,6 +91,7 @@ export function LogRunView({ playback, vehicle, hoverS, onHover }: LogRunViewPro
                         mission={mission}
                         track={run.truth ? 'truth' : 'estimate'}
                         tools={false}
+                        clock={clock}
                       />
                     </Suspense>
                   </ViewBoundary>
@@ -127,7 +129,7 @@ export function LogRunView({ playback, vehicle, hoverS, onHover }: LogRunViewPro
           durationS={run.durationS}
           controlDtS={controlDtS}
           lacks={lacks}
-          releaseTick={run.releaseTick}
+          log={log}
           hoverS={hoverS}
           onHover={onHover}
         />

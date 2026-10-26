@@ -23,6 +23,7 @@ import {
 } from './map';
 import { maplibreSurface } from './mapSurface';
 import { flyHere } from './modes';
+import type { TickClock } from './tickClock';
 import './map.css';
 import './pid.css';
 import './view.css';
@@ -80,6 +81,8 @@ export interface MapViewProps {
   track?: 'truth' | 'estimate';
   // False for a run nothing can edit, a log: no tools at all, not even disabled ones.
   tools?: boolean;
+  // A log's; see MapRun.
+  clock?: TickClock;
   createSurface?: CreateMapSurface;
 }
 
@@ -97,6 +100,7 @@ export function MapView({
   toolsIn,
   track = 'truth',
   tools: showTools = true,
+  clock,
   createSurface = maplibreSurface,
 }: MapViewProps) {
   const id = useId();
@@ -149,8 +153,8 @@ export function MapView({
   const shown = useMemo(() => shownSample(samples, hoverS), [samples, hoverS]);
   const lines = useMemo(() => runLines(samples, controlDtS, origin), [samples, controlDtS, origin]);
   const marks = useMemo(
-    () => shownOverlays({ samples, events, origin, initial, target, mission }, shown),
-    [samples, events, origin, initial, target, mission, shown],
+    () => shownOverlays({ samples, events, origin, initial, target, mission, clock }, shown),
+    [samples, events, origin, initial, target, mission, clock, shown],
   );
 
   // Dragging a hovered mission would edit one no longer in force.
