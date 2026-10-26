@@ -26,6 +26,8 @@ export const HEADER_INTERVAL_US = 10_000_000;
 const HALF = 2 ** 31;
 const U32 = 2 ** 32;
 
+const modU32 = (n: number) => ((n % U32) + U32) % U32;
+
 export interface SequenceGap {
   // The first frame after the gap.
   sequence: number;
@@ -140,7 +142,7 @@ const TICK_BIT = { [MESSAGE_TYPE_SENSOR_FRAME]: 1, [MESSAGE_TYPE_FLIGHT_OUTPUT]:
 const INPUT = 1;
 const OUTPUT = 2;
 
-// What a straight play carries from one frame to the next, besides its report.
+// What a straight play carries from one chunk to the next, besides its report.
 export interface StreamState {
   // The highest sequence, or undefined until a baseline comes.
   sequence: number | undefined;
@@ -150,6 +152,10 @@ export interface StreamState {
   // The last tick a frame was accepted for, and which of its frames came.
   entry: number | undefined;
   filled: number;
+  // Bytes after the last intact frame.
+  tail: number;
+  // Bytes into the stream the frame layer has made frames or faults of; it holds those after.
+  position: number;
 }
 
 type TickState = Pick<StreamState, 'lastInput' | 'entry' | 'filled'>;
@@ -239,7 +245,7 @@ export class LogStream {
 
   get state(): StreamState {
     const { lastInput, entry, filled } = this.ticks;
-    return { sequence: this.sequence.highest, timeUs: this.timestamps.timeUs, lastInput, entry, filled };
+    return { sequence: this.sequence.highest, timeUs: this.timestamps.timeUs, lastInput, entry, filled, tail: this.tail, position: this.position };
   }
 
   // The header's description, once every chunk of it has come and it hashes to the header's
@@ -280,12 +286,17 @@ export class LogStream {
   }
 
   // A discontinuity in the playback of a log, after which the stream reads on as a straight play
-  // does from the state it had there. The report starts again.
-  resume(state: StreamState): void {
+  // does from the state it had before a chunk: `pending` is what its frame layer still held there,
+  // the bytes from the state's position to the chunk. The report starts again, but for the damaged
+  // tail, which runs on from the straight play's.
+  resume(state: StreamState, pending: Uint8Array): void {
     this.clear();
     this.sequence.highest = state.sequence;
     this.timestamps.reset(state.timeUs);
     this.ticks = new Ticks(state);
+    this.tail = state.tail;
+    this.position = state.position;
+    this.parser.push(pending);
   }
 
   private clear() {
@@ -347,7 +358,12 @@ export class LogStream {
     this.dropHeld(frame.timestampUs);
     const held = this.held;
     this.held = [];
-    for (const h of held) this.process(h.frame, h.offset);
+    for (const h of held) {
+      // A header copy comes after the frames it heads: those it does not are another session's.
+      const step = modU32(frame.sequence - h.frame.sequence);
+      if (step > 0 && step < HALF) this.process(h.frame, h.offset);
+      else this.report.heldDropped++;
+    }
     this.process(frame, offset);
   }
 
@@ -359,7 +375,7 @@ export class LogStream {
   // A held frame waits at most one interval for a header copy.
   private dropHeld(nowUs: number) {
     while (this.held.length > 0) {
-      const age = (((nowUs - this.held[0]!.frame.timestampUs) % U32) + U32) % U32;
+      const age = modU32(nowUs - this.held[0]!.frame.timestampUs);
       if (age <= this.holdUs || age >= HALF) break;
       this.held.shift();
       this.report.heldDropped++;

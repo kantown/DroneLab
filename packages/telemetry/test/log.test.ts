@@ -170,6 +170,12 @@ describe('LogWriter and readLog', () => {
     expect(() => new LogWriter(logStart(), 1)).not.toThrow();
   });
 
+  it('write one header copy for a frame past several interval marks, and the next at the first frame past the mark after it', () => {
+    const times = [0, 35_000_000, 35_002_000, 35_004_000, 39_999_999, 40_000_000, 40_002_000];
+    const bytes = writeLog(times.map((timeUs) => ({ message: { type: MESSAGE_TYPE_RESET }, timeUs })));
+    expect(framesOf(bytes).filter((f) => f.type === MESSAGE_TYPE_LOG_START).map((f) => f.timestampUs)).toEqual([0, 35_000_000, 40_000_000, 40_002_000]);
+  });
+
   it('returns the same bytes when closed again', () => {
     const writer = new LogWriter(logStart());
     writer.append({ type: MESSAGE_TYPE_RESET }, 5);
@@ -533,11 +539,15 @@ describe('chunks', () => {
     expect(read(bytes).model.chunks().length).toBe(frames.length);
   });
 
-  it('give the frames before the first with a time of its own that time', () => {
-    const bytes = simLog({ ticks: 3 });
+  it('give the frames before the first with a time of its own that time, and 0 when none has one', () => {
+    const bytes = simLog({ ticks: 3, startUs: 7000 });
     const { model } = read(concat(rawFrame(MESSAGE_TYPE_FLIGHT_OUTPUT, 0, 900_000, new Uint8Array(3)), bytes));
     expect(model.frame(0).status).toBe('wrongLength');
-    expect(model.chunks().map((c) => c.timeUs)).toEqual([0, ...framesOf(bytes).map((f) => f.timestampUs)]);
+    expect(model.chunks().map((c) => c.timeUs)).toEqual([7000, ...framesOf(bytes).map((f) => f.timestampUs)]);
+    // At a file start the highest sequence is 2^32 − 1, so a LOG_START numbered that is a duplicate.
+    const untimed = read(rawFrame(MESSAGE_TYPE_LOG_START, 2 ** 32 - 1, 5000, encodeMessage({ type: MESSAGE_TYPE_LOG_START, payload: logStart() }))).model;
+    expect(untimed.frame(0).status).toBe('duplicate');
+    expect(untimed.chunks().map((c) => c.timeUs)).toEqual([0]);
   });
 
   it('give a frame without a time of its own the time before it, even when that is 0', () => {

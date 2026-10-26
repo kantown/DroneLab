@@ -45,10 +45,12 @@ export class TimestampTracker {
   private unwrapped = 0;
 
   // Near a known time, as after a seek to it, so a wrap before it is not lost. Given another
-  // tracker's timeUs, it reads on as that tracker does.
+  // tracker's timeUs, it reads on as that tracker does. The clock stands at the whole µs at or before
+  // it: a frame at that µs is no step back, and the times after it stay whole.
   reset(nearUs?: number): void {
-    this.raw = nearUs === undefined ? undefined : modU32(nearUs);
-    this.unwrapped = nearUs ?? 0;
+    const near = nearUs === undefined ? undefined : Math.floor(nearUs);
+    this.raw = near === undefined ? undefined : modU32(near);
+    this.unwrapped = near ?? 0;
   }
 
   // Unwrapped, where the clock stands; undefined until the first frame.

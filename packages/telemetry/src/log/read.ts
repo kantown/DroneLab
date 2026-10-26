@@ -121,32 +121,15 @@ class Builder {
   readonly missions: Change<Mission>[] = [];
   readonly resets: Change<undefined>[] = [];
   readonly markers: LogMarker[] = [];
-  // Where playback resumes after a seek: each chunk time, and the state a straight play has before
-  // the first chunk at it. `end` is the state after the last frame.
-  readonly resume: { timeUs: number[]; state: StreamState[]; end: StreamState };
+  firstTimeUs: number | undefined;
   private pending: Pending[] = [];
   private target = NONE;
   private lastInputTick: number | undefined;
-  private lastTimeUs: number | undefined;
 
-  constructor(start: StreamState) {
-    this.resume = { timeUs: [0], state: [start], end: start };
-  }
-
-  // `after`: the stream's state once it has read the frame.
-  add(f: StreamFrame, after: StreamState): void {
+  add(f: StreamFrame): void {
     const frames = this.frames;
     const index = frames.offset.length;
-    const resume = this.resume;
-    if (f.timeUs !== undefined) {
-      if (this.lastTimeUs === undefined) resume.timeUs[0] = f.timeUs;
-      else if (f.timeUs > this.lastTimeUs) {
-        resume.timeUs.push(f.timeUs);
-        resume.state.push(resume.end);
-      }
-      this.lastTimeUs = f.timeUs;
-    }
-    resume.end = after;
+    if (f.timeUs !== undefined) this.firstTimeUs ??= f.timeUs;
     frames.offset.push(f.offset);
     frames.size.push(f.size);
     frames.type.push(f.type);
@@ -217,6 +200,36 @@ class Builder {
   }
 }
 
+// Where playback resumes after a seek: each chunk time, the state a straight play has before the
+// first chunk at it, and where that chunk starts.
+interface ResumePoints {
+  timeUs: number[];
+  state: StreamState[];
+  at: number[];
+  // After the last chunk.
+  end: StreamState;
+}
+
+// The frame layer of a straight play reads each chunk as it comes, so a damaged length that claims
+// more bytes than have come holds them until later chunks show its CRC bad.
+function resumePoints(header: LogStart, chunks: readonly TimedChunk[]): ResumePoints {
+  const stream = new LogStream({ header, start: 'file' });
+  const points: ResumePoints = { timeUs: [], state: [], at: [], end: stream.state };
+  let at = 0;
+  chunks.forEach((chunk, i) => {
+    const before = chunks[i - 1];
+    if (!before || chunk.timeUs > before.timeUs) {
+      points.timeUs.push(chunk.timeUs);
+      points.state.push(stream.state);
+      points.at.push(at);
+    }
+    stream.push(chunk.bytes);
+    at += chunk.bytes.length;
+  });
+  points.end = stream.state;
+  return points;
+}
+
 export class LogModel {
   readonly params: readonly Change<FlightParams>[];
   readonly targets: readonly Change<ControlTarget>[];
@@ -225,9 +238,11 @@ export class LogModel {
   readonly markers: readonly LogMarker[];
   private readonly frames: Builder['frames'];
   private readonly ticks: Builder['ticks'];
-  private readonly resume: Builder['resume'];
+  private readonly firstTimeUs: number;
   private readonly data: DataView;
   private columnCache: RunColumns | undefined;
+  // Taken at the first seek.
+  private resumeCache: ResumePoints | undefined;
 
   constructor(
     // The first segment's bytes.
@@ -238,7 +253,8 @@ export class LogModel {
     readonly description: string | undefined,
     built: Builder,
   ) {
-    ({ frames: this.frames, ticks: this.ticks, resume: this.resume, params: this.params, targets: this.targets, missions: this.missions, resets: this.resets, markers: this.markers } = built);
+    ({ frames: this.frames, ticks: this.ticks, params: this.params, targets: this.targets, missions: this.missions, resets: this.resets, markers: this.markers } = built);
+    this.firstTimeUs = built.firstTimeUs ?? 0;
     this.data = view(bytes);
   }
 
@@ -336,7 +352,7 @@ export class LogModel {
     const f = this.frames;
     const chunks: TimedChunk[] = [];
     let from = 0;
-    let timeUs = this.resume.timeUs[0]!;
+    let timeUs = this.firstTimeUs;
     for (let i = 0; i < this.frameCount; i++) {
       if (f.timeUs[i] !== NONE) timeUs = f.timeUs[i]!;
       const end = f.offset[i]! + f.size[i]!;
@@ -348,9 +364,11 @@ export class LogModel {
   }
 
   // The state a straight play of the chunks has before the first one later than timeUs, where
-  // playback resumes after a discontinuity at it.
-  resumeState(timeUs: number): StreamState {
-    const times = this.resume.timeUs;
+  // playback resumes after a discontinuity at it, and the bytes before that chunk its frame layer
+  // still holds.
+  resumeAt(timeUs: number): { state: StreamState; pending: Uint8Array } {
+    const points = (this.resumeCache ??= resumePoints(this.start, this.chunks()));
+    const times = points.timeUs;
     let lo = 0;
     let hi = times.length;
     while (lo < hi) {
@@ -358,7 +376,9 @@ export class LogModel {
       if (times[mid]! <= timeUs) lo = mid + 1;
       else hi = mid;
     }
-    return lo < times.length ? this.resume.state[lo]! : this.resume.end;
+    if (lo === times.length) return { state: points.end, pending: this.bytes.subarray(points.end.position) };
+    const state = points.state[lo]!;
+    return { state, pending: this.bytes.subarray(state.position, points.at[lo]) };
   }
 
   private payloadAt(frame: number): number | undefined {
@@ -422,8 +442,8 @@ export function readLog(bytes: Uint8Array): ReadLogResult {
   const refusal = headerRefusal(found.start);
   if (refusal) return { ok: false, reason: refusal };
   const segment = bytes.subarray(0, found.segmentEnd);
-  const stream: LogStream = new LogStream({ header: found.start, start: 'file', onFrame: (frame) => builder.add(frame, stream.state) });
-  const builder = new Builder(stream.state);
+  const builder = new Builder();
+  const stream = new LogStream({ header: found.start, start: 'file', onFrame: (frame) => builder.add(frame) });
   stream.push(segment);
   stream.finish();
   builder.finish();

@@ -41,6 +41,10 @@ export class Link {
   private readonly stream: LogStream;
   private readonly listeners = new Set<LinkListener>();
   private readonly stopListening: () => void;
+  // After a resume the stream reads again what its frame layer held. The frames there that end by
+  // here it passed on before the discontinuity, and the listeners kept them: they come before its
+  // time.
+  private passedUntil = 0;
 
   constructor(source: ByteSource, options: LinkOptions = {}) {
     const { log } = options;
@@ -55,8 +59,11 @@ export class Link {
     this.stopListening = source.listen({
       onBytes: (bytes) => this.stream.push(bytes),
       onDiscontinuity: (timeUs) => {
-        if (log) this.stream.resume(log.resumeState(timeUs));
-        else this.stream.reset(timeUs);
+        if (log) {
+          const { state, pending } = log.resumeAt(timeUs);
+          this.passedUntil = Math.min(this.stream.state.position, state.position + pending.length);
+          this.stream.resume(state, pending);
+        } else this.stream.reset(timeUs);
         this.each((listener) => listener.onDiscontinuity?.(timeUs));
       },
       onEnd: () => {
@@ -88,6 +95,7 @@ export class Link {
 
   private deliver(frame: StreamFrame) {
     if (frame.status !== 'accepted' && frame.status !== 'reserved') return;
+    if (frame.offset + frame.size <= this.passedUntil) return;
     const at = { sequence: frame.sequence, timeUs: frame.timeUs! };
     if (frame.status === 'reserved') {
       const name = CONTRACT_MESSAGE_TABLE.get(frame.type)!.name;

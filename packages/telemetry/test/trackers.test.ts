@@ -107,4 +107,16 @@ describe('TimestampTracker', () => {
     tracker.reset();
     expect(tracker.see(7)).toEqual({ timeUs: 7, stepBack: false });
   });
+
+  it('after a reset near a fractional time stands at the whole µs before it, and reads whole times on', () => {
+    const tracker = new TimestampTracker();
+    tracker.reset(10_000.7);
+    expect(tracker.timeUs).toBe(10_000);
+    expect([tracker.see(10_000), tracker.see(12_000)]).toEqual([
+      { timeUs: 10_000, stepBack: false },
+      { timeUs: 12_000, stepBack: false },
+    ]);
+    tracker.reset(U32 + 5000.7);
+    expect(tracker.see(5000)).toEqual({ timeUs: U32 + 5000, stepBack: false });
+  });
 });
