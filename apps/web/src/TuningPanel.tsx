@@ -56,12 +56,22 @@ export function keepTunedGains(live: LiveQuadSim, defaults: FlightParams): QuadE
   return sameValues(live.params, defaults) ? [] : [{ tick: 0, event: { kind: 'params', flight: live.params } }];
 }
 
+// Gains that fly nothing now, once the run is over or over a log: a replay or re-run compared as B
+// pins what they change, and after a run Reset starts over with them.
+export interface Retune {
+  params: FlightParams;
+  onChange(flight: FlightParams): void;
+  hint: string;
+}
+
 // replaying: Reset then plays the recording again rather than keeping the gains.
-export function TuningPanel({ live, defaults, replaying = false }: { live: LiveQuadSim; defaults: FlightParams; replaying?: boolean }) {
-  const { params, done } = live;
+export function TuningPanel({ live, defaults, replaying = false, retune }: { live: LiveQuadSim; defaults: FlightParams; replaying?: boolean; retune?: Retune }) {
+  const params = retune?.params ?? live.params;
+  const done = live.done && !retune;
 
   // apply() throws once the run is over, and a blur or a click can still land after the last tick.
   const apply = (flight: FlightParams) => {
+    if (retune) return retune.onChange(flight);
     try {
       live.apply({ kind: 'params', flight });
     } catch {
@@ -81,9 +91,11 @@ export function TuningPanel({ live, defaults, replaying = false }: { live: LiveQ
           Scenario gains
         </button>
         <p className="tuning-hint">
-          {done
-            ? `The run has ended; ${replaying ? 'Reset replays the recording.' : 'Reset starts over with these gains.'}`
-            : 'Press Enter or leave the field to apply at the next controller tick; Esc reverts.'}
+          {retune
+            ? retune.hint
+            : done
+              ? `The run has ended; ${replaying ? 'Reset replays the recording.' : 'Reset starts over with these gains.'}`
+              : 'Press Enter or leave the field to apply at the next controller tick; Esc reverts.'}
         </p>
       </div>
     </div>

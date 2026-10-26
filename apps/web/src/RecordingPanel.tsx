@@ -1,13 +1,30 @@
 import { createQuadRecording, quadRunToLog, type QuadReplayCheck, type QuadScenario } from '@dronelab/scenarios';
 import type { LogReport } from '@dronelab/telemetry';
-import { useRef, useState, type ChangeEvent } from 'react';
+import { useId, useRef, useState, type ChangeEvent } from 'react';
 
 import { runBOf, type RunB } from './compareRun';
 import { readImportedFile, recordingFileHash, type ImportedLog } from './logFile';
+import { divergenceOf, verdictText } from './openLoop';
 import { downloadBytes, downloadJson, isAxisRecording, logFileName, recordingFileName, type ImportedRecording } from './recordingFile';
 import { runLogInput, type RunCore } from './runLog';
+import type { OpenLoopStatus } from './useOpenLoop';
 import type { LiveQuadSim } from './useQuadSim';
 import './run-tools.css';
+
+// A's replay through this core, that replay with the tuned gains pinned, or A's scenario flown again
+// with them.
+export type GeneratedB = 'replay' | 'pinned' | 'rerun';
+
+export interface OpenLoopTools {
+  status: OpenLoopStatus;
+  // Where A's page time starts, in log µs, so a divergence reads at the timeline's time.
+  startUs: number;
+  // Whether A has a scenario to fly again: the live run or a recording, not a log.
+  rerun: boolean;
+  onCheck(): void;
+  onCompare(kind: GeneratedB): void;
+  onJump(tick: number): void;
+}
 
 interface RecordingPanelProps {
   scenario: QuadScenario;
@@ -26,6 +43,7 @@ interface RecordingPanelProps {
   compared?: RunB | null;
   onCompare?(b: RunB): void;
   onRemoveCompared?(): void;
+  openLoop?: OpenLoopTools;
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -43,16 +61,21 @@ export function RecordingPanel({
   compared = null,
   onCompare,
   onRemoveCompared,
+  openLoop,
 }: RecordingPanelProps) {
   const fileInput = useRef<HTMLInputElement>(null);
   const compareInput = useRef<HTMLInputElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [generated, setGenerated] = useState<GeneratedB>('replay');
+  const pickB = useId();
   // Export writes the live run, which the page does not show while a recording is viewed or a log plays.
   const viewing = imported !== null && isAxisRecording(imported);
   const covered = viewing || log !== null;
   const replayed = imported && !isAxisRecording(imported) ? imported : null;
   const toLog = covered ? undefined : runLogInput(scenario, live, replayed, core);
   const cannotCompare = log ? null : viewing ? 'A single-axis run has nothing to compare with.' : live.done ? null : 'Compare is available once the run has finished.';
+  const busy = openLoop?.status.running !== undefined;
+  const divergence = openLoop?.status.check && divergenceOf(openLoop.status.check);
 
   const exportRun = () => {
     try {
@@ -136,8 +159,37 @@ export function RecordingPanel({
           <p className="tool-hint">Export log needs the hash of the recording’s file, which the browser works out only over https or on localhost.</p>
         )
       )}
+      {openLoop && (
+        <div className="recording-actions">
+          <button type="button" onClick={openLoop.onCheck} disabled={cannotCompare !== null || busy}>
+            Check replay
+          </button>
+          {divergence && (
+            <button type="button" onClick={() => openLoop.onJump(divergence.tick)}>
+              Jump to the divergence
+            </button>
+          )}
+        </div>
+      )}
       {onCompare && (
         <div className="recording-actions">
+          {openLoop && (
+            <>
+              <label className="pick-b" htmlFor={pickB}>
+                B
+              </label>
+              <select id={pickB} value={generated} onChange={(e) => setGenerated(e.target.value as GeneratedB)}>
+                <option value="replay">The replay through this core</option>
+                <option value="pinned">The replay with the tuned gains</option>
+                <option value="rerun" disabled={!openLoop.rerun}>
+                  A re-run with the tuned gains
+                </option>
+              </select>
+              <button type="button" onClick={() => openLoop.onCompare(generated)} disabled={cannotCompare !== null || busy || (generated === 'rerun' && !openLoop.rerun)}>
+                Compare
+              </button>
+            </>
+          )}
           <button type="button" onClick={() => compareInput.current?.click()} disabled={cannotCompare !== null}>
             Compare with a file…
           </button>
@@ -158,7 +210,7 @@ export function RecordingPanel({
           {problem}
         </p>
       )}
-      <ImportStatus imported={imported} check={check} log={log} compared={compared} />
+      <ImportStatus imported={imported} check={check} log={log} compared={compared} openLoop={openLoop} />
     </section>
   );
 }
@@ -166,7 +218,8 @@ export function RecordingPanel({
 // One live region for the panel's whole life: a region inserted already holding its text is not
 // reliably announced, so what an import says, a log's report, and then a replay's verdict, fill this
 // one.
-function ImportStatus({ imported, check, log, compared }: Pick<RecordingPanelProps, 'imported' | 'check' | 'log' | 'compared'>) {
+function ImportStatus({ imported, check, log, compared, openLoop }: Pick<RecordingPanelProps, 'imported' | 'check' | 'log' | 'compared' | 'openLoop'>) {
+  const { running, check: replayed, failed } = openLoop?.status ?? {};
   return (
     <div role="status">
       {log ? (
@@ -182,12 +235,35 @@ function ImportStatus({ imported, check, log, compared }: Pick<RecordingPanelPro
           <ReplayStatus check={check} />
         ))
       )}
+      {running && (
+        <p className="tool-hint">
+          {running.what}: {running.progress.ticks} of {running.progress.of} ticks…
+        </p>
+      )}
+      {replayed && (
+        <p className="verdict">
+          <CheckIcon result={replayed} />
+          {verdictText(replayed, openLoop!.startUs)}
+        </p>
+      )}
+      {failed && <p className="verdict">{failed}</p>}
       {compared && (
         <p className="tool-hint">
           Comparing with B, {compared.name}: {count(compared.run.model.tickCount, 'tick')}.
         </p>
       )}
     </div>
+  );
+}
+
+// A divergence from the same core is a bug; from any other, information.
+function CheckIcon({ result }: { result: NonNullable<OpenLoopStatus['check']> }) {
+  const [className, glyph] =
+    result.verdict.kind === 'match' ? ['icon good', '✓'] : divergenceOf(result) && result.expectation === 'same core' ? ['icon critical', '✗'] : ['icon', 'ℹ'];
+  return (
+    <span className={className} aria-hidden="true">
+      {glyph}
+    </span>
   );
 }
 
@@ -221,6 +297,18 @@ export function logFindings(report: LogReport): string[] {
   add(report.tickRepeats, `${count(report.tickRepeats, 'tick frame')} repeating a tick or going back, skipped`);
   add(report.orphanOutputs, `${count(report.orphanOutputs, 'output')} without their tick's input`);
   add(report.heldDropped, `${count(report.heldDropped, 'frame')} held too long for a header, dropped`);
+  const { contract } = report;
+  const listed = (fields: readonly string[], text: string) => {
+    if (fields.length > 0) found.push(`${text}: ${fields.join(', ')}`);
+  };
+  listed(contract.missingFields, 'fields this page reads that the log lacks');
+  listed(contract.unknownFields, 'fields the log adds, which this page does not read');
+  listed(contract.changedFields, 'fields of another kind in the log, not read');
+  for (const [name, n] of Object.entries(contract.unreadMessages)) {
+    found.push(`${count(n, 'frame')} of ${name.replace(/^MESSAGE_TYPE_/, '')}, which this page reads otherwise, skipped`);
+  }
+  const unknown = Object.entries({ ...contract.unknownValues, ...contract.unknownBits });
+  if (unknown.length > 0) found.push(`values this page does not know, left out: ${unknown.map(([name, n]) => `${name} ${n}`).join(', ')}`);
   if (report.refusal) found.push(`refused: ${report.refusal}`);
   return found;
 }

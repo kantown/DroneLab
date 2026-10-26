@@ -1,6 +1,6 @@
 import { geodeticFromNed, nedFromGeodetic, type Geodetic, type Vec3 } from '@dronelab/physics';
 import { quadRunToLog, type QuadEventAt, type QuadLogInput, type QuadSample } from '@dronelab/scenarios';
-import { readLog, type RunColumns } from '@dronelab/telemetry';
+import { readLog, type LogModel, type ReplayResult } from '@dronelab/telemetry';
 
 import { recordingFileHash, type ImportedFile, type ImportedLog } from './logFile';
 import { logRunOf, type LogRun } from './logRun';
@@ -17,7 +17,7 @@ export interface RunB {
   samples: readonly QuadSample[];
 }
 
-function read(bytes: Uint8Array): Omit<ImportedLog, 'fileName'> {
+export function readRunLog(bytes: Uint8Array): Omit<ImportedLog, 'fileName'> {
   const result = readLog(bytes);
   if (!result.ok) throw new Error(result.reason);
   return { model: result.model, report: result.report };
@@ -36,11 +36,16 @@ export function runBOf(file: ImportedFile, fileName: string): RunB {
   if (isAxisRecording(recording)) throw new Error('a single-axis recording has no quad run to compare');
   // The hash only names the log's session, which a comparison does not read.
   const bytes = quadRunToLog({ ...recording, fromRecording: true, recordingHash: recordingFileHash(recording) ?? 0 });
-  return runBOfLog({ fileName, ...read(bytes) });
+  return runBOfLog({ fileName, ...readRunLog(bytes) });
 }
 
-// A run the page flew, through the log Export log writes, so both sides are columns of a log.
-export const runColumns = (input: QuadLogInput): RunColumns => read(quadRunToLog(input)).model.columns;
+// A run the page flew, as the log Export log writes, so both sides of a comparison are logs.
+export const runLogModel = (input: QuadLogInput): LogModel => readRunLog(quadRunToLog(input)).model;
+
+// The replayed run, which has a log unless the replay was refused.
+export function runBOfReplay({ log, report }: ReplayResult, name: string): RunB | undefined {
+  return log && report && runBOfLog({ fileName: name, model: log, report });
+}
 
 // What B is drawn against: where A's ticks are on the page's time axis, from A's start, and what A's
 // positions are measured from.
