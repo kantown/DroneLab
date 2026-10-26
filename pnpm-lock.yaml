@@ -270,6 +270,9 @@ importers:
       '@dronelab/physics':
         specifier: workspace:*
         version: link:../physics
+      '@dronelab/protocol':
+        specifier: workspace:*
+        version: link:../protocol
       '@dronelab/sim-sensors':
         specifier: workspace:*
         version: link:../sim-sensors
