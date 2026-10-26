@@ -4,7 +4,9 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   createFlightCore,
   FLIGHT_FLAG_FAILSAFE,
+  FLIGHT_FLAG_NO_ALTITUDE,
   FLIGHT_FLAG_NO_HEADING,
+  FLIGHT_FLAG_NO_POSITION,
   FLIGHT_FLAG_UNALIGNED,
   FLIGHT_MISSION_CAPACITY,
   FLIGHT_MODE_ALTITUDE,
@@ -12,6 +14,7 @@ import {
   FLIGHT_MODE_MISSION,
   FLIGHT_MODE_POSITION,
   layoutTable,
+  SENSOR_FRESH_BARO,
   SENSOR_FRESH_GPS,
   SENSOR_FRESH_MAG,
   valuesTable,
@@ -24,6 +27,8 @@ import {
 } from '../src/index';
 
 const wasm = await readFile(new URL('../wasm/flight_core.wasm', import.meta.url));
+// The params leave the position estimate off, so outside its own test nothing makes one.
+const NO_ESTIMATE = FLIGHT_FLAG_NO_ALTITUDE | FLIGHT_FLAG_NO_POSITION;
 
 const G_MS2 = 9.80665;
 const DT = 0.002;
@@ -119,7 +124,7 @@ it('fails safe in a mode it does not fly, at the last collective whatever the th
   core.update(level(), { ...hover, throttle: 0.6 }, DT);
   for (const mode of [4, 0xffffffff]) {
     expect(core.update(level(), { ...hover, mode: mode as ControlTarget['mode'], throttle: 1 }, DT)).toMatchObject({
-      flags: FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING,
+      flags: FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE,
       motorFrontLeft: expect.closeTo(0.6, 6),
       collective: expect.closeTo(0.6, 6),
     });
@@ -131,14 +136,14 @@ it('flies altitude, position and mission, level at the hover throttle without an
   core.update(level(), hover, DT);
   for (const mode of [FLIGHT_MODE_ALTITUDE, FLIGHT_MODE_POSITION, FLIGHT_MODE_MISSION] as const) {
     expect(core.update(level(), { ...hover, mode, rollRad: 0.3, throttle: 1 }, DT)).toMatchObject({
-      flags: FLIGHT_FLAG_NO_HEADING,
+      flags: FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE,
       tiltTargetRollRad: 0,
       motorFrontLeft: expect.closeTo(0.45, 6),
       collective: expect.closeTo(0.45, 6),
     });
   }
   expect(core.update(level(), { ...hover, mode: FLIGHT_MODE_POSITION, latitudeBam: 2 ** 30 + 1 }, DT).flags).toBe(
-    FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING,
+    FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE,
   );
 });
 
@@ -152,15 +157,15 @@ it('flies a mission from the index it carries, which stays without a position to
   expect(core.loadMission(route, 0)).toBe(true);
   const mission: ControlTarget = { ...hover, mode: FLIGHT_MODE_MISSION, rollRad: Number.NaN, throttle: 1 };
   expect(core.update(level(), mission, DT)).toMatchObject({
-    flags: FLIGHT_FLAG_NO_HEADING,
+    flags: FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE,
     missionIndex: 0,
     collective: expect.closeTo(0.45, 6),
   });
   expect(core.loadMission(route, 1)).toBe(true);
-  expect(core.update(level(), mission, DT)).toMatchObject({ flags: FLIGHT_FLAG_NO_HEADING, missionIndex: 1 });
+  expect(core.update(level(), mission, DT)).toMatchObject({ flags: FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE, missionIndex: 1 });
 });
 
-it('ignores a fresh barometer and GPS, a field that is not finite, and the fields angle mode does not read', () => {
+it('with the position estimate off, ignores a fresh barometer and GPS, a field that is not finite, and the fields angle mode does not read', () => {
   const plain = core.update(level(), hover, DT);
   core.reset();
   const frame: SensorFrame = {
@@ -174,16 +179,37 @@ it('ignores a fresh barometer and GPS, a field that is not finite, and the field
   expect(core.update(frame, target, DT)).toEqual(plain);
 });
 
+it('makes a position estimate from fresh pressures and fixes, which the flags and the output follow', () => {
+  core.setParams({ ...params, position: { horizontalTauS: 2.5, verticalTauS: 5, gpsTimeoutS: 0.101, baroTimeoutS: 0.041, accelerationCutoffHz: 2 } });
+  const home = { latitudeBam: 2 ** 29, longitudeBam: -123456789, velocityMS: ZERO };
+  const frame = (fresh: number, gps = home): SensorFrame => ({ ...level(), pressurePa: 98000, gps, fresh });
+  expect(core.update(frame(0), hover, DT).flags).toBe(FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE);
+  expect(core.update(frame(SENSOR_FRESH_BARO), hover, DT).flags).toBe(FLIGHT_FLAG_NO_HEADING | FLIGHT_FLAG_NO_POSITION);
+  expect(core.update(frame(SENSOR_FRESH_BARO | SENSOR_FRESH_GPS), hover, DT)).toMatchObject({
+    flags: FLIGHT_FLAG_NO_HEADING,
+    homeLatitudeBam: home.latitudeBam,
+    homeLongitudeBam: home.longitudeBam,
+  });
+  const north = { ...home, latitudeBam: home.latitudeBam + 1100 };
+  let out = core.update(frame(SENSOR_FRESH_GPS, north), hover, DT);
+  for (let i = 1; i < 50; i++) out = core.update(frame(i % 10 === 0 ? SENSOR_FRESH_BARO : 0), hover, DT);
+  expect(out.flags).toBe(FLIGHT_FLAG_NO_HEADING);
+  expect(out.positionM.x).toBeGreaterThan(0.1);
+  expect(out.velocityMS.x).toBeGreaterThan(0.3);
+  expect(core.update(frame(0), hover, DT).flags).toBe(FLIGHT_FLAG_NO_HEADING);
+  expect(core.update(frame(0), hover, DT).flags).toBe(FLIGHT_FLAG_NO_HEADING | FLIGHT_FLAG_NO_POSITION);
+});
+
 it('takes its heading from a fresh field and coasts without one for the magnetometer timeout', () => {
   core.setParams({ ...params, attitude: { ...params.attitude, magKp: 1, magMinHorizontalUt: 5, magTimeoutS: 9.5 * DT } });
   // Level, the field pointing right: north is to the right, so the quad faces west.
   const field = (fresh: number): SensorFrame => ({ ...level(), magUt: { x: 0, y: 20, z: 45 }, fresh });
-  expect(core.update(field(SENSOR_FRESH_GPS), hover, DT).flags).toBe(FLIGHT_FLAG_NO_HEADING);
+  expect(core.update(field(SENSOR_FRESH_GPS), hover, DT).flags).toBe(FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE);
   const out = core.update(field(SENSOR_FRESH_MAG), hover, DT);
-  expect(out.flags).toBe(0);
+  expect(out.flags).toBe(NO_ESTIMATE);
   expect(2 * Math.atan2(out.attitude.z, out.attitude.w)).toBeCloseTo(-Math.PI / 2, 5);
-  for (let i = 0; i < 9; i++) expect(core.update(field(0), hover, DT).flags).toBe(0);
-  expect(core.update(field(0), hover, DT).flags).toBe(FLIGHT_FLAG_NO_HEADING);
+  for (let i = 0; i < 9; i++) expect(core.update(field(0), hover, DT).flags).toBe(NO_ESTIMATE);
+  expect(core.update(field(0), hover, DT).flags).toBe(FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE);
 });
 
 describe('loadMission', () => {
@@ -285,7 +311,7 @@ it('runs all four motors at the throttle level and still', () => {
     motorFrontRight: expect.closeTo(0.6, 6),
     motorRearRight: expect.closeTo(0.6, 6),
     motorRearLeft: expect.closeTo(0.6, 6),
-    flags: FLIGHT_FLAG_NO_HEADING,
+    flags: FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE,
   });
 });
 
@@ -334,9 +360,9 @@ it('filters the derivative D acts on at dCutoffHz', () => {
 
 it('outputs the estimated attitude and keeps the motors off until the alignment window is full', () => {
   core.setParams({ ...params, attitude: { ...params.attitude, alignSamples: 2 } });
-  expect(core.update(rolled(0.3), hover, DT)).toMatchObject({ motorFrontLeft: 0, flags: FLIGHT_FLAG_UNALIGNED | FLIGHT_FLAG_NO_HEADING });
+  expect(core.update(rolled(0.3), hover, DT)).toMatchObject({ motorFrontLeft: 0, flags: FLIGHT_FLAG_UNALIGNED | FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE });
   const aligned = core.update(rolled(0.3), hover, DT);
-  expect(aligned.flags).toBe(FLIGHT_FLAG_NO_HEADING);
+  expect(aligned.flags).toBe(FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE);
   expect(aligned.attitude).toEqual({ w: expect.closeTo(Math.cos(0.15), 6), x: expect.closeTo(Math.sin(0.15), 6), y: 0, z: 0 });
 });
 
@@ -344,7 +370,7 @@ it('starts reset, reporting the identity attitude before it aligns', async () =>
   const unaligned = { ...params.attitude, alignSamples: 2 };
   const fresh = await createFlightCore(wasm);
   fresh.setParams({ ...params, attitude: unaligned });
-  expect(fresh.update(level(), hover, DT)).toMatchObject({ flags: FLIGHT_FLAG_UNALIGNED | FLIGHT_FLAG_NO_HEADING, attitude: { w: 1, x: 0, y: 0, z: 0 } });
+  expect(fresh.update(level(), hover, DT)).toMatchObject({ flags: FLIGHT_FLAG_UNALIGNED | FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE, attitude: { w: 1, x: 0, y: 0, z: 0 } });
 });
 
 it('outputs the gyro bias it seeds from a still window', () => {
@@ -355,11 +381,11 @@ it('outputs the gyro bias it seeds from a still window', () => {
 it('fails safe on a non-finite target at the target throttle, and stops at zero throttle', () => {
   core.update(level(), hover, DT);
   expect(core.update(level(), { ...hover, pitchRad: Number.NaN, throttle: 0.4 }, DT)).toMatchObject({
-    flags: FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING,
+    flags: FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE,
     motorRearLeft: expect.closeTo(0.4, 6),
   });
   expect(core.update(level(), { ...hover, rollRad: 0.5, throttle: 0 }, DT)).toMatchObject({
-    flags: FLIGHT_FLAG_NO_HEADING,
+    flags: FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE,
     motorFrontLeft: 0,
     motorFrontRight: 0,
     motorRearRight: 0,
@@ -380,7 +406,7 @@ it('reset clears the integrators and the alignment; setParams keeps them', () =>
 
   core.reset();
   core.setParams({ ...params, rollRate: { ...noGains, ki: 1 }, attitude: { ...params.attitude, alignSamples: 2 } });
-  expect(core.update(level(), hover, DT).flags).toBe(FLIGHT_FLAG_UNALIGNED | FLIGHT_FLAG_NO_HEADING);
+  expect(core.update(level(), hover, DT).flags).toBe(FLIGHT_FLAG_UNALIGNED | FLIGHT_FLAG_NO_HEADING | NO_ESTIMATE);
   expect(core.update(level(), hover, DT).rollRatePid.i).toBe(0);
 });
 

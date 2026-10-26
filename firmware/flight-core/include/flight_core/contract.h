@@ -14,10 +14,10 @@
 /* The attitude has no heading from the magnetometer: unaligned, the magnetometer off, no usable field since alignment, or none for the magnetometer timeout. The heading coasts on the gyro, and navigation holds level with a yaw rate of 0. */
 #define FLIGHT_FLAG_NO_HEADING (1u << 2)
 
-/* No barometer reference yet, or no fresh pressure for the barometer timeout: the vertical estimate coasts. This core does not set it yet. */
+/* No vertical estimate to fly on: the barometer side off, no reference yet, or no good fresh pressure for the barometer timeout, while the vertical estimate coasts. */
 #define FLIGHT_FLAG_NO_ALTITUDE (1u << 3)
 
-/* No home yet, or no fresh GPS fix for the GPS timeout: the horizontal estimate coasts. This core does not set it yet. */
+/* No horizontal estimate to fly on: the GPS side off, no home yet, or no good fresh fix for the GPS timeout, while the horizontal estimate coasts. */
 #define FLIGHT_FLAG_NO_POSITION (1u << 4)
 
 /* The magnetometer field was read this tick. */
@@ -29,7 +29,7 @@
 /* The GPS fix was taken this tick. */
 #define SENSOR_FRESH_GPS (1u << 2)
 
-/* What the target asks of the core. One it does not know fails safe. Without an altitude estimate, which this core does not make yet, ALTITUDE, POSITION and MISSION fly level at the hover throttle. */
+/* What the target asks of the core. One it does not know fails safe. Without an altitude estimate, ALTITUDE, POSITION and MISSION fly level at the hover throttle. */
 typedef uint32_t FlightMode;
 /* Roll, pitch, yaw rate and throttle as the collective. */
 #define FLIGHT_MODE_ANGLE 0u
@@ -66,7 +66,7 @@ typedef struct {
     Vec3 velocity_m_s;
 } GpsFix;
 
-/* One tick's sensor reads, body FRD. The IMU is read every tick; the others count only when their fresh bit is set, and are ignored otherwise, whatever they hold. This core reads only the magnetometer so far. */
+/* One tick's sensor reads, body FRD. The IMU is read every tick; the others count only when their fresh bit is set, and are ignored otherwise, whatever they hold. */
 typedef struct {
     Vec3 gyro_rad_s;
     /* Specific force: (0, 0, -g) level and at rest. */
@@ -113,21 +113,21 @@ typedef struct {
     Vec3 mag_offset_ut;
     /* Without a usable fresh field this long, the heading coasts on the gyro and FLIGHT_FLAG_NO_HEADING is set; it runs from the alignment window's last field too. Not positive and finite turns the magnetometer off: no heading from it at all, as in M3. */
     float mag_timeout_s;
-    /* Accelerometer correction gain while the GPS acceleration is compensated, which takes a heading too, 1/s; at or below 0 the compensation is off. This core has no GPS acceleration yet, so it runs on kp. */
+    /* Accelerometer correction gain while the GPS acceleration is compensated, which takes a heading too, 1/s; at or below 0 the compensation is off. Without the GPS acceleration, it runs on kp. */
     float compensated_kp;
 } EstimatorParams;
 
-/* Third-order complementary filter per world axis: gains 3/tau, 3/tau^2 and 1/tau^3 put its error poles at -1/tau. */
+/* Third-order complementary filter per world axis, driven by the accelerometer rotated into world NED: gains 3/tau, 3/tau^2 and 1/tau^3 put its error poles at -1/tau. It starts at alignment. A side whose tau or timeout is not positive and finite is off and sets nothing; turning it off withdraws its validity, and on again its next reading resets it. A tau under 2 dt is taken as 2 dt, where the filter is still stable. */
 typedef struct {
-    /* North and east, corrected by GPS. */
+    /* North and east, corrected by GPS, from home: the first good fix after alignment. */
     float horizontal_tau_s;
-    /* Down, corrected by the barometer. */
+    /* Down, corrected by the barometer's ISA altitude above the reference: the alignment window's mean good pressure, or the first good pressure after it. */
     float vertical_tau_s;
-    /* Without a fresh fix this long, the horizontal estimate coasts. */
+    /* Without a good fresh fix this long, the horizontal estimate coasts and the GPS acceleration is dropped; the next fix resets north and east, and their velocity, to itself. A fix with a velocity that is not finite or a latitude out of range is ignored. */
     float gps_timeout_s;
-    /* Without a fresh pressure this long, the vertical estimate coasts. */
+    /* Without a good fresh pressure this long, the vertical estimate coasts; the next resets the altitude to itself, keeping the vertical velocity. A pressure that is not positive and finite is ignored. It runs from the alignment window's last pressure too. */
     float baro_timeout_s;
-    /* First-order low-pass on the GPS velocity's change, the acceleration the attitude estimator compensates. */
+    /* First-order low-pass on the GPS velocity's change between fixes over their interval, the acceleration the attitude estimator compensates; not positive leaves it unfiltered. The first change after the GPS timeout is taken as it is. */
     float acceleration_cutoff_hz;
 } PositionParams;
 
@@ -225,7 +225,7 @@ typedef struct {
     /* Identity until aligned. */
     Quat attitude;
     Vec3 gyro_bias_rad_s;
-    /* Estimate, world NED from home; zero until home. */
+    /* Estimate, world NED from home: north and east zero until home, down until the barometer reference. */
     Vec3 position_m;
     /* Estimate, world NED. */
     Vec3 velocity_m_s;
