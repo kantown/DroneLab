@@ -32,6 +32,11 @@ interface Exports {
   fc_layout_len(): number;
   fc_values(): number;
   fc_values_len(): number;
+  fc_messages(): number;
+  fc_messages_len(): number;
+  fc_schema(): number;
+  fc_schema_len(): number;
+  fc_contract_hash(): number;
   fc_sensors(): number;
   fc_params(): number;
   fc_target(): number;
@@ -59,6 +64,11 @@ export interface FlightCore {
   nedFromHome(home: Pick<Waypoint, 'latitudeBam' | 'longitudeBam'>, point: Waypoint): Vec3 | null;
   layout(): number[];
   values(): number[];
+  // Type, payload size, item size, most items and reserved for each message, in table order.
+  messages(): number[];
+  // The contract description's bytes as the core holds them, and their hash.
+  schema(): Uint8Array;
+  contractHash(): number;
 }
 
 export async function createFlightCore(wasm: ArrayBuffer | ArrayBufferView): Promise<FlightCore> {
@@ -128,6 +138,18 @@ export async function createFlightCore(wasm: ArrayBuffer | ArrayBufferView): Pro
 
     values() {
       return table(ex.fc_values(), ex.fc_values_len());
+    },
+
+    messages() {
+      return table(ex.fc_messages(), ex.fc_messages_len());
+    },
+
+    schema() {
+      return new Uint8Array(ex.memory.buffer, ex.fc_schema(), ex.fc_schema_len()).slice();
+    },
+
+    contractHash() {
+      return ex.fc_contract_hash() >>> 0;
     },
   };
 }
