@@ -1,0 +1,96 @@
+import { CONTRACT_MESSAGE_TABLE, decodeMessage, type LogStart, type Message } from '@dronelab/protocol';
+
+import { LogStream, type LogReport, type StreamFrame } from './log/stream';
+import type { ByteSource } from './transport';
+
+export interface LinkFrame {
+  sequence: number;
+  // Unwrapped.
+  timeUs: number;
+}
+
+export interface LinkListener {
+  onMessage?(message: Message, frame: LinkFrame): void;
+  // Counted and passed up undecoded: M5 decodes no reserved type, and forwards none.
+  onReserved?(type: number, name: string, frame: LinkFrame): void;
+  // Everything after timeUs is void.
+  onDiscontinuity?(timeUs: number): void;
+  // A LOG_START of another session: what came before belongs to another run.
+  onRestart?(header: LogStart): void;
+  onEnd?(): void;
+}
+
+export interface LinkOptions {
+  // The header readLog found, as playback from a file has it. Without one the link waits for a
+  // header copy, holding what it cannot decode yet.
+  header?: LogStart;
+  // Whether the bytes start at a log's start, where its first frame is sequence 0. By default when
+  // given a header.
+  fileStart?: boolean;
+  // How long a frame waits for a header copy.
+  holdUs?: number;
+}
+
+// The protocol over any byte source, which it never learns the kind of (CLAUDE.md MUST 7).
+export class Link {
+  private readonly stream: LogStream;
+  private readonly listeners = new Set<LinkListener>();
+  private readonly stopListening: () => void;
+
+  constructor(source: ByteSource, options: LinkOptions = {}) {
+    this.stream = new LogStream({
+      header: options.header,
+      start: (options.fileStart ?? options.header !== undefined) ? 'file' : 'baseline',
+      holdUs: options.holdUs,
+      onFrame: (frame) => this.deliver(frame),
+      onRestart: (header) => this.each((listener) => listener.onRestart?.(header)),
+    });
+    this.stopListening = source.listen({
+      onBytes: (bytes) => this.stream.push(bytes),
+      onDiscontinuity: (timeUs) => {
+        this.stream.reset(timeUs);
+        this.each((listener) => listener.onDiscontinuity?.(timeUs));
+      },
+      onEnd: () => {
+        this.stream.finish();
+        this.each((listener) => listener.onEnd?.());
+      },
+    });
+  }
+
+  // Since the start, or the last discontinuity.
+  get report(): LogReport {
+    return this.stream.report;
+  }
+
+  get header(): LogStart | undefined {
+    return this.stream.start;
+  }
+
+  listen(listener: LinkListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  close(): void {
+    this.stopListening();
+  }
+
+  private deliver(frame: StreamFrame) {
+    if (frame.status !== 'accepted' && frame.status !== 'reserved') return;
+    const at = { sequence: frame.sequence, timeUs: frame.timeUs! };
+    if (frame.status === 'reserved') {
+      const name = CONTRACT_MESSAGE_TABLE.get(frame.type)!.name;
+      this.each((listener) => listener.onReserved?.(frame.type, name, at));
+      return;
+    }
+    const message = decodeMessage(frame.type, frame.payload);
+    this.each((listener) => listener.onMessage?.(message, at));
+  }
+
+  private each(call: (listener: LinkListener) => void) {
+    for (const listener of [...this.listeners]) if (this.listeners.has(listener)) call(listener);
+  }
+}

@@ -1,0 +1,401 @@
+import { fromBinaryAngle } from '@dronelab/physics';
+import {
+  FRAME_CRC_SIZE,
+  FRAME_HEADER_SIZE,
+  FrameParser,
+  LOG_FLAG_ORIGIN,
+  MESSAGE_TYPE_ARM,
+  MESSAGE_TYPE_CONTROL_TARGET,
+  MESSAGE_TYPE_DISARM,
+  MESSAGE_TYPE_FLIGHT_OUTPUT,
+  MESSAGE_TYPE_MARKER,
+  MESSAGE_TYPE_MISSION_LOAD,
+  MESSAGE_TYPE_PARAMS,
+  MESSAGE_TYPE_RESET,
+  MESSAGE_TYPE_SENSOR_FRAME,
+  MESSAGE_TYPE_SIM_TRUTH,
+  decodeMessage,
+  readControlTarget,
+  readFlightParams,
+  readMarker,
+  readSimTruth,
+  readTickInput,
+  readTickOutput,
+  type ControlTarget,
+  type FlightOutput,
+  type FlightParams,
+  type LogStart,
+  type MarkerKind,
+  type SensorFrame,
+  type SimTruth,
+  type Vec3,
+  type Waypoint,
+} from '@dronelab/protocol';
+
+import type { Column, RunColumns } from '../compare';
+import type { TimedChunk } from '../transport';
+import { OWN_DESCRIPTION, leaves, readLeaf, type Leaf } from './description';
+import { LogStream, decodeLogStart, headerRefusal, isLogStart, type FrameStatus, type LogReport, type StreamFrame } from './stream';
+
+// What a log holds for one tick. Every field but the tick and its time may be missing, and the views
+// treat a missing field as they treat missing truth.
+export interface TickView {
+  tick: number;
+  // Unwrapped, of the tick's first frame.
+  timeUs: number;
+  // The dt the core was given.
+  dtS?: number;
+  sensors?: SensorFrame;
+  // The one in effect for the tick's update.
+  target?: ControlTarget;
+  output?: FlightOutput;
+  truth?: SimTruth;
+}
+
+export interface FrameEntry {
+  // Bytes into the log.
+  offset: number;
+  size: number;
+  type: number;
+  sequence: number;
+  timestampUs: number;
+  status: FrameStatus;
+  // Accepted and reserved frames only.
+  timeUs?: number;
+  lostBefore: number;
+  tick?: number;
+}
+
+// A call the core got between updates; `tick` is the update it comes before.
+export interface Change<T> {
+  tick: number;
+  frame: number;
+  timeUs: number;
+  value: T;
+}
+
+export interface Mission {
+  current: number;
+  waypoints: Waypoint[];
+}
+
+export interface LogMarker {
+  // A logged MARKER's; ARM and DISARM carry none.
+  tick?: number;
+  timeUs: number;
+  kind: MarkerKind | 'arm' | 'disarm';
+  // Body FRD; a kick's.
+  deltaBodyRateRadS?: Vec3;
+}
+
+const NONE = -1;
+
+const view = (bytes: Uint8Array) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+const INPUT_LEAVES = leaves(OWN_DESCRIPTION, 'TickInput').filter((leaf) => leaf.path !== 'tick');
+const TARGET_LEAVES = leaves(OWN_DESCRIPTION, 'ControlTarget', 'target.');
+const OUTPUT_LEAVES = leaves(OWN_DESCRIPTION, 'TickOutput').filter((leaf) => leaf.path !== 'tick');
+const TRUTH_LEAVES = leaves(OWN_DESCRIPTION, 'SimTruth', 'truth.').filter((leaf) => leaf.path !== 'truth.tick');
+
+interface Pending {
+  list: Change<unknown>[];
+  change: Change<unknown>;
+}
+
+// The frame index and the ticks, struct of arrays: a 300 s log has 450 000 frames.
+class Builder {
+  readonly frames = {
+    offset: [] as number[],
+    size: [] as number[],
+    type: [] as number[],
+    sequence: [] as number[],
+    timestampUs: [] as number[],
+    status: [] as FrameStatus[],
+    timeUs: [] as number[],
+    lostBefore: [] as number[],
+    tick: [] as number[],
+  };
+  readonly ticks = { tick: [] as number[], timeUs: [] as number[], input: [] as number[], output: [] as number[], truth: [] as number[], target: [] as number[] };
+  readonly params: Change<FlightParams>[] = [];
+  readonly targets: Change<ControlTarget>[] = [];
+  readonly missions: Change<Mission>[] = [];
+  readonly resets: Change<undefined>[] = [];
+  readonly markers: LogMarker[] = [];
+  private pending: Pending[] = [];
+  private target = NONE;
+  private lastInputTick: number | undefined;
+
+  add(f: StreamFrame): void {
+    const frames = this.frames;
+    const index = frames.offset.length;
+    frames.offset.push(f.offset);
+    frames.size.push(f.size);
+    frames.type.push(f.type);
+    frames.sequence.push(f.sequence);
+    frames.timestampUs.push(f.timestampUs);
+    frames.status.push(f.status);
+    frames.timeUs.push(f.timeUs ?? NONE);
+    frames.lostBefore.push(f.lostBefore);
+    frames.tick.push(f.tick ?? NONE);
+    const timeUs = f.timeUs ?? NONE;
+    if (f.status === 'reserved') {
+      if (f.type === MESSAGE_TYPE_ARM || f.type === MESSAGE_TYPE_DISARM) this.markers.push({ timeUs, kind: f.type === MESSAGE_TYPE_ARM ? 'arm' : 'disarm' });
+      return;
+    }
+    if (f.status !== 'accepted') return;
+    const payload = view(f.payload);
+    switch (f.type) {
+      case MESSAGE_TYPE_PARAMS:
+        return this.change(this.params, index, timeUs, readFlightParams(payload, 0));
+      case MESSAGE_TYPE_RESET:
+        return this.change(this.resets, index, timeUs, undefined);
+      case MESSAGE_TYPE_MISSION_LOAD: {
+        const message = decodeMessage(f.type, f.payload) as { payload: { current: number }; items: Waypoint[] };
+        return this.change(this.missions, index, timeUs, { current: message.payload.current, waypoints: message.items });
+      }
+      case MESSAGE_TYPE_CONTROL_TARGET:
+        this.target = index;
+        return this.change(this.targets, index, timeUs, readControlTarget(payload, 0));
+      case MESSAGE_TYPE_MARKER: {
+        const marker = readMarker(payload, 0);
+        this.markers.push({ tick: marker.tick, timeUs, kind: marker.kind, deltaBodyRateRadS: marker.deltaBodyRateRadS });
+        return;
+      }
+      case MESSAGE_TYPE_SENSOR_FRAME:
+        this.entry(f.tick!, 'input', index, timeUs);
+        this.lastInputTick = f.tick!;
+        for (const { list, change } of this.pending) list.push({ ...change, tick: f.tick! });
+        this.pending = [];
+        return;
+      case MESSAGE_TYPE_FLIGHT_OUTPUT:
+        return this.entry(f.tick!, 'output', index, timeUs);
+      case MESSAGE_TYPE_SIM_TRUTH:
+        return this.entry(f.tick!, 'truth', index, timeUs);
+    }
+  }
+
+  // Changes after the last update come before the one that would follow it.
+  finish(): void {
+    const tick = this.lastInputTick === undefined ? 0 : this.lastInputTick + 1;
+    for (const { list, change } of this.pending) list.push({ ...change, tick });
+  }
+
+  private change<T>(list: Change<T>[], frame: number, timeUs: number, value: T) {
+    this.pending.push({ list: list as Change<unknown>[], change: { tick: NONE, frame, timeUs, value } });
+  }
+
+  // The stream checked the ticks: a tick frame names the last tick or a later one.
+  private entry(tick: number, slot: 'input' | 'output' | 'truth', frame: number, timeUs: number) {
+    const ticks = this.ticks;
+    const last = ticks.tick.length - 1;
+    if (ticks.tick[last] === tick) {
+      ticks[slot][last] = frame;
+      return;
+    }
+    ticks.tick.push(tick);
+    ticks.timeUs.push(timeUs);
+    ticks.input.push(slot === 'input' ? frame : NONE);
+    ticks.output.push(slot === 'output' ? frame : NONE);
+    ticks.truth.push(slot === 'truth' ? frame : NONE);
+    ticks.target.push(this.target);
+  }
+}
+
+export class LogModel {
+  readonly params: readonly Change<FlightParams>[];
+  readonly targets: readonly Change<ControlTarget>[];
+  readonly missions: readonly Change<Mission>[];
+  readonly resets: readonly Change<undefined>[];
+  readonly markers: readonly LogMarker[];
+  private readonly frames: Builder['frames'];
+  private readonly ticks: Builder['ticks'];
+  private readonly data: DataView;
+  private columnCache: RunColumns | undefined;
+
+  constructor(
+    // The first segment's bytes.
+    readonly bytes: Uint8Array,
+    // The first intact LOG_START.
+    readonly start: LogStart,
+    // The contract description the header carries, when a complete one came.
+    readonly description: string | undefined,
+    built: Builder,
+  ) {
+    ({ frames: this.frames, ticks: this.ticks, params: this.params, targets: this.targets, missions: this.missions, resets: this.resets, markers: this.markers } = built);
+    this.data = view(bytes);
+  }
+
+  get frameCount(): number {
+    return this.frames.offset.length;
+  }
+
+  frame(index: number): FrameEntry {
+    const f = this.frames;
+    if (!(index >= 0 && index < this.frameCount)) throw new RangeError(`frame ${index} is not in [0, ${this.frameCount})`);
+    const entry: FrameEntry = {
+      offset: f.offset[index]!,
+      size: f.size[index]!,
+      type: f.type[index]!,
+      sequence: f.sequence[index]!,
+      timestampUs: f.timestampUs[index]!,
+      status: f.status[index]!,
+      lostBefore: f.lostBefore[index]!,
+    };
+    if (f.timeUs[index] !== NONE) entry.timeUs = f.timeUs[index];
+    if (f.tick[index] !== NONE) entry.tick = f.tick[index];
+    return entry;
+  }
+
+  get tickCount(): number {
+    return this.ticks.tick.length;
+  }
+
+  // The index of a tick's view, or -1 when the log has none for it.
+  indexOfTick(tick: number): number {
+    const ticks = this.ticks.tick;
+    let lo = 0;
+    let hi = ticks.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (ticks[mid]! < tick) lo = mid + 1;
+      else hi = mid;
+    }
+    return ticks[lo] === tick ? lo : -1;
+  }
+
+  // Decoded on each call.
+  tick(index: number): TickView {
+    const t = this.ticks;
+    if (!(index >= 0 && index < this.tickCount)) throw new RangeError(`tick view ${index} is not in [0, ${this.tickCount})`);
+    const tick: TickView = { tick: t.tick[index]!, timeUs: t.timeUs[index]! };
+    const input = this.payloadAt(t.input[index]!);
+    if (input !== undefined) {
+      const { dtS, sensors } = readTickInput(this.data, input);
+      Object.assign(tick, { dtS, sensors });
+    }
+    const target = this.payloadAt(t.target[index]!);
+    if (target !== undefined) tick.target = readControlTarget(this.data, target);
+    const output = this.payloadAt(t.output[index]!);
+    if (output !== undefined) tick.output = readTickOutput(this.data, output).output;
+    const truth = this.payloadAt(t.truth[index]!);
+    if (truth !== undefined) tick.truth = readSimTruth(this.data, truth);
+    return tick;
+  }
+
+  // The columns a comparison reads, by schema field path: `dt_s`, `sensors.*`, `target.*`,
+  // `output.*` and `truth.*`.
+  get columns(): RunColumns {
+    if (!this.columnCache) {
+      const t = this.ticks;
+      const columns = new Map<string, Column>();
+      for (const [slot, list] of [
+        [t.input, INPUT_LEAVES],
+        [t.target, TARGET_LEAVES],
+        [t.output, OUTPUT_LEAVES],
+        [t.truth, TRUTH_LEAVES],
+      ] as const) {
+        if (slot.every((frame) => frame === NONE)) continue;
+        for (const leaf of list) columns.set(leaf.path, this.column(slot, leaf));
+      }
+      const s = this.start;
+      this.columnCache = {
+        controlDtS: s.controlDtS,
+        ticks: Float64Array.from(t.tick),
+        timeS: Float64Array.from(t.timeUs, (us) => us / 1e6),
+        columns,
+        ...(s.flags & LOG_FLAG_ORIGIN
+          ? { origin: { latitudeRad: fromBinaryAngle(s.originLatitudeBam), longitudeRad: fromBinaryAngle(s.originLongitudeBam), altitudeM: s.originAltitudeM } }
+          : {}),
+      };
+    }
+    return this.columnCache;
+  }
+
+  // One chunk a frame, the bytes before it included, at the frame's time; a last one holds the bytes
+  // after the last frame. Times never decrease: a frame without an accepted time of its own takes the
+  // one before.
+  chunks(): TimedChunk[] {
+    const f = this.frames;
+    const chunks: TimedChunk[] = [];
+    let from = 0;
+    let timeUs: number | undefined;
+    for (let i = 0; i < this.frameCount; i++) {
+      const own = f.timeUs[i] === NONE ? (timeUs ?? f.timestampUs[i]!) : f.timeUs[i]!;
+      timeUs = Math.max(timeUs ?? own, own);
+      const end = f.offset[i]! + f.size[i]!;
+      chunks.push({ timeUs, bytes: this.bytes.subarray(from, end) });
+      from = end;
+    }
+    if (from < this.bytes.length) chunks.push({ timeUs: timeUs ?? 0, bytes: this.bytes.subarray(from) });
+    return chunks;
+  }
+
+  private payloadAt(frame: number): number | undefined {
+    return frame === NONE ? undefined : this.frames.offset[frame]! + FRAME_HEADER_SIZE;
+  }
+
+  // Typed when every row has the value, so a 300 s log's f32 columns take 4 bytes a value.
+  private column(slot: readonly number[], leaf: Leaf): Column {
+    const full = slot.every((frame) => frame !== NONE);
+    const values: Float32Array | Float64Array | (number | undefined)[] = full ? (leaf.kind === 'f32' ? new Float32Array(slot.length) : new Float64Array(slot.length)) : new Array<number | undefined>(slot.length);
+    for (let row = 0; row < slot.length; row++) {
+      const at = this.payloadAt(slot[row]!);
+      if (at !== undefined) values[row] = readLeaf(this.data, at, leaf);
+    }
+    return leaf.flags ? { values, flags: leaf.flags } : { values };
+  }
+}
+
+export type ReadLogResult = { ok: true; model: LogModel; report: LogReport } | { ok: false; reason: string };
+
+interface Scan {
+  start: LogStart;
+  // Where the second segment starts, or the end.
+  segmentEnd: number;
+  segments: number;
+}
+
+// The first intact LOG_START wherever it is, and where each other session's LOG_START starts a
+// segment.
+function scan(bytes: Uint8Array): Scan | undefined {
+  const parser = new FrameParser();
+  parser.push(bytes);
+  parser.finish();
+  let position = 0;
+  let found: Scan | undefined;
+  let session = 0;
+  for (let result = parser.next(); result; result = parser.next()) {
+    if (result.kind !== 'frame') {
+      position += result.kind === 'fault' ? result.skipped : result.bytes;
+      continue;
+    }
+    const { frame } = result;
+    if (isLogStart(frame)) {
+      const start = decodeLogStart(frame.payload);
+      if (!found) found = { start, segmentEnd: bytes.length, segments: 1 };
+      else if (start.sessionId !== session) {
+        if (found.segments === 1) found.segmentEnd = position;
+        found.segments++;
+      }
+      session = start.sessionId;
+    }
+    position += FRAME_HEADER_SIZE + frame.payload.length + FRAME_CRC_SIZE;
+  }
+  return found;
+}
+
+// Reads the first segment of a log. The report counts the segments after it as restarts.
+export function readLog(bytes: Uint8Array): ReadLogResult {
+  const found = scan(bytes);
+  if (!found) return { ok: false, reason: 'not a log: no intact LOG_START in any header copy' };
+  const refusal = headerRefusal(found.start);
+  if (refusal) return { ok: false, reason: refusal };
+  const segment = bytes.subarray(0, found.segmentEnd);
+  const builder = new Builder();
+  const stream = new LogStream({ header: found.start, start: 'file', onFrame: (frame) => builder.add(frame) });
+  stream.push(segment);
+  stream.finish();
+  builder.finish();
+  stream.report.restarts = found.segments - 1;
+  return { ok: true, model: new LogModel(segment, found.start, stream.description, builder), report: stream.report };
+}
