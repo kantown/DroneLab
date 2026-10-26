@@ -186,6 +186,9 @@ it('shows Fail with the reasons for a scenario that does not settle', async () =
   expect(within(fail).getAllByRole('listitem')[0]?.textContent).toMatch(/^settled tilt error violated at t=2\.000 s/);
   expect(screen.queryByText('Pass')).toBeNull();
 
+  fireEvent.keyDown(fail, { key: 'Tab' });
+  fireEvent.keyDown(fail, { key: 'ArrowDown' });
+  expect(fail.open).toBe(true);
   fireEvent.keyDown(fail, { key: 'Escape' });
   expect(fail.open).toBe(false);
 });

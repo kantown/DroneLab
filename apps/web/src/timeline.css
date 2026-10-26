@@ -77,36 +77,3 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-
-.run-progress {
-  color: var(--text-secondary);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-
-/* On a phone the four buttons fit one row only as their icons, which keep their names for a screen
-   reader. */
-@media (max-width: 720px) {
-  .timeline-buttons {
-    flex-wrap: nowrap;
-    gap: 4px;
-  }
-
-  .timeline button {
-    justify-content: center;
-    width: 34px;
-    padding: 0;
-  }
-
-  .timeline-play {
-    min-width: 0;
-  }
-
-  .timeline select {
-    padding: 0 4px;
-  }
-
-  .timeline-time {
-    font-size: 12px;
-  }
-}

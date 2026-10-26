@@ -8,6 +8,7 @@
 }
 
 .app-bar-row {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   gap: 8px 20px;
@@ -35,6 +36,8 @@
   display: inline-flex;
   gap: 8px;
   align-items: center;
+  justify-content: center;
+  min-width: 10em;
   min-height: 34px;
   margin: 0;
   padding: 0 14px;
@@ -46,14 +49,21 @@
   white-space: nowrap;
 }
 
+.verdict-chip.run-progress {
+  color: var(--text-secondary);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
 details.verdict-chip {
-  position: relative;
   padding: 0;
 }
 
 .verdict-fail summary {
   display: flex;
+  flex: 1;
   gap: 8px;
+  justify-content: center;
   align-items: center;
   min-height: 32px;
   padding: 0 14px;
@@ -86,12 +96,14 @@ details.verdict-chip {
   outline-offset: 2px;
 }
 
+/* Hung from the bar rather than the chip, which a wrapped bar can put anywhere, so that it stays on
+   the screen. */
 .verdict-reasons {
   position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
+  top: calc(100% + 6px);
+  right: 16px;
   width: max-content;
-  max-width: min(480px, calc(100vw - 32px));
+  max-width: min(480px, calc(100% - 32px));
   margin: 0;
   padding: 12px 16px 12px 32px;
   border: 1px solid var(--border);
@@ -245,7 +257,47 @@ details.verdict-chip {
 @media (min-width: 1001px) and (min-height: 760px) {
   .views {
     position: sticky;
-    top: 73px;
+    top: calc(var(--bar-height) + 16px);
+  }
+}
+
+/* The bar keeps to one row down to 1001 px whatever the chip and the time say, giving up its labels as
+   it narrows; below that the timeline takes a row of its own. */
+@media (max-width: 1339px) {
+  .bar-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* The buttons down to their icons, which keep their names for a screen reader. */
+@media (min-width: 1001px) and (max-width: 1229px), (max-width: 720px) {
+  .app-bar .timeline-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .app-bar .timeline-buttons {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+
+  .app-bar .timeline button {
+    justify-content: center;
+    width: 34px;
+    padding: 0;
+  }
+
+  .app-bar .timeline-play {
+    min-width: 0;
   }
 }
 
@@ -253,9 +305,21 @@ details.verdict-chip {
   .workspace {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  .app-bar .verdict-chip {
+    order: 1;
+    margin-left: auto;
+  }
+
+  .app-bar .timeline {
+    order: 2;
+    flex-basis: 100%;
+    flex-wrap: nowrap;
+  }
 }
 
-/* A phone: two rows, the scenario and the verdict over the timeline, its buttons down to their icons. */
+/* A phone: the scenario and the verdict over the timeline, its time on two lines where one is too
+   long. */
 @media (max-width: 720px) {
   .app-bar-row {
     gap: 8px 10px;
@@ -278,7 +342,7 @@ details.verdict-chip {
   }
 
   .app-bar .verdict-chip {
-    order: 1;
+    min-width: 0;
     min-height: 32px;
     padding: 0 10px;
     font-size: 13px;
@@ -293,19 +357,25 @@ details.verdict-chip {
   }
 
   .app-bar .timeline {
-    order: 2;
-    flex-basis: 100%;
-    flex-wrap: nowrap;
-    gap: 8px;
+    gap: 6px;
   }
 
-  .bar-label,
-  .timeline-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
+  .app-bar .timeline button {
+    width: 32px;
+  }
+
+  .app-bar .timeline select {
+    padding: 0 2px;
+  }
+
+  .app-bar .timeline-time {
+    font-size: 12px;
+    line-height: 1.2;
+    text-align: right;
+    white-space: normal;
+  }
+
+  .app-bar .timeline-of {
     white-space: nowrap;
   }
 

@@ -43,6 +43,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
@@ -83,13 +84,22 @@ it('keeps the name, the scenario, the timeline, the time and the verdict in the 
     bar.getByRole('button', { name: 'Reset' }),
     bar.getByRole('button', { name: 'Run to end' }),
     bar.getByRole('combobox', { name: 'Speed' }),
-    bar.getByText(/^t = \d+\.\d{3} s \/ 10 s$/),
+    bar.getByText(/^t = \d+\.\d{3} s$/),
   ];
   expect(follows([...order(), bar.getByText('Paused at 0 %')])).toBe(true);
 
   fireEvent.click(button('Run to end'));
   expect(follows([...order(), bar.getByText('Pass')])).toBe(true);
   expect(screen.getAllByRole('group', { name: 'Timeline' })).toHaveLength(1);
+});
+
+it('hands the bar its height to the page, for the view that sticks under it', async () => {
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains('app-bar') ? 101 : 0;
+  });
+  render(<App scenario={quadRollRecovery} />);
+  await screen.findByRole('button', { name: 'Pause' });
+  expect(document.querySelector('main')!.style.getPropertyValue('--bar-height')).toBe('101px');
 });
 
 it('switches the views by their tabs, from the keyboard too, keeping the map and its tools while the 3D view shows', async () => {

@@ -15,7 +15,7 @@ import {
   type QuadWaypoint,
   type Tilt,
 } from '@dronelab/scenarios';
-import { lazy, Suspense, useEffect, useId, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
 
 import { AxisRunCharts, AxisRunSubtitle } from './AxisRunView';
 import { BUILT_IN, NO_EVENTS, SQUARE_MISSION, type Choice } from './builtIn';
@@ -139,6 +139,18 @@ function ScenarioPicker({ given, chosen, disabled, onChoose }: { given: Choice; 
 
 type View = 'map' | '3d';
 
+// The bar's height, which the view sticks under: the bar takes a second row on a narrow screen.
+function useHeight() {
+  const [height, setHeight] = useState(0);
+  const measure = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
+    const observer = new ResizeObserver(() => setHeight(el.offsetHeight));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return { height, measure };
+}
+
 // A built-in scenario given without a schedule plays its own.
 export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: givenSchedule }: { scenario?: QuadScenario; schedule?: readonly QuadEventAt[] }) {
   const [core, setCore] = useState<FlightCore | null>(null);
@@ -153,6 +165,7 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
   const [view, setView] = useState<View | null>(null);
   // Where the map puts its tools, among the other controls.
   const [mapTools, setMapTools] = useState<HTMLDivElement | null>(null);
+  const bar = useHeight();
   const givenChoice = useMemo(() => {
     const builtIn = BUILT_IN.find((choice) => choice.scenario === given);
     return builtIn && !givenSchedule ? builtIn : { scenario: given, schedule: givenSchedule ?? NO_EVENTS };
@@ -209,7 +222,7 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
 
   return (
     <>
-      <header className="app-bar">
+      <header ref={bar.measure} className="app-bar">
         <div className="app-bar-row">
           <h1>DroneLab</h1>
           {live && (
@@ -234,7 +247,7 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
           )}
         </div>
       </header>
-      <main className="dashboard">
+      <main className="dashboard" style={{ '--bar-height': `${bar.height}px` } as CSSProperties}>
         <header className="run-head">
           <h2>{capitalized(shown.name)}</h2>
           {viewed ? <AxisRunSubtitle recording={viewed} /> : <QuadSubtitle scenario={scenario} />}

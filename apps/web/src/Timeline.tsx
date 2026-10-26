@@ -77,7 +77,7 @@ export function Timeline({ controls, tick, done, controlDtS, durationS, disabled
         </select>
       </label>
       <span className="timeline-time">
-        t = {simTimeS(tick, controlDtS, durationS).toFixed(3)} s / {durationS} s
+        t = {simTimeS(tick, controlDtS, durationS).toFixed(3)} s <span className="timeline-of">/ {durationS} s</span>
       </span>
     </div>
   );
