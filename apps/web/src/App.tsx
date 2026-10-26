@@ -15,22 +15,26 @@ import {
   type QuadWaypoint,
   type Tilt,
 } from '@dronelab/scenarios';
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
+import { compareRuns } from '@dronelab/telemetry';
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
 
 import { AxisRunCharts, AxisRunSubtitle } from './AxisRunView';
 import { BUILT_IN, NO_EVENTS, SQUARE_MISSION, type Choice } from './builtIn';
 import { formatDeg } from './chart';
+import { placeB, runColumns, type RunA, type RunB } from './compareRun';
 import { ImuPanel, keepTunedImu } from './ImuPanel';
 import { KickControl } from './KickControl';
 import { logRunOf, type LogRun } from './logRun';
 import { LogRunView } from './LogRunView';
 import { keepMission } from './map';
-import { QuadCharts } from './QuadCharts';
+import { QuadCharts, type ChartCompare } from './QuadCharts';
 import { isAxisRecording } from './recordingFile';
 import { RecordingPanel } from './RecordingPanel';
+import { runLogInput } from './runLog';
 import { keepTunedSensors, SensorPanel } from './SensorPanel';
 import { SetpointPanel } from './SetpointPanel';
 import { Tabs } from './Tabs';
+import { periodClock } from './tickClock';
 import { LogProgress, RunProgress, Timeline } from './Timeline';
 import { keepTunedGains, TuningPanel } from './TuningPanel';
 import { useLogPlayback } from './useLogPlayback';
@@ -165,6 +169,8 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
   const [viewed, setViewed] = useState<ImportedAxisRecording | null>(null);
   // A log plays over the live run or a replay as a viewed file does, and replaces a viewed file.
   const [log, setLog] = useState<LogRun | null>(null);
+  // Drawn dashed over the run shown, A, and compared with it, until it is removed.
+  const [compared, setCompared] = useState<RunB | null>(null);
   const [hoverS, setHoverS] = useState<number | null>(null);
   // Null until a tab is picked: the map for a run with a place, the 3D view for one without.
   const [view, setView] = useState<View | null>(null);
@@ -218,6 +224,46 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
     [finished, scenario.criteria, origin, mission],
   );
   const viewedVerdict = useMemo(() => viewed && evaluateAxisRun(viewed.samples, viewed.scenario.criteria), [viewed]);
+
+  // A is the log shown, or the finished live run as Export log writes it, so both sides are a log's columns.
+  const columnsA = useMemo(() => {
+    if (!compared || viewed) return null;
+    if (log) return log.model.columns;
+    const input = finished && runLogInput(scenario, finished, null, core);
+    return input ? runColumns(input) : null;
+  }, [compared, viewed, log, finished, scenario, core]);
+  const comparison = useMemo(() => compared && columnsA && compareRuns(columnsA, compared.run.model.columns), [compared, columnsA]);
+  // The live run's log starts at its tick 0, its period the header's f32.
+  const runA = useMemo<RunA>(
+    () =>
+      log
+        ? { clock: log.clock, startUs: log.startUs, controlDtS: log.controlDtS, ...(log.origin && { origin: log.origin }) }
+        : { clock: periodClock(scenario.controlDtS), startUs: 0, controlDtS: Math.fround(scenario.controlDtS), ...(origin && { origin }) },
+    [log, scenario.controlDtS, origin],
+  );
+  const placed = useMemo(() => compared && placeB(compared, runA), [compared, runA]);
+  // A log's timeline seeks; the live run's does not, so there the crosshair goes to the divergence.
+  const playbackNow = useRef(playback);
+  useEffect(() => {
+    playbackNow.current = playback;
+  });
+  const compare = useMemo<ChartCompare | undefined>(
+    () =>
+      compared && placed
+        ? {
+            ...placed,
+            name: compared.name,
+            comparison,
+            onSeek: ({ tick, tS }) => {
+              const p = playbackNow.current;
+              if (p) p.seekPosition(tick - p.run.clock.firstTick);
+              else setHoverS(tS);
+            },
+          }
+        : undefined,
+    [compared, placed, comparison],
+  );
+  const mapCompare = useMemo(() => (compared && comparison ? { tracks: comparison.tracks, name: compared.name } : undefined), [compared, comparison]);
   const shown = viewed?.scenario ?? scenario;
 
   const choose = (picked: Choice) => {
@@ -325,6 +371,7 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
                                       }
                                 }
                                 toolsIn={mapTools}
+                                compare={covered ? undefined : mapCompare}
                               />
                             </Suspense>
                           </ViewBoundary>
@@ -392,6 +439,7 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
                   durationS={scenario.durationS}
                   controlDtS={scenario.controlDtS}
                   criteria={scenario.criteria}
+                  compare={covered ? undefined : compare}
                   hoverS={hoverS}
                   onHover={setHoverS}
                 />
@@ -406,7 +454,9 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
                 <AxisRunCharts recording={viewed} />
               </section>
             )}
-            {playback && <LogRunView playback={playback} vehicle={scenario.vehicle} hoverS={hoverS} onHover={setHoverS} />}
+            {playback && (
+              <LogRunView playback={playback} vehicle={scenario.vehicle} hoverS={hoverS} onHover={setHoverS} compare={compare} mapCompare={mapCompare} />
+            )}
             <RecordingPanel
               scenario={scenario}
               live={live}
@@ -429,6 +479,9 @@ export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: given
                 }
               }}
               onClose={() => (log ? setLog(null) : viewed ? setViewed(null) : setReplay(null))}
+              compared={compared}
+              onCompare={setCompared}
+              onRemoveCompared={() => setCompared(null)}
             />
           </>
         )}

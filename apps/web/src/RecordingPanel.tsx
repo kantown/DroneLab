@@ -1,11 +1,11 @@
-import { CORE_PLATFORM_NATIVE, CORE_PLATFORM_STM32, CORE_PLATFORM_UNKNOWN, CORE_PLATFORM_WASM, type CorePlatform, type FlightCore } from '@dronelab/flight-wasm';
-import { createQuadRecording, quadRunToLog, type QuadLogInput, type QuadRecording, type QuadReplayCheck, type QuadScenario } from '@dronelab/scenarios';
+import { createQuadRecording, quadRunToLog, type QuadReplayCheck, type QuadScenario } from '@dronelab/scenarios';
 import type { LogReport } from '@dronelab/telemetry';
 import { useRef, useState, type ChangeEvent } from 'react';
 
+import { runBOf, type RunB } from './compareRun';
 import { readImportedFile, recordingFileHash, type ImportedLog } from './logFile';
 import { downloadBytes, downloadJson, isAxisRecording, logFileName, recordingFileName, type ImportedRecording } from './recordingFile';
-import { SIM_ID } from './simId';
+import { runLogInput, type RunCore } from './runLog';
 import type { LiveQuadSim } from './useQuadSim';
 import './run-tools.css';
 
@@ -20,38 +20,39 @@ interface RecordingPanelProps {
   log?: ImportedLog | null;
   onImportLog?(log: ImportedLog): void;
   // The core running the live run, which a log of the run names.
-  core?: Pick<FlightCore, 'coreId' | 'sourceId' | 'platform'> | null;
+  core?: RunCore | null;
   onClose(): void;
+  // The run compared with the one shown, B: drawn dashed over it, and in the Compare charts.
+  compared?: RunB | null;
+  onCompare?(b: RunB): void;
+  onRemoveCompared?(): void;
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-const PLATFORMS = [CORE_PLATFORM_NATIVE, CORE_PLATFORM_WASM, CORE_PLATFORM_STM32] as const;
-const corePlatform = (platform: number): CorePlatform => PLATFORMS.find((known) => known === platform) ?? CORE_PLATFORM_UNKNOWN;
-
-// A replay's log is its recording's, the session the hash of the file it was read from; the live
-// run's names the core that runs it.
-function logInput(
-  scenario: QuadScenario,
-  live: RecordingPanelProps['live'],
-  recording: QuadRecording | null,
-  core: RecordingPanelProps['core'],
-): QuadLogInput | undefined {
-  if (recording) {
-    const recordingHash = recordingFileHash(recording);
-    return recordingHash === undefined ? undefined : { ...recording, fromRecording: true, recordingHash };
-  }
-  return core ? { scenario, events: live.events, samples: live.samples, coreId: core.coreId, sourceId: core.sourceId, platform: corePlatform(core.platform), simId: SIM_ID } : undefined;
-}
-
-export function RecordingPanel({ scenario, live, imported, check, onImport, log = null, onImportLog, core, onClose }: RecordingPanelProps) {
+export function RecordingPanel({
+  scenario,
+  live,
+  imported,
+  check,
+  onImport,
+  log = null,
+  onImportLog,
+  core,
+  onClose,
+  compared = null,
+  onCompare,
+  onRemoveCompared,
+}: RecordingPanelProps) {
   const fileInput = useRef<HTMLInputElement>(null);
+  const compareInput = useRef<HTMLInputElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
   // Export writes the live run, which the page does not show while a recording is viewed or a log plays.
   const viewing = imported !== null && isAxisRecording(imported);
   const covered = viewing || log !== null;
   const replayed = imported && !isAxisRecording(imported) ? imported : null;
-  const toLog = covered ? undefined : logInput(scenario, live, replayed, core);
+  const toLog = covered ? undefined : runLogInput(scenario, live, replayed, core);
+  const cannotCompare = log ? null : viewing ? 'A single-axis run has nothing to compare with.' : live.done ? null : 'Compare is available once the run has finished.';
 
   const exportRun = () => {
     try {
@@ -87,13 +88,25 @@ export function RecordingPanel({ scenario, live, imported, check, onImport, log 
     }
   };
 
+  const compareFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      onCompare?.(runBOf(await readImportedFile(file), file.name));
+      setProblem(null);
+    } catch (error) {
+      setProblem(`Compare failed: ${message(error)}`);
+    }
+  };
+
   return (
     <section className="card recording" aria-labelledby="recording-title">
       <header>
         <h2 id="recording-title">Recording</h2>
         <p className="subtitle">
           Save the finished run as JSON or as a log (.dlog), or load either: a JSON run replays on this flight core, a log plays back, and a
-          single-axis run loads for viewing.
+          single-axis run loads for viewing. Either can also be compared with the run shown, as B, drawn dashed over it.
         </p>
       </header>
       <div className="recording-actions">
@@ -123,6 +136,20 @@ export function RecordingPanel({ scenario, live, imported, check, onImport, log 
           <p className="tool-hint">Export log needs the hash of the recording’s file, which the browser works out only over https or on localhost.</p>
         )
       )}
+      {onCompare && (
+        <div className="recording-actions">
+          <button type="button" onClick={() => compareInput.current?.click()} disabled={cannotCompare !== null}>
+            Compare with a file…
+          </button>
+          <input ref={compareInput} type="file" accept=".json,.dlog,application/json" hidden onChange={compareFile} aria-label="Comparison file" />
+          {compared && (
+            <button type="button" onClick={onRemoveCompared}>
+              Remove B
+            </button>
+          )}
+        </div>
+      )}
+      {onCompare && cannotCompare && <p className="tool-hint">{cannotCompare}</p>}
       {problem && (
         <p className="verdict" role="alert">
           <span className="icon critical" aria-hidden="true">
@@ -131,7 +158,7 @@ export function RecordingPanel({ scenario, live, imported, check, onImport, log 
           {problem}
         </p>
       )}
-      <ImportStatus imported={imported} check={check} log={log} />
+      <ImportStatus imported={imported} check={check} log={log} compared={compared} />
     </section>
   );
 }
@@ -139,7 +166,7 @@ export function RecordingPanel({ scenario, live, imported, check, onImport, log 
 // One live region for the panel's whole life: a region inserted already holding its text is not
 // reliably announced, so what an import says, a log's report, and then a replay's verdict, fill this
 // one.
-function ImportStatus({ imported, check, log }: Pick<RecordingPanelProps, 'imported' | 'check' | 'log'>) {
+function ImportStatus({ imported, check, log, compared }: Pick<RecordingPanelProps, 'imported' | 'check' | 'log' | 'compared'>) {
   return (
     <div role="status">
       {log ? (
@@ -154,6 +181,11 @@ function ImportStatus({ imported, check, log }: Pick<RecordingPanelProps, 'impor
         ) : (
           <ReplayStatus check={check} />
         ))
+      )}
+      {compared && (
+        <p className="tool-hint">
+          Comparing with B, {compared.name}: {count(compared.run.model.tickCount, 'tick')}.
+        </p>
       )}
     </div>
   );

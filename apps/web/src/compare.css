@@ -1,0 +1,57 @@
+/* B, the run compared with the one shown, takes A's colours, dashed more finely than a true series
+   so the two stay apart where both are dashed. */
+.line.run-b {
+  stroke-dasharray: 2 3;
+}
+
+.key.run-a,
+.key.run-b:not([class*='series-']) {
+  background: var(--text-secondary);
+}
+
+/* Dashed by a mask, so a series key keeps the colour its own rule gives it. */
+.key.run-b {
+  mask: repeating-linear-gradient(90deg, #000 0 2px, transparent 2px 5px);
+}
+
+.compare-table {
+  max-height: 480px;
+  margin-top: 16px;
+  overflow: auto;
+}
+
+/* On a phone the table scrolls sideways in its box rather than squeezing a field's name to a letter a line. */
+.compare-table table {
+  width: 100%;
+  min-width: 600px;
+  margin-top: 0;
+  font-size: 13px;
+}
+
+.compare-table caption {
+  margin-bottom: 8px;
+  color: var(--text-secondary);
+  text-align: left;
+}
+
+.compare-table thead th:first-child {
+  text-align: left;
+}
+
+.compare-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+}
+
+.compare-table tbody th {
+  color: var(--text-secondary);
+  font-weight: 400;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.compare-table tr.diverged th {
+  color: var(--text-primary);
+  font-weight: 600;
+}

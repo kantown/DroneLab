@@ -1,10 +1,11 @@
 import { CORE_PLATFORM_NATIVE, CORE_PLATFORM_STM32, CORE_PLATFORM_WASM, LOG_SOURCE_FLIGHT, LOG_SOURCE_HIL, LOG_SOURCE_SIM } from '@dronelab/flight-wasm';
 import type { QuadParams } from '@dronelab/physics';
+import type { Tracks } from '@dronelab/telemetry';
 import { idealImuParams } from '@dronelab/sim-sensors';
 import { lazy, Suspense, useMemo, useState } from 'react';
 
 import type { LogRun } from './logRun';
-import { QuadCharts } from './QuadCharts';
+import { QuadCharts, type ChartCompare } from './QuadCharts';
 import { Tabs } from './Tabs';
 import type { LogPlayback } from './useLogPlayback';
 import { ViewBoundary } from './ViewBoundary';
@@ -54,10 +55,12 @@ export interface LogRunViewProps {
   vehicle: QuadParams;
   hoverS: number | null;
   onHover(tS: number | null): void;
+  compare?: ChartCompare;
+  mapCompare?: { tracks: Tracks; name: string };
 }
 
 // A log's run as the live run is shown, its views and charts drawn from the playback's TickViews.
-export function LogRunView({ playback, vehicle, hoverS, onHover }: LogRunViewProps) {
+export function LogRunView({ playback, vehicle, hoverS, onHover, compare, mapCompare }: LogRunViewProps) {
   const { run, samples } = playback;
   const { origin, initial, target, mission, events, controlDtS, clock } = run;
   const [view, setView] = useState<View | null>(null);
@@ -92,6 +95,7 @@ export function LogRunView({ playback, vehicle, hoverS, onHover }: LogRunViewPro
                         track={run.truth ? 'truth' : 'estimate'}
                         tools={false}
                         clock={clock}
+                        compare={mapCompare}
                       />
                     </Suspense>
                   </ViewBoundary>
@@ -130,6 +134,7 @@ export function LogRunView({ playback, vehicle, hoverS, onHover }: LogRunViewPro
           controlDtS={controlDtS}
           lacks={lacks}
           log={log}
+          compare={compare}
           hoverS={hoverS}
           onHover={onHover}
         />
