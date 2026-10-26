@@ -435,6 +435,29 @@ function scan(bytes: Uint8Array): Scan | undefined {
   return found;
 }
 
+// Reads one session's log as its bytes come, from the first, under a header known before them: a
+// log being written, which has no other session in it and needs no search for an intact LOG_START.
+export class LogReader {
+  private readonly builder = new Builder();
+  private readonly stream: LogStream;
+
+  // Throws for a header this reader refuses.
+  constructor(private readonly start: LogStart) {
+    this.stream = new LogStream({ header: start, start: 'file', onFrame: (frame) => this.builder.add(frame) });
+  }
+
+  push(bytes: Uint8Array): void {
+    this.stream.push(bytes);
+  }
+
+  // `bytes` are everything pushed, in order.
+  finish(bytes: Uint8Array): { model: LogModel; report: LogReport } {
+    this.stream.finish();
+    this.builder.finish();
+    return { model: new LogModel(bytes, this.start, this.stream.description, this.builder), report: this.stream.report };
+  }
+}
+
 // Reads the first segment of a log. The report counts the segments after it as restarts.
 export function readLog(bytes: Uint8Array): ReadLogResult {
   const found = scan(bytes);
@@ -442,11 +465,9 @@ export function readLog(bytes: Uint8Array): ReadLogResult {
   const refusal = headerRefusal(found.start);
   if (refusal) return { ok: false, reason: refusal };
   const segment = bytes.subarray(0, found.segmentEnd);
-  const builder = new Builder();
-  const stream = new LogStream({ header: found.start, start: 'file', onFrame: (frame) => builder.add(frame) });
-  stream.push(segment);
-  stream.finish();
-  builder.finish();
-  stream.report.restarts = found.segments - 1;
-  return { ok: true, model: new LogModel(segment, found.start, stream.description, builder), report: stream.report };
+  const reader = new LogReader(found.start);
+  reader.push(segment);
+  const { model, report } = reader.finish(segment);
+  report.restarts = found.segments - 1;
+  return { ok: true, model, report };
 }

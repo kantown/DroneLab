@@ -9,5 +9,8 @@
     "@dronelab/physics": "workspace:*",
     "@dronelab/protocol": "workspace:*",
     "@dronelab/sim-sensors": "workspace:*"
+  },
+  "devDependencies": {
+    "@dronelab/flight-wasm": "workspace:*"
   }
 }
