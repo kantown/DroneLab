@@ -1,6 +1,7 @@
 import { FLIGHT_MODE_MISSION, FLIGHT_MODE_POSITION, SENSOR_FRESH_GPS } from '@dronelab/flight-wasm';
 import { geodeticFromNed, nedFromGeodetic, wrapAngle, type Geodetic, type Vec3 } from '@dronelab/physics';
 import type { Place, QuadEventAt, QuadInitial, QuadOutput, QuadSample, QuadTarget, QuadWaypoint } from '@dronelab/scenarios';
+import type { TrackPoint, Tracks } from '@dronelab/telemetry';
 
 import { nearestIndex } from './chart';
 import { sameValues } from './fields';
@@ -22,8 +23,10 @@ export interface MapWaypoint {
 }
 
 export interface MapOverlays {
-  // The true positions, ten a second.
+  // The true positions, ten a second; while a run is compared, A's track of the comparison.
   track: LngLat[];
+  // B's, drawn dashed: none unless a run is compared.
+  trackB?: LngLat[];
   fixes: LngLat[];
   vehicle: { at: LngLat; headingDeg: number };
   // Null until the core has a home.
@@ -123,6 +126,15 @@ export function runLines(samples: readonly QuadSample[], controlDtS: number, ori
     .filter(({ sensors: { fresh, gps } }) => fresh & SENSOR_FRESH_GPS && Number.isFinite(gps.latitudeRad + gps.longitudeRad))
     .map(({ sensors: { gps } }) => lngLat(gps.latitudeRad, gps.longitudeRad));
   return { track, fixes };
+}
+
+// The two tracks a comparison returns, ten a second as a run's own.
+export function comparedLines(tracks: Tracks, controlDtS: number, origin: Geodetic): Pick<MapOverlays, 'track' | 'trackB'> {
+  const { lngLat } = placer(origin);
+  const every = Math.max(1, Math.round(TRACK_PERIOD_S / controlDtS));
+  const line = (points: readonly TrackPoint[]) =>
+    points.filter((_, i) => i % every === 0 || i === points.length - 1).map((p) => lngLat(p.latitudeRad, p.longitudeRad));
+  return { track: line(tracks.a), trackB: line(tracks.b) };
 }
 
 function lastBy<K extends QuadEventAt['event']['kind']>(events: readonly QuadEventAt[], kind: K, tick: number) {

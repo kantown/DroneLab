@@ -88,6 +88,10 @@
   background: var(--quad-slot-1);
 }
 
+.key.map-key-truth-b {
+  background: repeating-linear-gradient(90deg, var(--quad-slot-1) 0 2px, transparent 2px 5px);
+}
+
 .key.map-key-estimate,
 .key.map-key-fix {
   width: 8px;

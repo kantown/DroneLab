@@ -50,6 +50,13 @@ export interface Band {
   label: string;
 }
 
+// A second run drawn dashed over the first, on the same time axis.
+export interface TimeChartB<S extends Timed> {
+  samples: readonly S[];
+  // Stable, as `series` is; those of the first run's that the second has.
+  series: readonly TimeSeries<S>[];
+}
+
 export interface TimeChartViewProps<S extends Timed> {
   samples: readonly S[];
   // Stable across renders (a module constant), or the paths are rebuilt every render.
@@ -66,17 +73,19 @@ export interface TimeChartViewProps<S extends Timed> {
   // as it grows.
   hoverS: number | null;
   onHover(tS: number | null): void;
+  b?: TimeChartB<S>;
 }
 
 // Line chart over the run's time axis, with 0 always on the y axis, a crosshair and a readout.
 export function TimeChartView<S extends Timed>(props: TimeChartViewProps<S>) {
-  const { samples, series, markers, band, durationS, controlDtS, width, height, label, format, hoverS, onHover } = props;
+  const { samples, series, markers, band, durationS, controlDtS, width, height, label, format, hoverS, onHover, b } = props;
   // Caches, not state: each is checked against what it was built from before it is extended, so one
   // left ahead by a render React threw away only costs a rebuild. Late in a run the extremes hold, so a
   // frame costs its new samples alone.
   const valueCache = useRef<SeriesValues<S, TimeSeries<S>> | null>(null);
   const data = useMemo(() => (valueCache.current = extendValues(valueCache.current, samples, series)), [samples, series]);
-  const [yMin, yMax] = roundedDomain(Math.min(0, band?.min ?? 0, data.lo), Math.max(0, band?.max ?? 0, data.hi));
+  const dataB = useMemo(() => b && extendValues(null, b.samples, b.series), [b]);
+  const [yMin, yMax] = roundedDomain(Math.min(0, band?.min ?? 0, data.lo, dataB?.lo ?? 0), Math.max(0, band?.max ?? 0, data.hi, dataB?.hi ?? 0));
 
   const scales = useMemo(
     () => ({
@@ -100,11 +109,23 @@ export function TimeChartView<S extends Timed>(props: TimeChartViewProps<S>) {
     );
     return series.map((line, k) => ({ key: line.key, d: pathCache.current?.d[k] ?? '' }));
   }, [data, series, x, y]);
+  const linesB = useMemo(() => {
+    if (!b || !dataB) return [];
+    const { d } = extendPaths(
+      null,
+      dataB,
+      x,
+      y,
+      b.series.map((line) => line.period),
+    );
+    return b.series.map((line, k) => ({ key: line.key, d: d[k] ?? '' }));
+  }, [b, dataB, x, y]);
   const geometry = { ...scales, lines };
   const keyStep = Math.max(1, Math.round(KEY_STEP_S / controlDtS));
   // On data, not times: the times array is the cache's own and grows in place.
   const hoverIndex = useMemo(() => (hoverS === null ? null : nearestIndex(data.times, hoverS)), [data, hoverS]);
   const hovered = hoverIndex === null ? undefined : samples[hoverIndex];
+  const hoveredB = hovered && b && dataB && dataB.times.length > 0 ? b.samples[nearestIndex(dataB.times, hovered.tS)] : undefined;
   // Plots that share a hover all show the readout, but only the one that set it announces it.
   const [ownS, setOwnS] = useState<number | null>(null);
   const active = ownS === hoverS;
@@ -179,6 +200,9 @@ export function TimeChartView<S extends Timed>(props: TimeChartViewProps<S>) {
           />
         ))}
 
+        {linesB.map((l) => (
+          <path key={`b${l.key}`} className={`line run-b series-${l.key}`} d={l.d} />
+        ))}
         {geometry.lines.map((l) => (
           <path key={l.key} className={`line series-${l.key}`} d={l.d} />
         ))}
@@ -218,6 +242,16 @@ export function TimeChartView<S extends Timed>(props: TimeChartViewProps<S>) {
               </div>
             );
           })}
+          {hoveredB &&
+            b!.series.map((line) => {
+              const v = line.value(hoveredB);
+              return (
+                <div key={`b${line.key}`} className="tooltip-row">
+                  <span className={`key run-b series-${line.key}`} />
+                  <strong>{Number.isFinite(v) ? format(v) : '–'}</strong> B: {line.label}
+                </div>
+              );
+            })}
         </div>
       )}
     </>

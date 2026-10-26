@@ -65,8 +65,9 @@ export const maplibreSurface: CreateMapSurface = (container, { bounds, theme, on
   const target = marker('map-target', 'Target');
   const waypoints: Marker[] = [];
 
-  const setLines = ({ track, route, fixes }: MapOverlays) => {
+  const setLines = ({ track, trackB = [], route, fixes }: MapOverlays) => {
     map.getSource<GeoJSONSource>('track')?.setData(line(track));
+    map.getSource<GeoJSONSource>('track-b')?.setData(line(trackB));
     map.getSource<GeoJSONSource>('route')?.setData(line(route));
     map.getSource<GeoJSONSource>('fixes')?.setData(points(fixes));
   };
@@ -74,13 +75,19 @@ export const maplibreSurface: CreateMapSurface = (container, { bounds, theme, on
   map.on('style.load', () => {
     styled = true;
     // Bottom to top: the fixes scatter about the track and would hide it.
-    for (const id of ['route', 'fixes', 'track']) map.addSource(id, { type: 'geojson', data: EMPTY });
+    for (const id of ['route', 'fixes', 'track-b', 'track']) map.addSource(id, { type: 'geojson', data: EMPTY });
     map.addLayer({ id: 'route', type: 'line', source: 'route', paint: { 'line-color': colors.route, 'line-width': 2, 'line-dasharray': [2, 2] } });
     map.addLayer({
       id: 'fixes',
       type: 'circle',
       source: 'fixes',
       paint: { 'circle-radius': 2.5, 'circle-color': colors.fix, 'circle-stroke-color': colors.surface, 'circle-stroke-width': 1 },
+    });
+    map.addLayer({
+      id: 'track-b',
+      type: 'line',
+      source: 'track-b',
+      paint: { 'line-color': colors.truth, 'line-width': 2, 'line-dasharray': [1, 2] },
     });
     map.addLayer({
       id: 'track',

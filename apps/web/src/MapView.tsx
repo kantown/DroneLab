@@ -1,11 +1,13 @@
 import { FLIGHT_MISSION_CAPACITY } from '@dronelab/flight-wasm';
 import type { Geodetic } from '@dronelab/physics';
 import type { Place, QuadEvent, QuadEventAt, QuadInitial, QuadSample, QuadTarget, QuadWaypoint } from '@dronelab/scenarios';
+import type { Tracks } from '@dronelab/telemetry';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import {
   addWaypoint,
+  comparedLines,
   formatLngLat,
   inForce,
   initialBounds,
@@ -83,6 +85,8 @@ export interface MapViewProps {
   tools?: boolean;
   // A log's; see MapRun.
   clock?: TickClock;
+  // While a run B is compared: the two tracks the comparison returns, in place of the run's own.
+  compare?: { tracks: Tracks; name: string };
   createSurface?: CreateMapSurface;
 }
 
@@ -101,6 +105,7 @@ export function MapView({
   track = 'truth',
   tools: showTools = true,
   clock,
+  compare,
   createSurface = maplibreSurface,
 }: MapViewProps) {
   const id = useId();
@@ -151,7 +156,8 @@ export function MapView({
   }, [createSurface, origin, mission]);
 
   const shown = useMemo(() => shownSample(samples, hoverS), [samples, hoverS]);
-  const lines = useMemo(() => runLines(samples, controlDtS, origin), [samples, controlDtS, origin]);
+  const own = useMemo(() => runLines(samples, controlDtS, origin), [samples, controlDtS, origin]);
+  const lines = useMemo(() => (compare ? { ...own, ...comparedLines(compare.tracks, controlDtS, origin) } : own), [own, compare, controlDtS, origin]);
   const marks = useMemo(
     () => shownOverlays({ samples, events, origin, initial, target, mission, clock }, shown),
     [samples, events, origin, initial, target, mission, clock, shown],
@@ -265,10 +271,23 @@ export function MapView({
     <div className="map-view">
       <p className="pid-caption">The run on the map at the latest sample, or at the time a chart is hovered</p>
       <ul className="legend pid-legend">
-        <li>
-          <span className="key map-key-truth" />
-          {track === 'truth' ? 'True position and track' : 'Estimated position and track: the log has no truth'}
-        </li>
+        {compare ? (
+          <>
+            <li>
+              <span className="key map-key-truth" />
+              A: {compare.tracks.kind === 'truth' ? 'true track' : 'estimated track'}
+            </li>
+            <li>
+              <span className="key map-key-truth-b" />
+              B: {compare.tracks.kind === 'truth' ? 'true track' : 'estimated track'}, {compare.name}
+            </li>
+          </>
+        ) : (
+          <li>
+            <span className="key map-key-truth" />
+            {track === 'truth' ? 'True position and track' : 'Estimated position and track: the log has no truth'}
+          </li>
+        )}
         <li>
           <span className="key map-key-estimate" />
           Estimate
@@ -290,6 +309,9 @@ export function MapView({
           Target
         </li>
       </ul>
+      {compare?.tracks.kind === 'estimate' && (
+        <p className="tool-hint">Both tracks are estimates, placed from home: a comparison draws the truth only when both runs have it.</p>
+      )}
       {/* MapLibre fills this element, so React puts nothing else in it. */}
       <div ref={container} className="map-stage" role="region" aria-label="Map" hidden={error !== null} />
       {error && <p className="subtitle">The map needs WebGL: {error}.</p>}

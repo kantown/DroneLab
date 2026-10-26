@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { MapColors, MapOverlays, MapSurfaceOptions } from '../src/map';
+import type { LngLat, MapColors, MapOverlays, MapSurfaceOptions } from '../src/map';
 
 // MapLibre as far as the surface uses it: a map that records what it is given and fires the events a
 // test asks for, and markers that record where they are.
@@ -200,17 +200,23 @@ it('says WebGL 2 is not available when MapLibre cannot get it, and passes any ot
 });
 
 describe('once the style loads', () => {
-  it('adds the route, the track and the fixes in the theme’s colours, and fills them from the last draw', () => {
+  it('adds the route, the track, a compared run’s track and the fixes in the theme’s colours, and fills them from the last draw', () => {
     const surface = maplibreSurface(container, options());
-    surface.draw(overlays());
+    const trackB: LngLat[] = [
+      [1.1, 2.0],
+      [1.2, 2.1],
+    ];
+    surface.draw(overlays({ trackB }));
     map().fire('style.load');
-    expect([...map().sources.keys()]).toEqual(['route', 'fixes', 'track']);
+    expect([...map().sources.keys()]).toEqual(['route', 'fixes', 'track-b', 'track']);
     expect(map().layers.map((l) => [l.id, l.paint])).toEqual([
       ['route', { 'line-color': '#000003', 'line-width': 2, 'line-dasharray': [2, 2] }],
       ['fixes', { 'circle-radius': 2.5, 'circle-color': '#000002', 'circle-stroke-color': '#000005', 'circle-stroke-width': 1 }],
+      ['track-b', { 'line-color': '#000001', 'line-width': 2, 'line-dasharray': [1, 2] }],
       ['track', { 'line-color': '#000001', 'line-width': 2 }],
     ]);
     expect(data('track')).toEqual({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: overlays().track } });
+    expect(data('track-b')).toEqual({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: trackB } });
     expect(data('route')).toEqual({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: overlays().route } });
     expect(data('fixes')).toEqual({ type: 'Feature', properties: {}, geometry: { type: 'MultiPoint', coordinates: [[1.2, 2.2]] } });
   });
