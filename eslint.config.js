@@ -3,6 +3,23 @@ import { defineConfig, globalIgnores } from 'eslint/config';
 import tseslint from 'typescript-eslint';
 
 const UNSEEDED = 'Unseeded randomness breaks replay (CLAUDE.md MUST 5): take a generator seeded from the scenario.';
+const LAYERED = 'Transports carry bytes and know nothing about frames (CLAUDE.md MUST 7).';
+
+const HEADLESS_PATHS = [
+  { name: 'node:crypto', message: UNSEEDED },
+  { name: 'crypto', message: UNSEEDED },
+];
+const HEADLESS_PATTERNS = [
+  'react',
+  'react-*',
+  '@react-three/*',
+  'preact',
+  'three',
+  'maplibre-gl',
+  'mapbox-gl',
+  'leaflet',
+  'cesium',
+];
 
 export default defineConfig(
   globalIgnores(['firmware/', 'packages/*/wasm/', '**/dist/']),
@@ -11,30 +28,29 @@ export default defineConfig(
   {
     // CLAUDE.md MUST 4 and 5: these run headless in Node and deterministically. DOM globals are
     // caught by tsconfig.headless.json.
-    files: ['packages/{physics,sim-sensors,scenarios}/**'],
+    files: ['packages/{physics,sim-sensors,scenarios,telemetry}/**'],
     rules: {
       'no-restricted-properties': [
         'error',
         { object: 'Math', property: 'random', message: UNSEEDED },
       ],
       'no-restricted-globals': ['error', { name: 'crypto', message: UNSEEDED }],
+      'no-restricted-imports': ['error', { paths: HEADLESS_PATHS, patterns: HEADLESS_PATTERNS }],
+    },
+  },
+  {
+    // A later block's option replaces the headless one rather than merging with it, so it carries
+    // the headless bans again. `patterns` cannot mix strings and objects.
+    files: ['packages/telemetry/src/transport/**'],
+    rules: {
       'no-restricted-imports': [
         'error',
         {
-          paths: [
-            { name: 'node:crypto', message: UNSEEDED },
-            { name: 'crypto', message: UNSEEDED },
-          ],
+          paths: HEADLESS_PATHS,
           patterns: [
-            'react',
-            'react-*',
-            '@react-three/*',
-            'preact',
-            'three',
-            'maplibre-gl',
-            'mapbox-gl',
-            'leaflet',
-            'cesium',
+            { group: HEADLESS_PATTERNS },
+            { group: ['@dronelab/protocol'], message: LAYERED },
+            { regex: '^\\.\\./', message: LAYERED },
           ],
         },
       ],

@@ -29,6 +29,7 @@
   "exclude": [
     "packages/physics",
     "packages/sim-sensors",
-    "packages/scenarios"
+    "packages/scenarios",
+    "packages/telemetry"
   ]
 }
