@@ -20,10 +20,10 @@ static const FlightParams defaults = {
     .yaw_rate = {.kp = 0.2f, .ki = 0.1f, .kd = 0.001f, .i_limit = 0.1f, .out_limit = 0.3f},
     .d_cutoff_hz = 0.0f,
     /* A one-sample window aligns on the first frame; kp = ki = 0 holds an estimate a test sets, and
-       without a magnetometer timeout so does a heading. */
+       with a magnetometer timeout no test reaches so does a heading. */
     .attitude = {.kp = 0.0f, .ki = 0.0f, .bias_limit_rad_s = 1.0f, .align_samples = 1,
                  .align_accel_spread_m_s2 = 0.5f, .align_gyro_spread_rad_s = 0.05f,
-                 .align_timeout_s = 1.0f, .mag_timeout_s = INFINITY},
+                 .align_timeout_s = 1.0f, .mag_timeout_s = 1e9f},
     .navigation = {.position_kp = 0.4f,
                    .velocity = {.kp = 1.5f, .ki = 0.5f, .i_limit = 3.0f, .out_limit = 5.0f},
                    .altitude_kp = 0.75f,
@@ -1116,6 +1116,26 @@ static void test_a_fresh_field_gives_the_heading_until_the_magnetometer_times_ou
     TEST_ASSERT_EQUAL_UINT32(0, tick(with_field(SENSOR_FRESH_MAG), hover).flags);
 }
 
+static void test_a_magnetometer_timeout_of_0_keeps_no_heading_whatever_the_field(void) {
+    with_magnetometer();
+    params.attitude.mag_timeout_s = 0.0f;
+    FlightOutput m3[20];
+    for (int fields = 0; fields < 2; fields++) {
+        flight_reset(&state);
+        for (int i = 0; i < 20; i++) {
+            SensorFrame frame = with_field(fields ? SENSOR_FRESH_MAG : 0);
+            frame.gyro_rad_s = vec(0.0f, 0.0f, 0.1f);
+            FlightOutput out = tick(frame, hover);
+            TEST_ASSERT_EQUAL_UINT32(FLIGHT_FLAG_NO_HEADING, out.flags);
+            if (fields) {
+                TEST_ASSERT_EQUAL_MEMORY(&m3[i], &out, sizeof out);
+            } else {
+                m3[i] = out;
+            }
+        }
+    }
+}
+
 static void test_the_estimator_compensates_the_acceleration_the_position_estimate_holds(void) {
     with_magnetometer();
     params.attitude.compensated_kp = 1.0f;
@@ -1351,6 +1371,7 @@ int main(void) {
     RUN_TEST(test_angle_ignores_the_target_fields_it_does_not_read);
     RUN_TEST(test_a_fresh_barometer_and_gps_are_ignored_for_now);
     RUN_TEST(test_a_fresh_field_gives_the_heading_until_the_magnetometer_times_out);
+    RUN_TEST(test_a_magnetometer_timeout_of_0_keeps_no_heading_whatever_the_field);
     RUN_TEST(test_the_estimator_compensates_the_acceleration_the_position_estimate_holds);
     RUN_TEST(test_the_collective_is_what_the_mixer_gets);
     RUN_TEST(test_the_tilt_target_is_the_targets_while_the_rate_loop_runs);

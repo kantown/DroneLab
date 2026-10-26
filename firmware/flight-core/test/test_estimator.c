@@ -819,13 +819,6 @@ static void test_a_lost_field_coasts_on_the_gyro_until_the_next_snaps_it(void) {
         }
         TEST_ASSERT_FALSE(state.has_heading);
     }
-
-    /* A NaN timeout counts as passed, as the alignment timeout does. */
-    params.mag_timeout_s = NAN;
-    update(at_rest(truth, earth_field(0.0f)), DT);
-    TEST_ASSERT_TRUE(state.has_heading);
-    update(without_field(at_rest(truth, earth_field(0.0f))), DT);
-    TEST_ASSERT_FALSE(state.has_heading);
 }
 
 static void test_the_hard_iron_offset_comes_off_before_anything_reads_the_field(void) {
@@ -1131,6 +1124,88 @@ static void test_reset_clears_the_heading_and_the_window_field(void) {
     TEST_ASSERT_EQUAL_MEMORY(&zero, &state.mag_latest_ut, sizeof zero);
 }
 
+static void test_a_magnetometer_timeout_that_is_not_positive_and_finite_turns_it_off(void) {
+    const float timeouts[] = {0.0f, -1.0f, NAN, INFINITY};
+    Quat truth = attitude(1.3f, 0.2f, -0.1f);
+    for (int k = 0; k < 4; k++) {
+        EstimatorState m3;
+        for (int fields = 0; fields < 2; fields++) {
+            setUp();
+            with_magnetometer();
+            params.compensated_kp = 1.0f;
+            params.mag_timeout_s = timeouts[k];
+            for (int i = 0; i < 1000; i++) {
+                EstimatorInput input = accelerating(truth, vec(0.0f, 0.0f, 0.0f), earth_field(0.0f));
+                input.gyro_rad_s = vec(0.0f, 0.0f, 0.05f);
+                input.mag_fresh = fields;
+                update(input, DT);
+                TEST_ASSERT_FALSE(state.has_heading);
+            }
+            if (!fields) memcpy(&m3, &state, sizeof state);
+        }
+        /* The yaw drifts with the gyro, as in M3, whatever the field says. */
+        TEST_ASSERT_EQUAL_MEMORY(&m3.attitude, &state.attitude, sizeof state.attitude);
+        TEST_ASSERT_EQUAL_MEMORY(&m3.gyro_bias_rad_s, &state.gyro_bias_rad_s, sizeof state.gyro_bias_rad_s);
+        TEST_ASSERT_FLOAT_WITHIN(1e-3f, 0.0f, tilt_error(truth));
+
+        /* Turned off with a heading, it has none from the next tick. */
+        setUp();
+        with_magnetometer();
+        align_at(truth, earth_field(0.0f));
+        params.mag_timeout_s = timeouts[k];
+        update(at_rest(truth, earth_field(0.0f)), DT);
+        TEST_ASSERT_FALSE(state.has_heading);
+    }
+}
+
+static void test_the_magnetometer_timeout_runs_from_the_windows_last_field(void) {
+    /* A 50-sample window aligns 49 steps after its first. */
+    const int last_fields[] = {0, 0, 45};
+    const float timeouts[] = {50.5f * DT, 40.5f * DT, 40.5f * DT};
+    const bool aligned_with_heading[] = {true, false, true};
+    Quat truth = attitude(0.6f, 0.0f, 0.0f);
+    for (int k = 0; k < 3; k++) {
+        setUp();
+        with_magnetometer();
+        params.mag_timeout_s = timeouts[k];
+        for (int i = 0; i < 50; i++) {
+            EstimatorInput input = at_rest(truth, earth_field(0.0f));
+            input.mag_fresh = i == 0 || i == last_fields[k];
+            update(input, DT);
+        }
+        TEST_ASSERT_TRUE(state.aligned);
+        TEST_ASSERT_EQUAL(aligned_with_heading[k], state.has_heading);
+        if (!aligned_with_heading[k]) continue;
+        /* Lost once the last field is a timeout old: 51 or 41 steps after it. */
+        int lost = (k == 0 ? 51 : 41) - (49 - last_fields[k]);
+        for (int i = 1; i <= lost; i++) {
+            TEST_ASSERT_TRUE(state.has_heading);
+            update(without_field(at_rest(truth, earth_field(0.0f))), DT);
+        }
+        TEST_ASSERT_FALSE(state.has_heading);
+    }
+}
+
+/* Steps of a quarter second add up exactly, so the field's age can equal the timeout. */
+static void test_a_field_exactly_a_timeout_old_is_too_old(void) {
+    Quat truth = attitude(0.6f, 0.0f, 0.0f);
+    const float timeouts[] = {0.5f, 0.75f};
+    for (int k = 0; k < 2; k++) {
+        setUp();
+        with_magnetometer();
+        params.align_samples = 3;
+        params.mag_timeout_s = timeouts[k];
+        update(at_rest(truth, earth_field(0.0f)), 0.25f);
+        update(without_field(at_rest(truth, earth_field(0.0f))), 0.25f);
+        update(without_field(at_rest(truth, earth_field(0.0f))), 0.25f);
+        TEST_ASSERT_TRUE(state.aligned);
+        /* Aligned with the field 0.5 s old. */
+        TEST_ASSERT_EQUAL(k == 1, state.has_heading);
+    }
+    update(without_field(at_rest(truth, earth_field(0.0f))), 0.25f);
+    TEST_ASSERT_FALSE(state.has_heading);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_still_and_level_aligns_after_the_window_then_holds_identity);
@@ -1169,6 +1244,9 @@ int main(void) {
     RUN_TEST(test_a_field_that_is_not_finite_is_left_out_without_rejecting_the_frame);
     RUN_TEST(test_a_declination_that_is_not_finite_gives_no_heading_and_no_failsafe);
     RUN_TEST(test_a_lost_field_coasts_on_the_gyro_until_the_next_snaps_it);
+    RUN_TEST(test_a_magnetometer_timeout_that_is_not_positive_and_finite_turns_it_off);
+    RUN_TEST(test_the_magnetometer_timeout_runs_from_the_windows_last_field);
+    RUN_TEST(test_a_field_exactly_a_timeout_old_is_too_old);
     RUN_TEST(test_the_hard_iron_offset_comes_off_before_anything_reads_the_field);
     RUN_TEST(test_a_weak_horizontal_field_neither_aligns_nor_corrects_the_heading);
     RUN_TEST(test_an_injected_heading_error_converges);

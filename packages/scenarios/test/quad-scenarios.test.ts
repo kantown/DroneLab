@@ -225,6 +225,17 @@ it('the pivot estimator gains on the quad: after a roll step the tilt never sett
   expect(maxTiltErrorRad(between(quad, 30))).toBeLessThan(0.3 * DEG);
 });
 
+// angleFlightParams leaves the magnetometer off, so a quad that has one still flies on M3's heading,
+// here a turn off the true one that any field would correct.
+it('the M3 flight params take no heading from a magnetometer the scenario has', async () => {
+  const turned: QuadScenario = { ...quadHover, durationS: 2, initial: { ...quadHover.initial, attitude: { w: Math.cos(0.5), x: 0, y: 0, z: Math.sin(0.5) } } };
+  const plain = await run(turned);
+  const withMag = await run({ ...turned, origin: { latitudeRad: 0.9, longitudeRad: 0.3, altitudeM: 250 }, mag: { seed: 4, params: hmc5883lMagParams } });
+  expect(withMag.some((s) => s.sensors.fresh !== 0)).toBe(true);
+  expect(withMag.every((s) => (s.output.flags & FLIGHT_FLAG_NO_HEADING) !== 0)).toBe(true);
+  expect(withMag.map((s) => s.output.attitude)).toEqual(plain.map((s) => s.output.attitude));
+});
+
 // With a heading but no GPS acceleration, the accelerometer correction falls back to kp, whatever
 // compensatedKp is: the level hold through a GPS outage runs on it. Measured: the quad's gains
 // within 0.15 deg from 30 s, the pivot's still past 19 deg in every 5 s window.

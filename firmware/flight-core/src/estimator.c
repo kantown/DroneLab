@@ -115,6 +115,11 @@ static Quat attitude_from_down(Vec3 down) {
     return q;
 }
 
+/* A timeout that is not positive and finite turns the magnetometer off: the heading is M3's. */
+static bool magnetometer_on(const EstimatorParams *params) {
+    return params->mag_timeout_s > 0.0f && isfinite(params->mag_timeout_s);
+}
+
 static void start_window(EstimatorState *state) {
     state->window_count = 0;
     state->accel_sum_m_s2 = (Vec3){0.0f, 0.0f, 0.0f};
@@ -163,7 +168,10 @@ static EstimatorStatus align(EstimatorState *state, const EstimatorParams *param
     const Vec3 *gyro_rad_s = &input->gyro_rad_s;
     const Vec3 *accel_m_s2 = &input->accel_m_s2;
     state->unaligned_s += dt;
+    /* Aged through the window too, so the timeout runs from the last field rather than alignment. */
+    state->mag_age_s += dt;
     if (input->mag_fresh && finite3(&input->mag_ut)) {
+        state->mag_age_s = 0.0f;
         state->mag_count++;
         state->mag_sum_ut.x += input->mag_ut.x;
         state->mag_sum_ut.y += input->mag_ut.y;
@@ -222,7 +230,8 @@ static EstimatorStatus align(EstimatorState *state, const EstimatorParams *param
     /* The field is compensated for the tilt it was read at; without one the heading stays north. */
     Quat attitude = attitude_from_down(measured_down(&tilt));
     float error;
-    state->has_heading = heading_error(&attitude, params, &field, &error);
+    state->has_heading = magnetometer_on(params) && state->mag_age_s < params->mag_timeout_s &&
+                         heading_error(&attitude, params, &field, &error);
     if (state->has_heading) attitude = turn(attitude, error);
     state->attitude = attitude;
     state->aligned = true;
@@ -272,7 +281,9 @@ EstimatorStatus estimator_update(EstimatorState *state, const EstimatorParams *p
     float mag_age_s = state->mag_age_s + dt;
     float turn_rad = 0.0f;
     float measured;
-    if (input->mag_fresh && heading_error(q, params, &input->mag_ut, &measured)) {
+    if (!magnetometer_on(params)) {
+        has_heading = false;
+    } else if (input->mag_fresh && heading_error(q, params, &input->mag_ut, &measured)) {
         mag_age_s = 0.0f;
         if (has_heading) {
             heading_error_rad = measured;
@@ -282,8 +293,7 @@ EstimatorStatus estimator_update(EstimatorState *state, const EstimatorParams *p
             heading_error_rad = 0.0f;
             has_heading = true;
         }
-    } else if (!(mag_age_s < params->mag_timeout_s)) {
-        /* A NaN timeout counts as already passed rather than never. */
+    } else if (mag_age_s >= params->mag_timeout_s) {
         has_heading = false;
     }
     if (has_heading) {

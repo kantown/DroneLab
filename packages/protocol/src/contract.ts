@@ -6,7 +6,7 @@ export const FLIGHT_FLAG_FAILSAFE = 2 ** 0;
 // The estimator has not aligned since the reset: every motor 0, no correction.
 export const FLIGHT_FLAG_UNALIGNED = 2 ** 1;
 
-// The attitude has no heading from the magnetometer: unaligned, no usable field since alignment, or none for the magnetometer timeout. The heading coasts on the gyro, and navigation holds level with a yaw rate of 0.
+// The attitude has no heading from the magnetometer: unaligned, the magnetometer off, no usable field since alignment, or none for the magnetometer timeout. The heading coasts on the gyro, and navigation holds level with a yaw rate of 0.
 export const FLIGHT_FLAG_NO_HEADING = 2 ** 2;
 
 // No barometer reference yet, or no fresh pressure for the barometer timeout: the vertical estimate coasts. This core does not set it yet.
@@ -98,7 +98,7 @@ export interface EstimatorParams {
   alignGyroSpreadRadS: number;
   // After this long unaligned, the next full window aligns whether still or not, to its latest sample unless still.
   alignTimeoutS: number;
-  // Correction of the heading towards the magnetometer's, about the world vertical only, 1/s; not positive corrects nothing. The first usable field after alignment or the timeout sets the heading outright.
+  // Correction of the heading towards the magnetometer's, about the world vertical only, 1/s; not positive corrects nothing. The first usable field after alignment or the timeout sets the heading outright whatever the gain, so mag_timeout_s is what turns the magnetometer off.
   magKp: number;
   // A field with a smaller horizontal part neither aligns the heading nor corrects it.
   magMinHorizontalUt: number;
@@ -106,7 +106,7 @@ export interface EstimatorParams {
   declinationRad: number;
   // Hard iron, subtracted from the reading, body FRD.
   magOffsetUt: Vec3;
-  // Without a usable fresh field this long, the heading coasts on the gyro and FLIGHT_FLAG_NO_HEADING is set.
+  // Without a usable fresh field this long, the heading coasts on the gyro and FLIGHT_FLAG_NO_HEADING is set; it runs from the alignment window's last field too. Not positive and finite turns the magnetometer off: no heading from it at all, as in M3.
   magTimeoutS: number;
   // Accelerometer correction gain while the GPS acceleration is compensated, which takes a heading too, 1/s; at or below 0 the compensation is off. This core has no GPS acceleration yet, so it runs on kp.
   compensatedKp: number;

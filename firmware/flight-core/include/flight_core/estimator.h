@@ -12,7 +12,8 @@ typedef struct {
     bool aligned;
     /* The attitude's heading follows the magnetometer, not just the gyro since alignment. */
     bool has_heading;
-    /* Since the last usable fresh field. */
+    /* Since the last usable fresh field; in the alignment window, since the last fresh finite one, as
+       it has no tilt yet to judge one by. */
     float mag_age_s;
     /* About world down: what the last usable field measured of the heading error, less the
        correction applied since, so each reading corrects until the next whatever the rates. */
