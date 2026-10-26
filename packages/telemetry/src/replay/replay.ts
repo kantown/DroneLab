@@ -26,7 +26,7 @@ import {
   type Waypoint,
 } from '@dronelab/protocol';
 
-import { OWN_DESCRIPTION, leaves, readLeaf, type ContractDescription } from '../log/description';
+import { OWN_DESCRIPTION, leaves, readLeaf } from '../log/description';
 import { LogReader, type LogModel } from '../log/read';
 import { HEADER_INTERVAL_US } from '../log/stream';
 import { LogWriter } from '../log/writer';
@@ -124,19 +124,17 @@ function concat(...parts: Uint8Array[]): Uint8Array {
   return out;
 }
 
-// Why the log cannot be checked, or undefined.
+// Why the log cannot be checked, or undefined. Past the layout check, the generated readers read
+// what replay feeds and reads, and only the log's ids may differ.
 function refusal(model: LogModel): string | undefined {
-  if (model.start.contractHash !== CONTRACT_HASH) {
-    if (model.description === undefined) return 'the log carries no complete description of its contract';
-    const difference = replayLayoutDifference(JSON.parse(model.description) as ContractDescription);
-    if (difference) return `the log lays out what replay feeds otherwise: ${difference}`;
-  }
-  const seen = new Set<number>();
+  const difference = model.contract.own ? undefined : replayLayoutDifference(model.contract.description);
+  if (difference) return `the log lays out what replay feeds otherwise: ${difference}`;
+  const seen = new Set<number | undefined>();
   for (let i = 0; i < model.frameCount; i++) {
     const frame = model.frame(i);
     if (frame.status !== 'accepted') continue;
-    if (frame.type !== MESSAGE_TYPE_SENSOR_FRAME) {
-      seen.add(frame.type);
+    if (frame.ownType !== MESSAGE_TYPE_SENSOR_FRAME) {
+      seen.add(frame.ownType);
       continue;
     }
     if (!seen.has(MESSAGE_TYPE_PARAMS)) return 'the log has no PARAMS before its first input';
@@ -151,7 +149,7 @@ function inputCount(model: LogModel): number {
   let count = 0;
   for (let i = 0; i < model.frameCount; i++) {
     const frame = model.frame(i);
-    if (frame.type === MESSAGE_TYPE_SENSOR_FRAME && frame.status === 'accepted') count++;
+    if (frame.ownType === MESSAGE_TYPE_SENSOR_FRAME && frame.status === 'accepted') count++;
   }
   return count;
 }
@@ -210,12 +208,12 @@ export class OpenLoopReplay {
     let budget = ticks;
     while (!this.done) {
       const entry = this.model.frame(this.frame);
-      if (entry.type === MESSAGE_TYPE_SENSOR_FRAME && entry.status === 'accepted') {
+      if (entry.ownType === MESSAGE_TYPE_SENSOR_FRAME && entry.status === 'accepted') {
         if (budget <= 0) break;
         budget--;
       }
       this.frame++;
-      if (entry.status === 'accepted') this.call(entry.type, entry.offset + FRAME_HEADER_SIZE, entry.size - FRAME_HEADER_SIZE - FRAME_CRC_SIZE, entry.timeUs!, this.frame - 1);
+      if (entry.status === 'accepted') this.call(entry.ownType!, entry.offset + FRAME_HEADER_SIZE, entry.size - FRAME_HEADER_SIZE - FRAME_CRC_SIZE, entry.timeUs!, this.frame - 1);
     }
     return this.done;
   }
@@ -242,7 +240,7 @@ export class OpenLoopReplay {
     return divergence ? { kind: 'divergence', ticks, divergence } : { kind: 'match', ticks };
   }
 
-  // The payload sizes are the message layer's, already checked.
+  // This reader's type: the payload sizes are the message layer's, already checked.
   private call(type: number, at: number, length: number, timeUs: number, frame: number) {
     const data = this.data;
     const writer = this.writer;
@@ -321,9 +319,11 @@ export class OpenLoopReplay {
     };
   }
 
+  // As the core is given them; nothing reads a refused log's.
   private firstParams(): FlightParams | undefined {
     const first = this.model.params[0];
-    return first && pin(first.value, this.options.pinned);
+    if (first === undefined || this.refused !== undefined) return undefined;
+    return pin(readFlightParams(this.data, this.model.frame(first.frame).offset + FRAME_HEADER_SIZE), this.options.pinned);
   }
 }
 

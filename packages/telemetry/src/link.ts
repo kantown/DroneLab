@@ -1,5 +1,6 @@
-import { CONTRACT_MESSAGE_TABLE, decodeMessage, type LogStart, type Message } from '@dronelab/protocol';
+import { CONTRACT_MESSAGE_TABLE, type LogStart } from '@dronelab/protocol';
 
+import type { LogContract, LogMessage } from './log/contract';
 import type { LogModel } from './log/read';
 import { LogStream, type LogReport, type StreamFrame } from './log/stream';
 import type { ByteSource } from './transport';
@@ -11,8 +12,9 @@ export interface LinkFrame {
 }
 
 export interface LinkListener {
-  onMessage?(message: Message, frame: LinkFrame): void;
-  // Counted and passed up undecoded: M5 decodes no reserved type, and forwards none.
+  onMessage?(message: LogMessage, frame: LinkFrame): void;
+  // Counted and passed up undecoded: M5 decodes no reserved type, and forwards none. Of this
+  // reader's type.
   onReserved?(type: number, name: string, frame: LinkFrame): void;
   // Everything after timeUs is void.
   onDiscontinuity?(timeUs: number): void;
@@ -25,6 +27,9 @@ export interface LinkOptions {
   // The header readLog found, as playback from a file has it. Without one the link waits for a
   // header copy, holding what it cannot decode yet.
   header?: LogStart;
+  // The contract readLog found with a header under another one than this reader's. Without it the
+  // link waits for the description, holding what it cannot decode yet.
+  contract?: LogContract;
   // The log the source plays as its chunks, from the start: the link takes its header, and after a
   // discontinuity at t reads on in the state a straight play has before the first chunk later than
   // t, so a seek changes nothing it delivers.
@@ -51,6 +56,7 @@ export class Link {
     const header = log?.start ?? options.header;
     this.stream = new LogStream({
       header,
+      contract: log?.contract ?? options.contract,
       start: (options.fileStart ?? header !== undefined) ? 'file' : 'baseline',
       holdUs: options.holdUs,
       onFrame: (frame) => this.deliver(frame),
@@ -98,11 +104,12 @@ export class Link {
     if (frame.offset + frame.size <= this.passedUntil) return;
     const at = { sequence: frame.sequence, timeUs: frame.timeUs! };
     if (frame.status === 'reserved') {
-      const name = CONTRACT_MESSAGE_TABLE.get(frame.type)!.name;
-      this.each((listener) => listener.onReserved?.(frame.type, name, at));
+      const type = frame.ownType!;
+      const name = CONTRACT_MESSAGE_TABLE.get(type)!.name;
+      this.each((listener) => listener.onReserved?.(type, name, at));
       return;
     }
-    const message = decodeMessage(frame.type, frame.payload);
+    const message = this.stream.contract!.decode(frame.type, frame.payload);
     this.each((listener) => listener.onMessage?.(message, at));
   }
 

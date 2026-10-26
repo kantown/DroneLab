@@ -201,12 +201,12 @@ describe('Link start states', () => {
 });
 
 describe('Link given a header', () => {
-  it('refuses a restart into another contract, and delivers nothing after it', () => {
+  it('refuses a restart into a newer format version, and delivers nothing after it', () => {
     const a = simLog({ ticks: 40 });
-    const b = simLog({ ticks: 30, start: logStart({ sessionId: 0xb0b, contractHash: 0x1234abcd }) });
+    const b = simLog({ ticks: 30, start: logStart({ sessionId: 0xb0b, formatVersion: 2 }) });
     const { link, telemetry } = feed([a, b], { header: logStart() });
     expect(link.report).toMatchObject({ restarts: 1, repeats: 0, duplicates: 0, gaps: [], frames: framesOf(a).length + framesOf(b).length });
-    expect(link.report.refusal).toMatch(/0x1234abcd/);
+    expect(link.report.refusal).toMatch(/version 2 is newer/);
     expect(telemetry.ticks).toEqual(ticksOf(read(a).model));
   });
 
@@ -233,9 +233,9 @@ describe('Link given a header', () => {
     expect(telemetry.ticks).toEqual(ticksOf(model));
   });
 
-  it('refuses a header under another contract', () => {
+  it('refuses a header of a newer format version', () => {
     const [, b] = MockTransport.pair();
-    expect(() => new Link(b, { header: logStart({ contractHash: 0x1234abcd }) })).toThrow(/0x1234abcd/);
+    expect(() => new Link(b, { header: logStart({ formatVersion: 2 }) })).toThrow(/version 2 is newer/);
   });
 });
 
@@ -275,19 +275,19 @@ describe('Link without a header', () => {
     expect(telemetry.ticks).toEqual([]);
   });
 
-  it('refuses a log under another contract, and delivers nothing from it', () => {
-    const { link, telemetry } = feed([simLog({ ticks: 10, start: logStart({ contractHash: 0x1234abcd }) })]);
-    expect(link.report.refusal).toMatch(/0x1234abcd/);
+  it('refuses a log of a newer format version, and delivers nothing from it', () => {
+    const { link, telemetry } = feed([simLog({ ticks: 10, start: logStart({ formatVersion: 2 }) })]);
+    expect(link.report.refusal).toMatch(/version 2 is newer/);
     expect(telemetry.ticks).toEqual([]);
   });
 
   it('drops what it held at a refusal, once, and holds nothing after it', () => {
-    const bytes = simLog({ ticks: 20, start: logStart({ contractHash: 0x1234abcd }) });
+    const bytes = simLog({ ticks: 20, start: logStart({ formatVersion: 2 }) });
     const frames = framesOf(bytes);
     const end = frames.map((f) => f.type).lastIndexOf(MESSAGE_TYPE_LOG_START);
     const { source, link, telemetry } = hand();
     source.bytes(bytes.subarray(frames[8]!.offset));
-    expect(link.report.refusal).toMatch(/0x1234abcd/);
+    expect(link.report.refusal).toMatch(/version 2 is newer/);
     expect(link.report.heldDropped).toBe(end - 8);
     source.end();
     expect(link.report.heldDropped).toBe(end - 8);

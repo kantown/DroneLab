@@ -30,15 +30,17 @@ import { LogWriter, OWN_DESCRIPTION } from '../src';
 
 const camelCase = (snake: string) => snake.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase());
 
-// A value of every field of `struct`, exact in its kind, so it reads back equal.
+// A value of every field of `struct`, exact in its kind and its enum or flag set, so it reads back
+// equal by name too.
 export function sample<T>(struct: string, seed: number): T {
   const value: Record<string, unknown> = {};
   (OWN_DESCRIPTION.structs[struct]?.fields ?? []).forEach(([name, kind, , holds], i) => {
     const key = camelCase(name);
     const values = Object.values(OWN_DESCRIPTION.enums[holds ?? ''] ?? {});
+    const bits = Object.values(OWN_DESCRIPTION.flagSets[holds ?? ''] ?? {}).reduce((mask, bit) => mask + 2 ** bit, 0);
     if (kind === 'f32') value[key] = Math.fround(Math.sin(seed * 0.37 + i * 1.3) * (i + 1));
     else if (kind === 'i32') value[key] = -((seed * 1000 + i * 7919) % 2 ** 30) - 1;
-    else if (kind === 'u32') value[key] = values.length > 0 ? values[(seed + i) % values.length] : (seed * 7 + i) % 64;
+    else if (kind === 'u32') value[key] = values.length > 0 ? values[(seed + i) % values.length] : ((seed * 7 + i) % 64) & (bits || 63);
     else value[key] = sample(kind, seed * 3 + i);
   });
   return value as T;
