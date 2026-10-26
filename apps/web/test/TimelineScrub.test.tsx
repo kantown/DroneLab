@@ -54,6 +54,12 @@ it('seeks to the log’s very end from the scrubber’s, at an f32 period that d
   view.rerender(<Timeline {...props(onSeek, { controlDtS: dtS, durationS: 0.598, scrub: { timeS: 0.598, markers: [], onSeek } })} />);
   expect(range().value).toBe('299');
 
+  // A log from a clock that drifts ends a fraction of a period past its last whole one.
+  view.rerender(<Timeline {...props(onSeek, { controlDtS: dtS, durationS: 0.5987, scrub: { timeS: 0.1, markers: [], onSeek } })} />);
+  expect(range().max).toBe('299');
+  fireEvent.change(range(), { target: { value: '299' } });
+  expect(onSeek).toHaveBeenLastCalledWith(0.5987);
+
   view.rerender(<Timeline {...props(onSeek, { controlDtS: 0, durationS: 0.598, scrub: { timeS: 0.25, markers: [], onSeek } })} />);
   expect(range()).toMatchObject({ max: '598', value: '250' });
   view.rerender(<Timeline {...props(onSeek, { durationS: 0, scrub: { timeS: 0, markers: [], onSeek } })} />);

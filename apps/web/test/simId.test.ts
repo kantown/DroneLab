@@ -121,7 +121,13 @@ it('restarts the dev server on a change to a source, and only to a source', () =
 
 it('restarts it for no file the id leaves out, nor for a directory', () => {
   const server = serve(simIdPlugin(root));
-  for (const path of ['packages/physics/src/.quad.ts.swp', 'packages/physics/src/.DS_Store', 'packages/scenarios/src/.cache/x.ts']) {
+  for (const path of [
+    'packages/physics/src/.quad.ts.swp',
+    'packages/physics/src/.DS_Store',
+    'packages/physics/src/geo/.wgs84.ts.swp',
+    'packages/scenarios/src/.cache/x.ts',
+    'packages/scenarios/src/missions/.cache/x.ts',
+  ]) {
     server.changed?.('add', join(root, path));
     server.changed?.('change', join(root, path));
     server.changed?.('unlink', join(root, path));

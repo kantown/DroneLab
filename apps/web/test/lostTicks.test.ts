@@ -58,11 +58,13 @@ describe('a tick that lost the frames placing the vehicle', () => {
     expect(shownOverlays({ ...map, samples: [...map.samples.slice(0, -1), lost] }, shownSample(map.samples, null)).estimate).toBeNull();
   });
 
-  it('starts at the initial pose when no sample so far places the vehicle', () => {
+  it('goes back to the last sample that places the vehicle, or to the initial pose without one', () => {
     const initial = { positionM: { x: 1, y: 2, z: -3 }, attitude: { w: 1, x: 0, y: 0, z: 0 } };
     const lost = quadSample(0, { positionM: { x: Number.NaN, y: 0, z: 0 } });
     const turned = quadSample(0, { attitude: { w: Number.NaN, x: 0, y: 0, z: 0 } });
     expect(poseAt([lost, turned], 1, initial)).toBe(initial);
+    const first = quadSample(0, { positionM: { x: 4, y: 5, z: -6 } });
+    expect(poseAt([first, lost, turned], 2, initial)).toBe(first);
     expect(poseAt([], -1, initial)).toBe(initial);
     expect(['x', 'y', 'z'].every((axis) => !posed(quadSample(0, { positionM: { x: 0, y: 0, z: 0, [axis]: Number.POSITIVE_INFINITY } })))).toBe(true);
     expect(['w', 'x', 'y', 'z'].every((part) => !posed(quadSample(0, { attitude: { w: 1, x: 0, y: 0, z: 0, [part]: Number.NaN } })))).toBe(true);

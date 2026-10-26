@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { cleanup, render, screen } from '@testing-library/react';
+import { Profiler } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { ViewBoundary } from '../src/ViewBoundary';
@@ -68,4 +69,19 @@ it('stays down when the view fails again, and without anything to retry on', () 
     </ViewBoundary>,
   );
   expect(screen.getByText('The map could not load: a bad frame.')).toBeTruthy();
+});
+
+it('draws a working view once for each change in what it retries on, as a log plays', () => {
+  const commits = vi.fn();
+  const shown = (retry: number) => (
+    <Profiler id="view" onRender={commits}>
+      <ViewBoundary name="map" retry={retry}>
+        <View fails={false} />
+      </ViewBoundary>
+    </Profiler>
+  );
+  const { rerender } = render(shown(1));
+  commits.mockClear();
+  rerender(shown(2));
+  expect(commits).toHaveBeenCalledOnce();
 });
