@@ -267,6 +267,9 @@ importers:
 
   packages/telemetry:
     dependencies:
+      '@dronelab/physics':
+        specifier: workspace:*
+        version: link:../physics
       '@dronelab/sim-sensors':
         specifier: workspace:*
         version: link:../sim-sensors
