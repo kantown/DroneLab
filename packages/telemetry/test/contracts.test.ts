@@ -19,6 +19,7 @@ import {
   MESSAGE_TYPE_SCHEMA,
   MESSAGE_TYPE_SIM_TRUTH,
   decodeMessage,
+  fnv1a32,
   type Message,
 } from '@dronelab/protocol';
 import { createRng } from '@dronelab/sim-sensors';
@@ -341,6 +342,24 @@ describe('the description', () => {
     }
   });
 
+  it('refuses, in readLog and Link alike, a description that is not UTF-8 or starts with a BOM', () => {
+    const text = new TextEncoder().encode(OLDER.text);
+    const notUtf8 = text.slice();
+    notUtf8[OLDER.text.indexOf('FLIGHT_MODE_MISSION')] = 0xff;
+    for (const [bytes, why] of [
+      [notUtf8, /not valid/],
+      [concat(Uint8Array.of(0xef, 0xbb, 0xbf), text), /JSON/],
+    ] as const) {
+      const hash = fnv1a32(bytes);
+      const log = foreignLog({ ...OLDER, hash }, RUN, { copy: () => bytes });
+      const result = readLog(log);
+      expect(result.ok).toBe(false);
+      expect(!result.ok && result.reason).toMatch(new RegExp(`^the description of the log's contract 0x${hash.toString(16).padStart(8, '0')} cannot be read: `));
+      expect(!result.ok && result.reason).toMatch(why);
+      expect(feed([log]).link.report.refusal).toBe(!result.ok && result.reason);
+    }
+  });
+
   it('is needed by a LogReader under another contract', () => {
     expect(() => new LogReader(logStart({ contractHash: OLDER.hash }))).toThrow(`the log's contract 0x${OLDER.hash.toString(16).padStart(8, '0')} needs its description`);
     expect(() => new LogReader(logStart({ contractHash: OLDER.hash }), LogContract.OWN)).toThrow(/needs its description/);
@@ -541,6 +560,14 @@ describe('what this reader does not know', () => {
     const { link, telemetry } = playThrough(model.chunks(), { log: model });
     expect(link.report.contract.unknownBits).toEqual(report.contract.unknownBits);
     expect(telemetry.ticks[10]!.output!.flags).toBe(FLIGHT_FLAG_NO_HEADING + FLIGHT_FLAG_FAILSAFE);
+  });
+
+  it('counts no output an orphan when it cannot read the inputs', () => {
+    const contract = changed((d) => void (d.structs.TickInput!.fields = d.structs.TickInput!.fields.map((field) => (field[0] === 'tick' ? ['step', 'u32', field[2]] : field))));
+    const { model, report } = read(foreignLog(contract, RUN));
+    expect(report.contract.unreadMessages).toEqual({ MESSAGE_TYPE_SENSOR_FRAME: TICKS });
+    expect(report).toMatchObject({ orphanOutputs: 0, lostTicks: 0 });
+    expect(ticksOf(model).map((view) => view.output)).toStrictEqual(ticksOf(current.model).map((view) => view.output));
   });
 
   it('lists in a column the bits both sets name', () => {

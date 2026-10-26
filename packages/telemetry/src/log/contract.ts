@@ -246,6 +246,8 @@ export class LogContract {
   readonly own: boolean;
   readonly description: ContractDescription;
   readonly table: MessageTable;
+  // Whether this reader reads the log's SENSOR_FRAMEs.
+  readonly readsInputs: boolean;
   private readonly fieldDifferences: FieldDifferences;
   private readonly rows = new Map<number, Row>();
   private readonly pairing: Pairing;
@@ -262,6 +264,7 @@ export class LogContract {
     this.pairing = new Pairing(this.description);
     this.fieldDifferences = this.own ? { missingFields: [], unknownFields: [], changedFields: [] } : this.pairing.differences();
     for (const layout of rows) this.rows.set(layout.type, this.build(layout));
+    this.readsInputs = [...this.rows.values()].some((row) => row.ownType === MESSAGE_TYPE_SENSOR_FRAME && row.handling === 'read');
   }
 
   differences(): FieldDifferences {

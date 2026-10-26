@@ -103,7 +103,7 @@ export interface ForeignLogOptions {
   start?: LogStart;
   intervalUs?: number;
   // The description each header copy carries, by its number from 0: the contract's by default.
-  copy?: (copy: number) => string;
+  copy?: (copy: number) => string | Uint8Array;
 }
 
 // A log written under `contract` as LogWriter writes one under this reader's: the header before the
@@ -116,7 +116,8 @@ export function foreignLog(contract: Contract, entries: readonly (Timed | Raw)[]
   let copies = 0;
   const frame = (type: number, payload: Uint8Array, timeUs: number) => frames.push(rawFrame(type, sequence++, timeUs, payload));
   const header = (timeUs: number) => {
-    const text = new TextEncoder().encode(options.copy?.(copies) ?? contract.text);
+    const copied = options.copy?.(copies) ?? contract.text;
+    const text = typeof copied === 'string' ? new TextEncoder().encode(copied) : copied;
     copies++;
     frame(MESSAGE_TYPE_LOG_START, encodeMessage({ type: MESSAGE_TYPE_LOG_START, payload: start }), timeUs);
     for (let offset = 0; offset < text.length; offset += FRAME_SCHEMA_CHUNK_MAX) {

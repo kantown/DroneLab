@@ -116,7 +116,8 @@ export function contractOf(hash: number, description: Uint8Array | undefined): L
   if (hash === CONTRACT_HASH) return LogContract.OWN;
   if (description === undefined) return `the log's contract ${hex(hash)} has no complete description in any header copy`;
   try {
-    return new LogContract(new TextDecoder().decode(description));
+    // Only text that encodes back to the same bytes keeps the hash they were checked against.
+    return new LogContract(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(description));
   } catch (error) {
     return `the description of the log's contract ${hex(hash)} cannot be read: ${(error as Error).message}`;
   }
@@ -246,7 +247,8 @@ class Ticks implements TickState {
   // Whether the frame belongs to the tick it names, counting what it shows on the way. The last
   // input is never past the entry, so an input at or before it is caught here or as the entry's
   // second input.
-  accept(bit: number, tick: number, report: LogReport): boolean {
+  // `inputs`: whether the log's inputs are read at all, without which no output has one.
+  accept(bit: number, tick: number, report: LogReport, inputs: boolean): boolean {
     if (this.entry !== undefined && tick < this.entry) {
       report.tickRepeats++;
       return false;
@@ -264,7 +266,7 @@ class Ticks implements TickState {
     if (bit === INPUT) {
       if (this.lastInput !== undefined) report.lostTicks += tick - this.lastInput - 1;
       this.lastInput = tick;
-    } else if (bit === OUTPUT && !(this.filled & INPUT)) report.orphanOutputs++;
+    } else if (bit === OUTPUT && inputs && !(this.filled & INPUT)) report.orphanOutputs++;
     return true;
   }
 }
@@ -541,7 +543,7 @@ export class LogStream {
     const bit = TICK_BIT[ownType!];
     if (bit !== undefined) {
       tick = view(frame.payload).getUint32(tickAt!, true);
-      if (!this.ticks.accept(bit, tick, report)) {
+      if (!this.ticks.accept(bit, tick, report, this.logContract!.readsInputs)) {
         emit('tickSkipped', { timeUs, lostBefore, tick });
         return;
       }
