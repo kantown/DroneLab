@@ -25,6 +25,7 @@ import {
   createQuadSim,
   QUAD_SAMPLE_FIELDS,
   QUAD_V1_SAMPLE_FIELDS,
+  type QuadCriteria,
   type QuadEvent,
   type QuadEventAt,
   type QuadOutput,
@@ -196,6 +197,13 @@ const NAVIGATION_KEYS = [
   'maxYawRateRadS',
   'acceptanceRadiusM',
 ] as const satisfies readonly (keyof NavigationParams)[];
+const NAVIGATION_CRITERIA_KEYS = [
+  'maxPositionErrorM',
+  'maxAltitudeErrorM',
+  'maxEstimateErrorRad',
+  'maxClimbMS',
+  'maxAltitudeOvershootM',
+] as const satisfies readonly (keyof QuadCriteria)[];
 const GEODETIC_KEYS = ['latitudeRad', 'longitudeRad', 'altitudeM'] as const;
 const V1_KINDS = ['params', 'imu', 'setpoint', 'kick'] as const;
 const KINDS = [...V1_KINDS, 'gps', 'baro', 'mag', 'mission'] as const satisfies readonly QuadEvent['kind'][];
@@ -216,7 +224,7 @@ function parseScenario(value: unknown, path: string, version: QuadRecordingVersi
     vehicle: parseVehicle(scenario.vehicle, `${path}.vehicle`),
     flight: parseFlight(scenario.flight, `${path}.flight`, version),
     imu: parseImu(scenario.imu, `${path}.imu`),
-    criteria: numbers(scenario.criteria, `${path}.criteria`, ['settledFromS', 'maxTiltErrorRad', 'maxYawRateErrorRadS']),
+    criteria: parseCriteria(scenario.criteria, `${path}.criteria`, version),
   };
   // Version 1 had none of these.
   if (version === 1) return parsed;
@@ -225,6 +233,16 @@ function parseScenario(value: unknown, path: string, version: QuadRecordingVersi
   if (scenario.baro !== undefined) parsed.baro = parseSensor(scenario.baro, `${path}.baro`, parseBaroParams);
   if (scenario.mag !== undefined) parsed.mag = parseSensor(scenario.mag, `${path}.mag`, parseMagParams);
   if (scenario.mission !== undefined) parsed.mission = parseWaypoints(scenario.mission, `${path}.mission`);
+  return parsed;
+}
+
+function parseCriteria(value: unknown, path: string, version: QuadRecordingVersion): QuadCriteria {
+  const criteria = object(value, path);
+  const parsed: QuadCriteria = numbers(criteria, path, ['settledFromS', 'maxTiltErrorRad', 'maxYawRateErrorRadS']);
+  // Version 1 had none of the navigation checks, each of which a scenario may leave out.
+  if (version === 1) return parsed;
+  for (const key of NAVIGATION_CRITERIA_KEYS) if (criteria[key] !== undefined) parsed[key] = finite(criteria[key], `${path}.${key}`);
+  if (criteria.mission !== undefined) parsed.mission = numbers(criteria.mission, `${path}.mission`, ['maxLegS', 'maxOvershootM']);
   return parsed;
 }
 

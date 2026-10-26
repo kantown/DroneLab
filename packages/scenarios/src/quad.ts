@@ -2,7 +2,9 @@ import {
   FLIGHT_FLAG_FAILSAFE,
   FLIGHT_FLAG_UNALIGNED,
   FLIGHT_MISSION_CAPACITY,
+  FLIGHT_MODE_ALTITUDE,
   FLIGHT_MODE_ANGLE,
+  FLIGHT_MODE_POSITION,
   SENSOR_FRESH_BARO,
   SENSOR_FRESH_GPS,
   SENSOR_FRESH_MAG,
@@ -19,6 +21,7 @@ import {
   checkOrigin,
   fromBinaryAngle,
   multiply,
+  nedFromGeodetic,
   rotateInverse,
   specificForceMS2,
   STANDARD_GRAVITY_MS2,
@@ -114,6 +117,40 @@ export interface QuadCriteria {
   maxTiltErrorRad: number;
   // Body z.
   maxYawRateErrorRadS: number;
+  // The navigation checks, each judged only when set. The position ones only in POSITION: the true
+  // position against the target's, horizontally from the origin, so off by the GPS's error, and the
+  // altitude above the start.
+  maxPositionErrorM?: number;
+  maxAltitudeErrorM?: number;
+  // The rotation angle between the true tilt and the core's estimate of it.
+  maxEstimateErrorRad?: number;
+  // True, upwards.
+  maxClimbMS?: number;
+  // In ALTITUDE, once a climb or descent stops: how far the quad goes on past the altitude it holds
+  // when the hold ends, so a hold long enough to settle.
+  maxAltitudeOvershootM?: number;
+  mission?: QuadMissionCriteria;
+}
+
+// Judged on the core's estimate, from home, as the core flies the waypoints: the index steps through
+// them in order and the last is reached within the acceptance radius. A leg runs from the release, or
+// from reaching the waypoint before. The overshoot is how far past a waypoint, along its leg, the
+// quad goes before it reaches the next. Each mission loaded starts the order and the leg anew, from
+// the waypoint it names and where the estimate is.
+export interface QuadMissionCriteria {
+  maxLegS: number;
+  maxOvershootM: number;
+}
+
+// What the navigation checks judge a run against besides its samples; a scenario has each.
+export interface QuadRunContext {
+  // Where a POSITION target's latitude and longitude are measured from.
+  origin?: Geodetic;
+  // The waypoints loaded at tick 0, and the params whose acceptance radius reached them.
+  mission?: readonly QuadWaypoint[];
+  flight?: FlightParams;
+  // The run's events, whose missions load in their ticks: samples[i] is the one at tick i.
+  events?: readonly QuadEventAt[];
 }
 
 export interface QuadSensor<P> {
@@ -534,10 +571,10 @@ export const QUAD_V1_SAMPLE_FIELDS: readonly Field[] = [
   ...outputFields((s) => s.output.flags & (FLIGHT_FLAG_FAILSAFE | FLIGHT_FLAG_UNALIGNED)),
 ];
 
-export function evaluateQuadRun(samples: readonly QuadSample[], criteria: QuadCriteria): QuadVerdict {
+export function evaluateQuadRun(samples: readonly QuadSample[], criteria: QuadCriteria, context: QuadRunContext = {}): QuadVerdict {
   const inUnit = (x: number) => x >= 0 && x <= 1;
   const settled = (s: QuadSample) => s.tS >= criteria.settledFromS;
-  const checks: [string, (s: QuadSample) => boolean][] = [
+  const checks: [string, (s: QuadSample, i: number) => boolean][] = [
     ['finite values', (s) => QUAD_SAMPLE_FIELDS.every(([, get]) => Number.isFinite(get(s)))],
     ['motors in [0, 1]', (s) => MOTORS.every((m) => inUnit(s.output[m]))],
     ['no failsafe', (s) => (s.output.flags & FLIGHT_FLAG_FAILSAFE) === 0],
@@ -548,15 +585,137 @@ export function evaluateQuadRun(samples: readonly QuadSample[], criteria: QuadCr
       (s) => !settled(s) || Math.abs(s.bodyRateRadS.z - s.target.yawRateRadS) < criteria.maxYawRateErrorRadS,
     ],
   ];
+  const failures: string[] = [];
+  const holding = (s: QuadSample) => settled(s) && s.target.mode === FLIGHT_MODE_POSITION;
+  const within = (name: string, limit: number | undefined, value: (s: QuadSample, i: number) => number, judged = settled) => {
+    if (limit !== undefined) checks.push([name, (s, i) => !judged(s) || value(s, i) < limit]);
+  };
 
-  const failures = checks.flatMap(([name, ok]) => {
-    const bad = samples.find((s) => !ok(s));
-    return bad ? [`${name} violated at t=${bad.tS.toFixed(3)} s`] : [];
-  });
+  const { origin } = context;
+  if (criteria.maxPositionErrorM !== undefined && !origin) failures.push('no origin to place the target from');
+  within('settled position error', origin && criteria.maxPositionErrorM, (s) => horizontalM(s.positionM, targetNed(origin!, s.target)), holding);
+  const startDownM = samples[0]?.positionM.z ?? 0;
+  within('settled altitude error', criteria.maxAltitudeErrorM, (s) => Math.abs(startDownM - s.positionM.z - s.target.altitudeM), holding);
+  within('settled estimate error', criteria.maxEstimateErrorRad, (s) => tiltErrorRad(s.attitude, tiltRad(s.output.attitude)));
+  within('settled climb rate', criteria.maxClimbMS, (s) => -s.velocityMS.z);
+  if (criteria.maxAltitudeOvershootM !== undefined) {
+    const overshootM = altitudeOvershootM(samples);
+    within('altitude overshoot', criteria.maxAltitudeOvershootM, (_, i) => overshootM[i]!);
+  }
+
+  if (criteria.mission) {
+    const { mission = [], flight, events = [] } = context;
+    if (mission.length === 0 || !flight) {
+      failures.push('no mission to judge');
+    } else {
+      const loads = missionLoads(mission, events);
+      const legs = missionLegs(samples, loads, flight.navigation.acceptanceRadiusM);
+      checks.push([
+        'mission order',
+        (s, i) => {
+          const loaded = loads.get(i);
+          return [0, 1].includes(s.output.missionIndex - (loaded ? loaded.current : samples[i - 1]!.output.missionIndex));
+        },
+      ]);
+      within('mission leg time', criteria.mission.maxLegS, (_, i) => legs.elapsedS[i]!, () => true);
+      within('mission overshoot', criteria.mission.maxOvershootM, (_, i) => legs.overshootM[i]!, () => true);
+      if (!legs.completed) failures.push('mission not completed');
+    }
+  }
+
+  failures.unshift(
+    ...checks.flatMap(([name, ok]) => {
+      const bad = samples.findIndex((s, i) => !ok(s, i));
+      return bad >= 0 ? [`${name} violated at t=${samples[bad]!.tS.toFixed(3)} s`] : [];
+    }),
+  );
   if (!samples.some(settled)) failures.push(`no samples at or after t=${criteria.settledFromS} s`);
 
   return { passed: failures.length === 0, failures };
 }
+
+const horizontalM = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.y - b.y);
+const targetNed = (origin: Geodetic, { latitudeRad, longitudeRad }: QuadTarget) => nedFromGeodetic(origin, { latitudeRad, longitudeRad, altitudeM: origin.altitudeM });
+// Where the core flies a waypoint: NED from the home in the sample.
+const fromHome = (s: QuadSample, { latitudeRad, longitudeRad, altitudeM }: QuadWaypoint): Vec3 => {
+  const home = { latitudeRad: s.output.homeLatitudeRad, longitudeRad: s.output.homeLongitudeRad, altitudeM: 0 };
+  return { ...nedFromGeodetic(home, { latitudeRad, longitudeRad, altitudeM: 0 }), z: -altitudeM };
+};
+
+// Per sample: 0 outside a hold that follows a climb or descent in ALTITUDE.
+function altitudeOvershootM(samples: readonly QuadSample[]): number[] {
+  const overshootM = samples.map(() => 0);
+  const inAltitude = (s: QuadSample | undefined) => s !== undefined && s.target.mode === FLIGHT_MODE_ALTITUDE;
+  const holds = (s: QuadSample | undefined) => inAltitude(s) && s!.target.climbRateMS === 0;
+  for (let start = 1; start < samples.length; start++) {
+    const before = samples[start - 1]!;
+    if (!holds(samples[start]) || !inAltitude(before) || holds(before)) continue;
+    let end = start;
+    while (holds(samples[end + 1])) end++;
+    const direction = Math.sign(before.target.climbRateMS);
+    for (let i = start; i <= end; i++) overshootM[i] = direction * (samples[end]!.positionM.z - samples[i]!.positionM.z);
+    start = end;
+  }
+  return overshootM;
+}
+
+interface MissionLoad {
+  waypoints: readonly QuadWaypoint[];
+  current: number;
+}
+
+// By tick, the mission the core flies from it: of several loaded in one tick, the last.
+function missionLoads(mission: readonly QuadWaypoint[], events: readonly QuadEventAt[]): Map<number, MissionLoad> {
+  const loads = new Map([[0, { waypoints: mission, current: 0 }]]);
+  for (const { tick, event } of events) if (event.kind === 'mission') loads.set(tick, event);
+  return loads;
+}
+
+// Per sample: the time into the leg being flown, up to the sample that reaches its waypoint and 0
+// after the last, and how far along the last leg completed the estimate is past its waypoint.
+function missionLegs(samples: readonly QuadSample[], loads: ReadonlyMap<number, MissionLoad>, radiusM: number) {
+  const elapsedS = samples.map(() => 0);
+  const overshootM = samples.map(() => Number.NEGATIVE_INFINITY);
+  const release = samples.findIndex((s) => !s.held);
+  if (release < 0) return { elapsedS, overshootM, completed: false };
+  let load = loads.get(0)!;
+  let leg = 0;
+  let legStartS = 0;
+  let from = ZERO;
+  let past: { waypoint: Vec3; along: Vec3 } | null = null;
+  let completed = false;
+  for (let i = 0; i < samples.length; i++) {
+    load = loads.get(i) ?? load;
+    if (i < release) continue;
+    const s = samples[i]!;
+    const mission = load.waypoints;
+    if (i === release || loads.has(i)) {
+      leg = load.current;
+      legStartS = s.tS;
+      from = s.output.positionM;
+      completed = false;
+    }
+    if (!completed && mission.length > 0) {
+      elapsedS[i] = s.tS - legStartS;
+      const waypoint = fromHome(s, mission[leg]!);
+      if (leg < mission.length - 1 ? s.output.missionIndex > leg : distance(s.output.positionM, waypoint) < radiusM) {
+        const lengthM = horizontalM(waypoint, from);
+        past = lengthM < radiusM ? null : { waypoint, along: { x: (waypoint.x - from.x) / lengthM, y: (waypoint.y - from.y) / lengthM, z: 0 } };
+        from = waypoint;
+        legStartS = s.tS;
+        if (leg === mission.length - 1) completed = true;
+        else leg = Math.min(s.output.missionIndex, mission.length - 1);
+      }
+    }
+    if (past) {
+      const p = s.output.positionM;
+      overshootM[i] = (p.x - past.waypoint.x) * past.along.x + (p.y - past.waypoint.y) * past.along.y;
+    }
+  }
+  return { elapsedS, overshootM, completed };
+}
+
+const distance = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
 export interface Tilt {
   rollRad: number;

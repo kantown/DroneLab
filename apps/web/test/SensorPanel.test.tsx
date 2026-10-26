@@ -195,4 +195,22 @@ describe('keepTunedSensors', () => {
     fireEvent.click(outage('Barometer'));
     expect(keepTunedSensors(live(), scenario).map((e) => e.event.kind)).toEqual(['gps', 'baro', 'mag']);
   });
+
+  it('keeps no sensor the schedule had set by the run’s tick, which Reset plays again', async () => {
+    await renderRunning();
+    fireEvent.click(outage('Magnetometer'));
+    const lost = { kind: 'mag' as const, params: { ...mag, outage: true } };
+    // Five steps in, the sim has reached tick 5 and played its events.
+    expect(keepTunedSensors(live(), scenario, [{ tick: 5, event: lost }])).toEqual([]);
+    expect(keepTunedSensors(live(), scenario, [{ tick: 6, event: lost }])).toEqual([{ tick: 0, event: lost }]);
+    const elsewhere = [
+      { tick: 5, event: { kind: 'gps' as const, params: { ...gps, outage: true } } },
+      { tick: 5, event: { kind: 'baro' as const, params: { ...baro, outage: true } } },
+    ];
+    expect(keepTunedSensors(live(), scenario, elsewhere)).toEqual([
+      { tick: 0, event: { kind: 'gps', params: gps } },
+      { tick: 0, event: { kind: 'baro', params: baro } },
+      { tick: 0, event: lost },
+    ]);
+  });
 });

@@ -131,6 +131,14 @@ describe('createQuadSim', () => {
       expected = held(expected, sample.output);
     }
     expect(evaluateQuadRun(sim.samples, scenario.criteria)).toEqual({ passed: false, failures: ['aligned when settled violated at t=0.010 s'] });
+    // Never released, it flies no leg of a mission. The fixture core reports waypoint 19 from the
+    // start, out of order for a mission loaded at 0.
+    const mission = [{ latitudeRad: 0, longitudeRad: 0, altitudeM: 1 }];
+    const flown = { ...scenario.criteria, mission: { maxLegS: 1, maxOvershootM: 1 } };
+    expect(evaluateQuadRun(sim.samples, flown, { mission, flight: scenario.flight })).toEqual({
+      passed: false,
+      failures: ['aligned when settled violated at t=0.010 s', 'mission order violated at t=0.000 s', 'mission not completed'],
+    });
   });
 
   it('kicks the body rates of the released vehicle, which the gyro reads from that tick', () => {

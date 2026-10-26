@@ -5,10 +5,10 @@ import {
   evaluateAxisRun,
   evaluateQuadRun,
   quadRollRecovery,
-  quadSquareMission,
   relocateQuadScenario,
   tiltRad,
   type ImportedAxisRecording,
+  type QuadCriteria,
   type QuadEventAt,
   type QuadRecording,
   type QuadScenario,
@@ -19,6 +19,7 @@ import {
 import { lazy, Suspense, useEffect, useId, useMemo, useState } from 'react';
 
 import { AxisRunCharts, AxisRunSubtitle } from './AxisRunView';
+import { BUILT_IN, NO_EVENTS, type Choice } from './builtIn';
 import { formatDeg } from './chart';
 import { ImuPanel, keepTunedImu } from './ImuPanel';
 import { KickControl } from './KickControl';
@@ -48,20 +49,35 @@ async function loadFlightCore(): Promise<FlightCore> {
   return createFlightCore(await response.arrayBuffer());
 }
 
-const BUILT_IN: readonly QuadScenario[] = [quadRollRecovery, quadSquareMission];
 const NO_WAYPOINTS: readonly QuadWaypoint[] = [];
-const NO_EVENTS: readonly QuadEventAt[] = [];
 
 const capitalized = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 const tiltText = ({ rollRad, pitchRad }: Tilt) => `roll ${formatDeg(rollRad * DEG)}, pitch ${formatDeg(pitchRad * DEG)}`;
 
+// Each check the criteria set, as the subtitle words it.
+function criteriaClauses(criteria: QuadCriteria): string[] {
+  const optional = (limit: number | undefined, clause: (limit: number) => string) => (limit === undefined ? [] : [clause(limit)]);
+  return [
+    `the tilt error < ${formatDeg(criteria.maxTiltErrorRad * DEG, 1)}`,
+    `the yaw rate error < ${formatDeg(criteria.maxYawRateErrorRadS * DEG, 1)}/s`,
+    ...optional(criteria.maxPositionErrorM, (m) => `the position error < ${m.toFixed(1)} m`),
+    ...optional(criteria.maxAltitudeErrorM, (m) => `the altitude error < ${m.toFixed(2)} m`),
+    ...optional(criteria.maxEstimateErrorRad, (rad) => `the tilt estimate error < ${formatDeg(rad * DEG, 2)}`),
+    ...optional(criteria.maxClimbMS, (ms) => `the climb rate < ${ms.toFixed(1)} m/s`),
+    ...optional(criteria.maxAltitudeOvershootM, (m) => `the altitude overshoot < ${m.toFixed(2)} m`),
+  ];
+}
+
 function QuadSubtitle({ scenario }: { scenario: QuadScenario }) {
   const { criteria } = scenario;
+  const clauses = criteriaClauses(criteria);
   return (
     <p className="subtitle">
-      {tiltText(tiltRad(scenario.initial.attitude))} → {tiltText(scenario.target)}, pass when the tilt error &lt;{' '}
-      {formatDeg(criteria.maxTiltErrorRad * DEG, 1)} and the yaw rate error &lt; {formatDeg(criteria.maxYawRateErrorRadS * DEG, 1)}/s for t ∈ [
-      {criteria.settledFromS}, {scenario.durationS}] s. Held still until {scenario.releaseS} s after the core aligns.
+      {tiltText(tiltRad(scenario.initial.attitude))} → {tiltText(scenario.target)}, pass when {clauses.slice(0, -1).join(', ')} and {clauses.at(-1)} for t
+      ∈ [{criteria.settledFromS}, {scenario.durationS}] s
+      {criteria.mission &&
+        `, with each waypoint reached in turn, every leg within ${criteria.mission.maxLegS} s and no more than ${criteria.mission.maxOvershootM} m past its waypoint`}
+      . Held still until {scenario.releaseS} s after the core aligns.
     </p>
   );
 }
@@ -78,7 +94,7 @@ function Verdict({ verdict }: { verdict: QuadVerdict }) {
 }
 
 // The built-in scenarios, after the one the page was given if it is not one of them.
-function ScenarioPicker({ given, chosen, disabled, onChoose }: { given: QuadScenario; chosen: QuadScenario; disabled: boolean; onChoose(scenario: QuadScenario): void }) {
+function ScenarioPicker({ given, chosen, disabled, onChoose }: { given: Choice; chosen: Choice; disabled: boolean; onChoose(choice: Choice): void }) {
   const id = useId();
   const choices = BUILT_IN.includes(given) ? BUILT_IN : [given, ...BUILT_IN];
   return (
@@ -87,7 +103,7 @@ function ScenarioPicker({ given, chosen, disabled, onChoose }: { given: QuadScen
       <select id={id} value={choices.indexOf(chosen)} disabled={disabled} onChange={(e) => onChoose(choices[Number(e.target.value)]!)}>
         {choices.map((choice, i) => (
           <option key={i} value={i}>
-            {capitalized(choice.name)}
+            {capitalized(choice.scenario.name)}
           </option>
         ))}
       </select>
@@ -95,7 +111,8 @@ function ScenarioPicker({ given, chosen, disabled, onChoose }: { given: QuadScen
   );
 }
 
-export function App({ scenario: given = quadRollRecovery }: { scenario?: QuadScenario }) {
+// A built-in scenario given without a schedule plays its own.
+export function App({ scenario: given = quadRollRecovery, schedule: givenSchedule }: { scenario?: QuadScenario; schedule?: readonly QuadEventAt[] }) {
   const [core, setCore] = useState<FlightCore | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [replay, setReplay] = useState<QuadRecording | null>(null);
@@ -104,16 +121,22 @@ export function App({ scenario: given = quadRollRecovery }: { scenario?: QuadSce
   // was typed in them.
   const [viewed, setViewed] = useState<ImportedAxisRecording | null>(null);
   const [hoverS, setHoverS] = useState<number | null>(null);
-  const [chosen, setChosen] = useState(given);
-  // The chosen scenario started at a place picked on the map.
+  const givenChoice = useMemo(() => {
+    const builtIn = BUILT_IN.find((choice) => choice.scenario === given);
+    return builtIn && !givenSchedule ? builtIn : { scenario: given, schedule: givenSchedule ?? NO_EVENTS };
+  }, [given, givenSchedule]);
+  const [chosen, setChosen] = useState(givenChoice);
+  // The chosen scenario started at a place picked on the map, its schedule the same.
   const [moved, setMoved] = useState<QuadScenario | null>(null);
-  const scenario = replay?.scenario ?? moved ?? chosen;
+  const scenario = replay?.scenario ?? moved ?? chosen.scenario;
+  // A replay plays its recorded events, the scenario's schedule among them.
+  const schedule = replay ? NO_EVENTS : chosen.schedule;
 
   useEffect(() => {
     loadFlightCore().then(setCore, (e: unknown) => setLoadError(String(e)));
   }, []);
 
-  const { live, error: simError } = useQuadSim(scenario, core);
+  const { live, error: simError } = useQuadSim(scenario, core, schedule);
   const replayCheck = useReplay(live, replay);
   const error = loadError ?? simError;
   // During a replay Reset plays the recording again; otherwise it keeps any retune, IMU and sensor
@@ -125,8 +148,9 @@ export function App({ scenario: given = quadRollRecovery }: { scenario?: QuadSce
       replay?.events ?? [
         ...keepTunedGains(from, scenario.flight),
         ...keepTunedImu(from, scenario.imu.params),
-        ...keepTunedSensors(from, scenario),
+        ...keepTunedSensors(from, scenario, schedule),
         ...keepMission(from, scenario.mission ?? []),
+        ...schedule,
       ],
   );
   const { origin, mission = NO_WAYPOINTS, target } = scenario;
@@ -137,7 +161,10 @@ export function App({ scenario: given = quadRollRecovery }: { scenario?: QuadSce
   const place = useMemo(() => origin && { origin, startAltitudeM, mission }, [origin, startAltitudeM, mission]);
 
   const finished = live?.done ? live : null;
-  const verdict = useMemo(() => finished && evaluateQuadRun(finished.samples, scenario.criteria), [finished, scenario.criteria]);
+  const verdict = useMemo(
+    () => finished && evaluateQuadRun(finished.samples, scenario.criteria, { origin, mission, flight: finished.params, events: finished.events }),
+    [finished, scenario.criteria, origin, mission],
+  );
   const viewedVerdict = useMemo(() => viewed && evaluateAxisRun(viewed.samples, viewed.scenario.criteria), [viewed]);
   const shown = viewed?.scenario ?? scenario;
 
@@ -172,7 +199,7 @@ export function App({ scenario: given = quadRollRecovery }: { scenario?: QuadSce
             />
             <div hidden={viewed !== null}>
               <ScenarioPicker
-                given={given}
+                given={givenChoice}
                 chosen={chosen}
                 disabled={replay !== null}
                 onChoose={(picked) => {

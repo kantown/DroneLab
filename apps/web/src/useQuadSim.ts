@@ -35,7 +35,8 @@ export interface LiveQuadSim extends Snapshot {
   // old copy cannot step a sim that reset() replaced on the same core.
   step(ticks: number): void;
   apply(event: QuadEvent): void;
-  // Throws if the sim rejects the schedule; the current run then carries on untouched.
+  // Without a schedule, the hook's. Throws if the sim rejects the schedule; the current run then
+  // carries on untouched.
   reset(schedule?: readonly QuadEventAt[]): void;
 }
 
@@ -45,8 +46,10 @@ export interface QuadSimHook {
   error: string | null;
 }
 
-// A new scenario or core starts a new run.
-export function useQuadSim(scenario: QuadScenario, core: FlightCore | null): QuadSimHook {
+const NO_EVENTS: readonly QuadEventAt[] = [];
+
+// A new scenario, schedule or core starts a new run, which plays the schedule.
+export function useQuadSim(scenario: QuadScenario, core: FlightCore | null, schedule = NO_EVENTS): QuadSimHook {
   const sim = useRef<QuadSim | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -77,11 +80,11 @@ export function useQuadSim(scenario: QuadScenario, core: FlightCore | null): Qua
   }, []);
 
   const reset = useCallback(
-    (schedule?: readonly QuadEventAt[]) => {
-      sim.current = core && createQuadSim(scenario, core, schedule);
+    (events = schedule) => {
+      sim.current = core && createQuadSim(scenario, core, events);
       publish();
     },
-    [scenario, core, publish],
+    [scenario, core, schedule, publish],
   );
 
   const step = useCallback(

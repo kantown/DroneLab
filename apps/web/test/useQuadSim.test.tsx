@@ -66,6 +66,24 @@ it('reports a scenario the sim rejects instead of throwing, and recovers on a va
   expect(result.current.live?.tick).toBe(0);
 });
 
+it('plays the schedule it is given from the start, and again on a reset given none', async () => {
+  const core = await createFlightCore(wasm);
+  const schedule = [{ tick: 3, event: kick }];
+  const view = renderHook(() => useQuadSim(scenario, core, schedule));
+  const live = () => view.result.current.live!;
+  act(() => live().step(5));
+  expect(live().events).toEqual(schedule);
+
+  act(() => live().reset());
+  expect(live().events).toEqual([]);
+  act(() => live().step(5));
+  expect(live().events).toEqual(schedule);
+
+  act(() => live().reset([]));
+  act(() => live().step(5));
+  expect(live().events).toEqual([]);
+});
+
 it('throws on a rejected reset schedule and keeps the current run going', async () => {
   const { live } = await renderLive();
   act(() => live().step(5));
