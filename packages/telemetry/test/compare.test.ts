@@ -178,6 +178,24 @@ describe('compareRuns alignment', () => {
       const short = compareRuns(a, timed(0.003, range(3), [0, 0, 0]));
       expect([...short.ticks]).toEqual([0, 1, 2, 3]);
     });
+
+    it('holds a B row for its own tick only, so lost B ticks are not filled', () => {
+      expect(f.compared).toBe(10);
+      // B has only its ticks 0, 1 and 6: 0 to 6 ms and 18 to 21 ms.
+      const lossy = compareRuns(a, timed(0.003, [0, 1, 6], [0, 0, 1]));
+      expect([...lossy.ticks]).toEqual([0, 1, 2, 9]);
+      expect([...lossy.fields[0]!.difference]).toEqual([0, 0, 0, 1]);
+      expect(lossy.fields[0]!.compared).toBe(4);
+    });
+
+    it('ends a B row’s hold exactly one B step after it', () => {
+      // A every 1 ms; B every 3 ms, without its ticks 1 and 3, so its tick 0 covers 0 to 3 ms and not
+      // 3 ms itself. The nominal dts are f32, as a log holds them, which puts 3 ms a hair short of B's
+      // step, and 9 ms − 6 ms is a hair short of 3 ms in seconds.
+      const fine = timed(Math.fround(0.001), range(13), range(13).map(() => 0));
+      const r = compareRuns(fine, timed(Math.fround(0.003), [0, 2, 4], [0, 0, 0]));
+      expect([...r.ticks]).toEqual([0, 1, 2, 6, 7, 8, 12]);
+    });
   });
 });
 

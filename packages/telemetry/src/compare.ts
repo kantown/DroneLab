@@ -131,10 +131,14 @@ function align(a: RunColumns, b: RunColumns): Pairs {
   }
   const first = b.timeS[0]!;
   const last = b.timeS[b.timeS.length - 1]!;
+  // In whole µs, as a log holds time, so a sum of seconds cannot round across the bound.
+  const holdUs = Math.round(b.controlDtS * 1e6);
   for (let i = 0; i < a.timeS.length; i++) {
     const t = a.timeS[i]!;
     if (t < first || t > last) continue;
     while (j + 1 < b.timeS.length && b.timeS[j + 1]! <= t) j++;
+    // A B row holds for its own tick only, so a lost B tick is left uncompared, not filled from the one before.
+    if (Math.round((t - b.timeS[j]!) * 1e6) >= holdUs) continue;
     pairs.a.push(i);
     pairs.b.push(j);
   }
