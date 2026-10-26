@@ -220,6 +220,12 @@ describe('generateFiles', () => {
     expect(header.indexOf('} Vec2;')).toBeLessThan(header.indexOf('} Sample;'));
   });
 
+  it('asserts each C struct has the contract size, so a target that lays one out otherwise cannot build', () => {
+    const header = generated(C_HEADER_PATH);
+    expect(header).toContain('} Vec2;\n_Static_assert(sizeof(Vec2) == 8u, "Vec2 is not the contract\'s 8 bytes");\n');
+    expect(header).toContain('} Sample;\n_Static_assert(sizeof(Sample) == 16u, "Sample is not the contract\'s 16 bytes");\n');
+  });
+
   it('lists each struct size and every scalar offset, nested ones depth first, in C and in TS alike', () => {
     const entries = /#define CONTRACT_LAYOUT \\\n([\s\S]*?)\n\n/.exec(generated(C_LAYOUT_PATH))?.[1]?.split(', \\\n').map((e) => e.trim());
     expect(entries).toEqual([

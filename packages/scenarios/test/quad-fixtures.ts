@@ -199,6 +199,9 @@ export function quadRecordingCore(alignedFrom = 0, acceptsMissions = true) {
     messages: () => [],
     schema: () => new Uint8Array(0),
     contractHash: () => 0,
+    coreId: 0,
+    sourceId: 0,
+    platform: 0,
   };
   return { core, log, calls, missions, params: () => params };
 }

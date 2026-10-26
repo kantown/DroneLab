@@ -415,7 +415,9 @@ function cHeader(schema: Schema, contract: Contract): string {
       if (field.doc) out.push(`    /* ${field.doc} */`);
       out.push(`    ${SCALARS[field.type]?.c ?? field.type} ${field.name};`);
     }
-    out.push(`} ${struct.name};`, '');
+    // A payload is the struct's memory image, so a target that lays one out otherwise cannot build.
+    const size = contract.structs.get(struct.name)?.size;
+    out.push(`} ${struct.name};`, `_Static_assert(sizeof(${struct.name}) == ${size}u, "${struct.name} is not the contract's ${size} bytes");`, '');
   }
   out.push(`/* FNV-1a 32 of the contract description, the bytes of ${C_SCHEMA_PATH}. */`, `#define CONTRACT_HASH ${hex(contract.hash)}u`, '');
   if (schema.messages !== undefined) {

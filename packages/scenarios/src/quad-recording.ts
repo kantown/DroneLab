@@ -141,6 +141,9 @@ const INERT_CORE: FlightCore = {
   messages: () => [],
   schema: () => new Uint8Array(0),
   contractHash: () => 0,
+  coreId: 0,
+  sourceId: 0,
+  platform: 0,
 };
 
 // A file of a few hundred bytes can ask for any amount of work, and the app steps a run

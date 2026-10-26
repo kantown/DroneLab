@@ -144,6 +144,7 @@ typedef struct {
     float y;
     float z;
 } Vec3;
+_Static_assert(sizeof(Vec3) == 12u, "Vec3 is not the contract's 12 bytes");
 
 /* Hamilton, w first, body to world. */
 typedef struct {
@@ -152,6 +153,7 @@ typedef struct {
     float y;
     float z;
 } Quat;
+_Static_assert(sizeof(Quat) == 16u, "Quat is not the contract's 16 bytes");
 
 typedef struct {
     /* Binary angle: a full turn is 2^32, so one unit is pi/2^31 rad; valid within +-2^30. */
@@ -161,6 +163,7 @@ typedef struct {
     /* World NED. */
     Vec3 velocity_m_s;
 } GpsFix;
+_Static_assert(sizeof(GpsFix) == 20u, "GpsFix is not the contract's 20 bytes");
 
 /* One tick's sensor reads, body FRD. The IMU is read every tick; the others count only when their fresh bit is set, and are ignored otherwise, whatever they hold. */
 typedef struct {
@@ -174,6 +177,7 @@ typedef struct {
     GpsFix gps;
     uint32_t fresh;
 } SensorFrame;
+_Static_assert(sizeof(SensorFrame) == 64u, "SensorFrame is not the contract's 64 bytes");
 
 typedef struct {
     float kp;
@@ -182,6 +186,7 @@ typedef struct {
     float i_limit;
     float out_limit;
 } PidParams;
+_Static_assert(sizeof(PidParams) == 20u, "PidParams is not the contract's 20 bytes");
 
 typedef struct {
     /* Correction towards the gravity the accelerometer sees, 1/s, whenever the GPS acceleration is not compensated. */
@@ -211,6 +216,7 @@ typedef struct {
     /* Accelerometer correction gain while the GPS acceleration is compensated, which takes a heading too, 1/s; at or below 0 the compensation is off. Without the GPS acceleration, it runs on kp. */
     float compensated_kp;
 } EstimatorParams;
+_Static_assert(sizeof(EstimatorParams) == 60u, "EstimatorParams is not the contract's 60 bytes");
 
 /* Third-order complementary filter per world axis, driven by the accelerometer rotated into world NED: gains 3/tau, 3/tau^2 and 1/tau^3 put its error poles at -1/tau. It starts at alignment. A side whose tau or timeout is not positive and finite is off and sets nothing; turning it off withdraws its validity, and on again its next reading resets it. A tau under 2 dt is taken as 2 dt, where the filter is still stable. A frame the attitude estimator rejects still passes its time: the timeouts run, the estimate carries on at its velocity, and nothing in the frame is read. */
 typedef struct {
@@ -225,6 +231,7 @@ typedef struct {
     /* First-order low-pass on the GPS velocity's change between fixes over their interval, the acceleration the attitude estimator compensates; not positive leaves it unfiltered. The first change after the GPS timeout is taken as it is. */
     float acceleration_cutoff_hz;
 } PositionParams;
+_Static_assert(sizeof(PositionParams) == 20u, "PositionParams is not the contract's 20 bytes");
 
 typedef struct {
     /* Velocity setpoint per metre of horizontal position error, 1/s. */
@@ -252,6 +259,7 @@ typedef struct {
     /* A waypoint counts as reached within this distance, in three dimensions. A leg no longer than it horizontally keeps the heading held. */
     float acceptance_radius_m;
 } NavigationParams;
+_Static_assert(sizeof(NavigationParams) == 88u, "NavigationParams is not the contract's 88 bytes");
 
 typedef struct {
     float p;
@@ -259,6 +267,7 @@ typedef struct {
     float d;
     float out;
 } PidOutput;
+_Static_assert(sizeof(PidOutput) == 16u, "PidOutput is not the contract's 16 bytes");
 
 /* Roll and pitch are the tilt from level as a rotation vector on the heading's forward and right axes, so a pitch past vertical stays a pitch. Each mode reads only its own fields. */
 typedef struct {
@@ -280,6 +289,7 @@ typedef struct {
     /* POSITION: from true north, clockwise seen from above. */
     float heading_rad;
 } ControlTarget;
+_Static_assert(sizeof(ControlTarget) == 40u, "ControlTarget is not the contract's 40 bytes");
 
 typedef struct {
     /* Binary angle: a full turn is 2^32, so one unit is pi/2^31 rad; valid within +-2^30. */
@@ -289,6 +299,7 @@ typedef struct {
     /* Above home. */
     float altitude_m;
 } Waypoint;
+_Static_assert(sizeof(Waypoint) == 12u, "Waypoint is not the contract's 12 bytes");
 
 typedef struct {
     /* Roll and pitch rate setpoint per radian of tilt error, 1/s. */
@@ -304,6 +315,7 @@ typedef struct {
     PositionParams position;
     NavigationParams navigation;
 } FlightParams;
+_Static_assert(sizeof(FlightParams) == 240u, "FlightParams is not the contract's 240 bytes");
 
 /* Quad X: front-left and rear-right spin clockwise seen from above, front-right and rear-left counter-clockwise. */
 typedef struct {
@@ -341,6 +353,7 @@ typedef struct {
     /* The waypoint flown next, the last once it is reached. */
     uint32_t mission_index;
 } FlightOutput;
+_Static_assert(sizeof(FlightOutput) == 184u, "FlightOutput is not the contract's 184 bytes");
 
 /* A log's header. Frozen: a reader needs it before it has any description. */
 typedef struct {
@@ -367,6 +380,7 @@ typedef struct {
     float origin_altitude_m;
     uint32_t flags;
 } LogStart;
+_Static_assert(sizeof(LogStart) == 52u, "LogStart is not the contract's 52 bytes");
 
 /* The head of a SCHEMA frame; the description's bytes follow it. Frozen. */
 typedef struct {
@@ -375,6 +389,7 @@ typedef struct {
     /* The whole description's bytes. */
     uint32_t total_length;
 } SchemaChunk;
+_Static_assert(sizeof(SchemaChunk) == 8u, "SchemaChunk is not the contract's 8 bytes");
 
 typedef struct {
     /* Goes up by one through a log, so it names one update. */
@@ -383,17 +398,20 @@ typedef struct {
     float dt_s;
     SensorFrame sensors;
 } TickInput;
+_Static_assert(sizeof(TickInput) == 72u, "TickInput is not the contract's 72 bytes");
 
 typedef struct {
     /* The input's. */
     uint32_t tick;
     FlightOutput output;
 } TickOutput;
+_Static_assert(sizeof(TickOutput) == 188u, "TickOutput is not the contract's 188 bytes");
 
 typedef struct {
     /* The waypoint to fly next. */
     uint32_t current;
 } MissionLoad;
+_Static_assert(sizeof(MissionLoad) == 4u, "MissionLoad is not the contract's 4 bytes");
 
 typedef struct {
     uint32_t tick;
@@ -410,6 +428,7 @@ typedef struct {
     float thrust_rear_left_n;
     uint32_t flags;
 } SimTruth;
+_Static_assert(sizeof(SimTruth) == 76u, "SimTruth is not the contract's 76 bytes");
 
 typedef struct {
     uint32_t tick;
@@ -417,6 +436,7 @@ typedef struct {
     /* Body FRD; a kick's, zero for the other kinds. */
     Vec3 delta_body_rate_rad_s;
 } Marker;
+_Static_assert(sizeof(Marker) == 20u, "Marker is not the contract's 20 bytes");
 
 /* FNV-1a 32 of the contract description, the bytes of firmware/flight-core/wasm/contract_schema.h. */
 #define CONTRACT_HASH 0x715fe056u
