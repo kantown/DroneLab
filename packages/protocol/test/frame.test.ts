@@ -250,6 +250,13 @@ describe('the end of a stream', () => {
     }
   });
 
+  it('reads no byte past the end for a later header claiming more than remains, which in C would be an out-of-bounds read', () => {
+    const sensor = (tick(1)[0] ?? new Uint8Array(0)).slice();
+    sensor[5] = (sensor[5] ?? 0) ^ 0x02;
+    const { results } = parse(concat(sensor, Uint8Array.of(0xf5, 0xc1, 0x01, 0x08, 0xff, 0xff, 0x00, 0x00)));
+    expect(results).toEqual([{ kind: 'truncated', bytes: sensor.length + 8 }]);
+  });
+
   it('calls the bytes left that hold no complete frame a truncated tail, however few', () => {
     const cut = encodeFrame(MESSAGE_TYPE_SIM_TRUTH, 9, 0, encodeMessage(tickMessages(3)[2] ?? tickMessages(0)[0]!));
     for (let kept = 1; kept < cut.length; kept++) {

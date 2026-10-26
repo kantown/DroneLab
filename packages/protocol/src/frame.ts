@@ -104,13 +104,15 @@ export function encodeMessage(message: Message): Uint8Array {
   const listed = CONTRACT_MESSAGE_TABLE.get(message.type);
   const length = listed === undefined ? 0 : listed.size + (items?.length ?? 0) * listed.itemSize;
   const row = ownRow(message.type, length);
+  if ('payload' in message !== (row.payload !== null)) throw new Error(`${row.name}: ${row.payload === null ? 'takes no payload' : `needs its ${row.payload} payload`}`);
+  if ((items !== undefined) !== (row.item !== null)) throw new Error(`${row.name}: ${row.item === null ? 'takes no items' : 'needs its items, an empty list for none'}`);
   const bytes = new Uint8Array(length);
   const view = new DataView(bytes.buffer);
-  if (row.payload !== null && 'payload' in message) structCodec(row.payload).write(view, 0, message.payload as never);
-  if (items instanceof Uint8Array) bytes.set(items, row.size);
-  else if (items !== undefined && row.item !== null) {
+  if (row.payload !== null) structCodec(row.payload).write(view, 0, (message as unknown as { payload: never }).payload);
+  if (row.item === BYTE_ITEM) bytes.set(items as Uint8Array, row.size);
+  else if (row.item !== null) {
     const codec = structCodec(row.item);
-    items.forEach((item, i) => codec.write(view, row.size + i * row.itemSize, item as never));
+    (items as unknown[]).forEach((item, i) => codec.write(view, row.size + i * row.itemSize, item as never));
   }
   return bytes;
 }

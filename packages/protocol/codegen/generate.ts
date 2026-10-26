@@ -291,6 +291,7 @@ function messageTable(schema: Schema, structs: Map<string, StructLayout>): Messa
     return { type: id, name: message.type, payload: message.payload ?? null, size, item, itemSize, maxItems, reserved: false };
   });
   for (const v of types.values) if (!listed.has(v.name)) throw new Error(`${MESSAGE_TYPE_ENUM} value ${v.name}: not in the message table`);
+  if (rows.every((row) => row.reserved)) throw new Error('messages: every one is reserved, so none encodes');
   return rows;
 }
 

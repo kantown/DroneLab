@@ -106,6 +106,18 @@ describe('refusals', () => {
     expect(encodeFrame(MESSAGE_TYPE_CONTROL_TARGET, 0, 0, payload(MESSAGE_TYPE_CONTROL_TARGET))).toHaveLength(58);
   });
 
+  it('refuse a message missing its payload or items, or carrying what its type takes none of', () => {
+    const [sensor] = tickMessages(2);
+    expect(() => encodeMessage({ type: MESSAGE_TYPE_SENSOR_FRAME } as Message)).toThrow('MESSAGE_TYPE_SENSOR_FRAME: needs its TickInput payload');
+    expect(() => encodeMessage({ type: MESSAGE_TYPE_MISSION_LOAD, payload: { current: 0 } } as Message)).toThrow(
+      'MESSAGE_TYPE_MISSION_LOAD: needs its items, an empty list for none',
+    );
+    expect(() => encodeMessage({ type: MESSAGE_TYPE_SCHEMA, payload: { offset: 0, totalLength: 0 } } as Message)).toThrow('MESSAGE_TYPE_SCHEMA: needs its items');
+    expect(() => encodeMessage({ type: MESSAGE_TYPE_RESET, payload: { current: 0 } } as unknown as Message)).toThrow('MESSAGE_TYPE_RESET: takes no payload');
+    expect(() => encodeMessage({ ...sensor, items: [] } as unknown as Message)).toThrow('MESSAGE_TYPE_SENSOR_FRAME: takes no items');
+    expect(() => encodeMessage({ type: MESSAGE_TYPE_RESET, items: new Uint8Array(0) } as unknown as Message)).toThrow('MESSAGE_TYPE_RESET: takes no items');
+  });
+
   it.each([-1, 2 ** 32, 1.5, Number.NaN])('refuse a sequence or timestamp of %d', (bad) => {
     const reset = new Uint8Array(0);
     expect(() => encodeFrame(MESSAGE_TYPE_RESET, bad, 0, reset)).toThrow(`sequence must be a whole number in [0, 2^32), got ${bad}`);

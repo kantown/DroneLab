@@ -414,6 +414,11 @@ describe('the message table', () => {
       'message MESSAGE_TYPE_ARM: a reserved message has no payload',
     ],
     ['messages without the MessageType enum', withMessages([ping!], { enums: [] }), 'messages: need the MessageType enum'],
+    [
+      'a table of reserved messages only',
+      withMessages([arm!], { enums: types([{ name: 'MESSAGE_TYPE_ARM', value: 255 }]) }),
+      'messages: every one is reserved, so none encodes',
+    ],
     ['messages without FRAME_MAX_PAYLOAD', withMessages([ping!], { constants: [] }), 'messages: need the constant FRAME_MAX_PAYLOAD'],
   ])('rejects %s', (_, bad, message) => {
     expect(() => layout(bad)).toThrow(message);
