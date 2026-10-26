@@ -279,6 +279,10 @@ importers:
       '@dronelab/sim-sensors':
         specifier: workspace:*
         version: link:../sim-sensors
+    devDependencies:
+      '@dronelab/flight-wasm':
+        specifier: workspace:*
+        version: link:../flight-wasm
 
 packages:
 
