@@ -1,7 +1,9 @@
 import { createQuadRecording, type QuadReplayCheck, type QuadScenario } from '@dronelab/scenarios';
+import type { LogReport } from '@dronelab/telemetry';
 import { useRef, useState, type ChangeEvent } from 'react';
 
-import { downloadJson, isAxisRecording, parseRecording, recordingFileName, type ImportedRecording } from './recordingFile';
+import { readImportedFile, type ImportedLog } from './logFile';
+import { downloadJson, isAxisRecording, recordingFileName, type ImportedRecording } from './recordingFile';
 import type { LiveQuadSim } from './useQuadSim';
 import './run-tools.css';
 
@@ -12,16 +14,20 @@ interface RecordingPanelProps {
   // Null until the replayed run is done.
   check: QuadReplayCheck | null;
   onImport(recording: ImportedRecording): void;
+  // A log played back, shown over any recording until it is closed.
+  log?: ImportedLog | null;
+  onImportLog?(log: ImportedLog): void;
   onClose(): void;
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function RecordingPanel({ scenario, live, imported, check, onImport, onClose }: RecordingPanelProps) {
+export function RecordingPanel({ scenario, live, imported, check, onImport, log = null, onImportLog, onClose }: RecordingPanelProps) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  // Export writes the live run, which the page does not show while a recording is viewed.
+  // Export writes the live run, which the page does not show while a recording is viewed or a log plays.
   const viewing = imported !== null && isAxisRecording(imported);
+  const covered = viewing || log !== null;
 
   const exportRun = () => {
     try {
@@ -38,7 +44,9 @@ export function RecordingPanel({ scenario, live, imported, check, onImport, onCl
     e.target.value = '';
     if (!file) return;
     try {
-      onImport(parseRecording(JSON.parse(await file.text())));
+      const read = await readImportedFile(file);
+      if (read.path === 'json') onImport(read.recording);
+      else onImportLog?.(read.log);
       setProblem(null);
     } catch (error) {
       setProblem(`Import failed: ${message(error)}`);
@@ -50,25 +58,26 @@ export function RecordingPanel({ scenario, live, imported, check, onImport, onCl
       <header>
         <h2 id="recording-title">Recording</h2>
         <p className="subtitle">
-          Save the finished run as JSON, or load one to replay it on this flight core. A single-axis run loads for viewing.
+          Save the finished run as JSON, or load one to replay it on this flight core. A log (.dlog) plays back, and a single-axis run loads
+          for viewing.
         </p>
       </header>
       <div className="recording-actions">
-        <button type="button" onClick={exportRun} disabled={!live.done || viewing}>
+        <button type="button" onClick={exportRun} disabled={!live.done || covered}>
           Export run
         </button>
         <button type="button" onClick={() => fileInput.current?.click()}>
           Import recording…
         </button>
-        <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={importFile} aria-label="Recording file" />
-        {imported && (
+        <input ref={fileInput} type="file" accept=".json,.dlog,application/json" hidden onChange={importFile} aria-label="Recording file" />
+        {(imported || log) && (
           <button type="button" onClick={onClose}>
-            {viewing ? 'Close recording' : 'Close replay'}
+            {viewing && !log ? 'Close recording' : 'Close replay'}
           </button>
         )}
       </div>
-      {viewing ? (
-        <p className="tool-hint">Close the recording to export the live run.</p>
+      {covered ? (
+        <p className="tool-hint">Close the {log ? 'log' : 'recording'} to export the live run.</p>
       ) : (
         !live.done && <p className="tool-hint">Export is available once the run has finished.</p>
       )}
@@ -80,17 +89,21 @@ export function RecordingPanel({ scenario, live, imported, check, onImport, onCl
           {problem}
         </p>
       )}
-      <ImportStatus imported={imported} check={check} />
+      <ImportStatus imported={imported} check={check} log={log} />
     </section>
   );
 }
 
 // One live region for the panel's whole life: a region inserted already holding its text is not
-// reliably announced, so what an import says, and then a replay's verdict, fill this one.
-function ImportStatus({ imported, check }: Pick<RecordingPanelProps, 'imported' | 'check'>) {
+// reliably announced, so what an import says, a log's report, and then a replay's verdict, fill this
+// one.
+function ImportStatus({ imported, check, log }: Pick<RecordingPanelProps, 'imported' | 'check' | 'log'>) {
   return (
     <div role="status">
-      {imported &&
+      {log ? (
+        <LogStatus log={log} />
+      ) : (
+        imported &&
         (isAxisRecording(imported) ? (
           <p className="verdict">
             Showing the recorded run: a single-axis run (version {imported.version}) from the pivot this page no longer
@@ -98,8 +111,64 @@ function ImportStatus({ imported, check }: Pick<RecordingPanelProps, 'imported' 
           </p>
         ) : (
           <ReplayStatus check={check} />
-        ))}
+        ))
+      )}
     </div>
+  );
+}
+
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+// Everything the reader counted, frame layer first: none of it stops a log from playing.
+export function logFindings(report: LogReport): string[] {
+  const found: string[] = [];
+  const add = (n: number, text: string) => {
+    if (n > 0) found.push(text);
+  };
+  add(report.badCrc, `${count(report.badCrc, 'frame')} failed the CRC`);
+  add(report.badVersion, `${count(report.badVersion, 'frame')} of an unknown frame version`);
+  add(report.badLength, `${count(report.badLength, 'frame')} of an impossible length`);
+  add(report.skippedBytes, `${count(report.skippedBytes, 'byte')} skipped between frames`);
+  add(report.truncatedBytes, `${count(report.truncatedBytes, 'byte')} of a frame cut short`);
+  add(report.damagedTailBytes, `a damaged tail: ${count(report.damagedTailBytes, 'byte')} after the last intact frame`);
+  add(report.wrongLength, `${count(report.wrongLength, 'frame')} of the wrong length for its type, dropped`);
+  add(report.unknownType, `${count(report.unknownType, 'frame')} of a type this page does not know, skipped`);
+  const reserved = Object.entries(report.reserved);
+  if (reserved.length > 0) {
+    found.push(`reserved frames, counted and not decoded: ${reserved.map(([name, n]) => `${name.replace(/^MESSAGE_TYPE_/, '')} ${n}`).join(', ')}`);
+  }
+  add(report.lostFrames, `${count(report.lostFrames, 'frame')} lost in ${count(report.gaps.length, 'gap')}`);
+  add(report.duplicates, `${count(report.duplicates, 'duplicate frame')}, dropped`);
+  add(report.repeats, `${count(report.repeats, 'frame')} from earlier in the sequence, dropped`);
+  add(report.headerMismatches, `${count(report.headerMismatches, 'header copy', 'header copies')} differing from the header`);
+  add(report.restarts, `${count(report.restarts, 'later session')} after this one, not read`);
+  add(report.timestampStepsBack, `${count(report.timestampStepsBack, 'timestamp')} stepping back`);
+  add(report.lostTicks, `${count(report.lostTicks, 'tick')} lost`);
+  add(report.tickRepeats, `${count(report.tickRepeats, 'tick frame')} repeating a tick or going back, skipped`);
+  add(report.orphanOutputs, `${count(report.orphanOutputs, 'output')} without their tick's input`);
+  add(report.heldDropped, `${count(report.heldDropped, 'frame')} held too long for a header, dropped`);
+  if (report.refusal) found.push(`refused: ${report.refusal}`);
+  return found;
+}
+
+function LogStatus({ log }: { log: ImportedLog }) {
+  const { report, model, fileName } = log;
+  const found = logFindings(report);
+  return (
+    <>
+      <p className="verdict">
+        Playing the log {fileName}: {count(report.frames, 'frame')}, {count(model.tickCount, 'tick')}.
+      </p>
+      {found.length === 0 ? (
+        <p className="tool-hint">Every frame read intact and in order.</p>
+      ) : (
+        <ul className="log-findings">
+          {found.map((text) => (
+            <li key={text}>{text}</li>
+          ))}
+        </ul>
+      )}
+    </>
   );
 }
 

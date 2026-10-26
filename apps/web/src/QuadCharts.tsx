@@ -79,6 +79,14 @@ const signed = (digits: number) => (v: number) => formatSigned(v, digits);
 export interface PanelContext {
   trueGyroBiasRadS(tS: number): Vec3;
   navigation?: NavigationContext;
+  lacks?: Lacks;
+}
+
+// What a run's source does not hold, which the charts then leave out: a log holds no IMU params, so no
+// true bias, and one from hardware no truth at all.
+export interface Lacks {
+  truth: boolean;
+  imuParams: boolean;
 }
 
 export interface NavigationContext {
@@ -107,9 +115,9 @@ function inForceAt<T>(changes: readonly { tick: number; value: T }[], initial: T
   };
 }
 
-export function panelContext(imu: ImuParams, events: readonly QuadEventAt[], controlDtS: number, place?: ChartPlace): PanelContext {
+export function panelContext(imu: ImuParams, events: readonly QuadEventAt[], controlDtS: number, place?: ChartPlace, lacks?: Lacks): PanelContext {
   const biases = events.flatMap((e) => (e.event.kind === 'imu' ? [{ tick: e.tick, value: e.event.params.gyroBiasRadS }] : []));
-  const context: PanelContext = { trueGyroBiasRadS: inForceAt(biases, imu.gyroBiasRadS, controlDtS) };
+  const context: PanelContext = { trueGyroBiasRadS: inForceAt(biases, imu.gyroBiasRadS, controlDtS), ...(lacks && { lacks }) };
   if (place) {
     const lengths = events.flatMap((e) => (e.event.kind === 'mission' ? [{ tick: e.tick, value: e.event.waypoints.length }] : []));
     const { origin, startAltitudeM, mission } = place;
@@ -428,7 +436,9 @@ export interface QuadChartsProps {
   place?: ChartPlace;
   durationS: number;
   controlDtS: number;
-  criteria: QuadCriteria;
+  // Without them, the tilt error has no pass band.
+  criteria?: QuadCriteria;
+  lacks?: Lacks;
   // Shared by every plot shown and the views, so one crosshair reads them all at the same t.
   hoverS: number | null;
   onHover(tS: number | null): void;
@@ -473,11 +483,11 @@ const MARKS = (
 // Small multiples rather than one plot: roll and pitch each have their own target, and the rates, the
 // motors, the altitude and the accelerometer have units of their own. One group of them at a time,
 // the first until another is picked, and the one picked kept for a run that has it too.
-export function QuadCharts({ samples, events, imu, place, ...rest }: QuadChartsProps) {
+export function QuadCharts({ samples, events, imu, place, lacks, ...rest }: QuadChartsProps) {
   const { width, measure } = useWidth();
   const [picked, setPicked] = useState<string | null>(null);
   const marks = useMemo(() => quadMarks(samples, events), [samples, events]);
-  const context = useMemo(() => panelContext(imu, events, rest.controlDtS, place), [imu, events, rest.controlDtS, place]);
+  const context = useMemo(() => panelContext(imu, events, rest.controlDtS, place, lacks), [imu, events, rest.controlDtS, place, lacks]);
   const groups = context.navigation ? NAVIGATION_GROUPS : GROUPS;
   const shown = groups.find((group) => group.title === picked) ?? groups[0]!;
   const view = (panel: QuadPanelName) =>
@@ -511,18 +521,41 @@ export function QuadCharts({ samples, events, imu, place, ...rest }: QuadChartsP
 
 function QuadPanelBlock({ panel, context, children }: { panel: QuadPanelName; context: PanelContext; children: ReactNode }) {
   const series = usePanelSeries(panel, context);
+  const left = useMemo(() => leftOut(panel, context), [panel, context]);
   return (
     <div className="quad-panel">
       <p className="pid-caption">{QUAD_PANELS[panel].caption}</p>
+      {left && (
+        <p className="tool-hint">
+          {left === 'truth' ? 'The log has no truth' : 'The log holds no IMU params'}, so{' '}
+          {series.length > 0 ? `the ${left === 'truth' ? 'true values are' : 'true bias is'} not drawn.` : 'this chart has nothing to draw.'}
+        </p>
+      )}
       {series.length > 1 && <Legend series={series} />}
-      {children}
+      {series.length > 0 && children}
     </div>
   );
 }
 
+// The sim's state and what is worked out from it; the mission's one series is the core's own.
+const fromTruth = (panel: QuadPanelName, key: string) => key === 'quad-error' || (panel !== 'mission' && key.startsWith('quad-true'));
+
+function lacked(panel: QuadPanelName, key: string, lacks: Lacks | undefined): keyof Lacks | undefined {
+  if (lacks?.truth && fromTruth(panel, key)) return 'truth';
+  if (lacks?.imuParams && panel === 'gyroBias' && key.startsWith('quad-true')) return 'imuParams';
+  return undefined;
+}
+
+// Why the panel leaves a series out, if it does.
+const leftOut = (panel: QuadPanelName, context: PanelContext) =>
+  QUAD_PANELS[panel]
+    .series(context)
+    .map((line) => lacked(panel, line.key, context.lacks))
+    .find((why) => why !== undefined);
+
 // Stable while the context is, so a plot does not rebuild its paths on a hover.
 const usePanelSeries = (panel: QuadPanelName, context: PanelContext) =>
-  useMemo(() => QUAD_PANELS[panel].series(context), [panel, context]);
+  useMemo(() => QUAD_PANELS[panel].series(context).filter((line) => lacked(panel, line.key, context.lacks) === undefined), [panel, context]);
 
 export interface QuadChartViewProps extends Omit<QuadChartsProps, 'events' | 'imu' | 'place'> {
   marks: QuadMarks;
@@ -536,7 +569,7 @@ export function QuadChartView({ panel, marks, context, criteria, durationS, ...r
   const series = usePanelSeries(panel, context);
   const band = useMemo<Band | undefined>(
     () =>
-      panel === 'tiltError'
+      panel === 'tiltError' && criteria
         ? {
             fromS: criteria.settledFromS,
             min: 0,
@@ -544,7 +577,7 @@ export function QuadChartView({ panel, marks, context, criteria, durationS, ...r
             label: `pass band < ${formatDeg(criteria.maxTiltErrorRad * DEG, 1)} from ${criteria.settledFromS} s`,
           }
         : undefined,
-    [panel, criteria.settledFromS, criteria.maxTiltErrorRad],
+    [panel, criteria?.settledFromS, criteria?.maxTiltErrorRad],
   );
   return (
     <TimeChartView

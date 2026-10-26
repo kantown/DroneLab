@@ -75,6 +75,8 @@ export interface MapViewProps {
   onStartAt?(place: Place): void;
   // Where the tools for a click on the map and the waypoint list go, if not under the map.
   toolsIn?: Element | null;
+  // What the samples' positions are: a log without truth gives the estimate in their place.
+  track?: 'truth' | 'estimate';
   createSurface?: CreateMapSurface;
 }
 
@@ -90,6 +92,7 @@ export function MapView({
   onApply,
   onStartAt,
   toolsIn,
+  track = 'truth',
   createSurface = maplibreSurface,
 }: MapViewProps) {
   const id = useId();
@@ -256,7 +259,7 @@ export function MapView({
       <ul className="legend pid-legend">
         <li>
           <span className="key map-key-truth" />
-          True position and track
+          {track === 'truth' ? 'True position and track' : 'Estimated position and track: the log has no truth'}
         </li>
         <li>
           <span className="key map-key-estimate" />
