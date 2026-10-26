@@ -57,7 +57,7 @@ it('offers the speeds from the spec with the current one selected', () => {
   const html = render({}, { speed: 0.5 });
   expect([...html.matchAll(/<option[^>]*>([^<]+)<\/option>/g)].map((m) => m[1])).toEqual(['0.1×', '0.5×', '1×', '2×', '10×']);
   expect(html).toMatch(/<option value="0.5" selected="">/);
-  expect(html).toMatch(/<label class="timeline-speed">Speed<select/);
+  expect(html).toMatch(/<label class="timeline-speed"><span class="bar-label">Speed<\/span><select/);
 });
 
 it('shows the sim time to the millisecond out of the duration', () => {

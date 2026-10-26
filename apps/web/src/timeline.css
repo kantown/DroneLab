@@ -3,7 +3,6 @@
   flex-wrap: wrap;
   gap: 8px 16px;
   align-items: center;
-  margin: 0 0 16px;
 }
 
 .timeline-buttons {
@@ -79,22 +78,35 @@
   white-space: nowrap;
 }
 
-/* Below this the four buttons no longer fit one row inside the card. */
-@media (max-width: 520px) {
+.run-progress {
+  color: var(--text-secondary);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+/* On a phone the four buttons fit one row only as their icons, which keep their names for a screen
+   reader. */
+@media (max-width: 720px) {
   .timeline-buttons {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    width: 100%;
+    flex-wrap: nowrap;
+    gap: 4px;
   }
 
   .timeline button {
     justify-content: center;
+    width: 34px;
+    padding: 0;
   }
-}
 
-/* Doubled so it outranks .verdict, which styles.css loads after this file. */
-.verdict.run-progress {
-  color: var(--text-secondary);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
+  .timeline-play {
+    min-width: 0;
+  }
+
+  .timeline select {
+    padding: 0 4px;
+  }
+
+  .timeline-time {
+    font-size: 12px;
+  }
 }

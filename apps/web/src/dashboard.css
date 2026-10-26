@@ -1,0 +1,319 @@
+/* The bar stays in reach while the page scrolls. */
+.app-bar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.app-bar-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  align-items: center;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 10px 16px;
+}
+
+.app-bar h1 {
+  margin: 0;
+  font-size: 17px;
+  white-space: nowrap;
+}
+
+.app-bar .scenario-picker {
+  margin: 0;
+}
+
+.app-bar .timeline {
+  flex: 1 1 auto;
+}
+
+.verdict-chip {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 34px;
+  margin: 0;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 17px;
+  background: var(--page);
+  color: var(--text-primary);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+details.verdict-chip {
+  position: relative;
+  padding: 0;
+}
+
+.verdict-fail summary {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 14px;
+  border-radius: 17px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.verdict-fail summary::-webkit-details-marker {
+  display: none;
+}
+
+.verdict-fail summary::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 2px;
+  border: solid var(--text-muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+
+.verdict-fail[open] summary::after {
+  margin-top: 3px;
+  transform: rotate(-135deg);
+}
+
+.verdict-fail summary:focus-visible {
+  outline: 2px solid var(--text-secondary);
+  outline-offset: 2px;
+}
+
+.verdict-reasons {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: max-content;
+  max-width: min(480px, calc(100vw - 32px));
+  margin: 0;
+  padding: 12px 16px 12px 32px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+  color: var(--text-primary);
+  font-weight: 400;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.verdict-reasons li + li {
+  margin-top: 4px;
+}
+
+.dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 20px 16px 40px;
+}
+
+.dashboard .recording {
+  margin-top: 0;
+}
+
+.run {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.run-head h2 {
+  font-size: 18px;
+}
+
+.run-head .subtitle {
+  max-width: 120ch;
+  font-size: 14px;
+}
+
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 400px);
+  gap: 16px;
+  align-items: start;
+}
+
+.views .quad-view,
+.views .map-view {
+  margin-top: 0;
+}
+
+.views .pid-caption:first-child {
+  margin-top: 0;
+}
+
+.no-map {
+  display: grid;
+  place-content: center;
+  gap: 4px;
+  min-height: 240px;
+  padding: 24px;
+  border: 1px dashed var(--axis);
+  border-radius: 8px;
+  text-align: center;
+}
+
+.no-map .subtitle {
+  margin: 0;
+}
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.link-button:focus-visible {
+  outline: 2px solid var(--text-secondary);
+  outline-offset: 2px;
+}
+
+.controls > .tuning:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.controls .disturb,
+.map-tools-slot:not(:empty) {
+  margin: 20px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.map-tools-slot .gains.map-tools {
+  margin: 0;
+}
+
+.map-tools-slot .map-waypoints li > span {
+  display: inline-block;
+  width: calc(100% - 80px);
+  vertical-align: top;
+}
+
+.map-tools-slot .map-waypoints .restore-gains {
+  margin-left: 8px;
+  vertical-align: top;
+}
+
+.more-controls {
+  margin: 16px 0 0;
+  color: var(--text-primary);
+}
+
+.more-controls > summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.more-controls > summary:focus-visible {
+  outline: 2px solid var(--text-secondary);
+  outline-offset: 2px;
+}
+
+.controls .more-controls {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.more-controls > .tuning {
+  margin-top: 12px;
+}
+
+.more-controls.card {
+  margin: 0;
+  padding: 14px 20px;
+}
+
+/* The view stays in sight beside the controls while they scroll, where it fits under the bar. */
+@media (min-width: 1001px) and (min-height: 760px) {
+  .views {
+    position: sticky;
+    top: 73px;
+  }
+}
+
+@media (max-width: 1000px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A phone: two rows, the scenario and the verdict over the timeline, its buttons down to their icons. */
+@media (max-width: 720px) {
+  .app-bar-row {
+    gap: 8px 10px;
+    padding: 8px 16px;
+  }
+
+  .app-bar .scenario-picker {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .app-bar .scenario-picker select {
+    width: 100%;
+    min-width: 0;
+    padding: 6px 2px;
+  }
+
+  .app-bar h1 {
+    font-size: 16px;
+  }
+
+  .app-bar .verdict-chip {
+    order: 1;
+    min-height: 32px;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+
+  .app-bar details.verdict-chip {
+    padding: 0;
+  }
+
+  .app-bar .verdict-fail summary {
+    padding: 0 10px;
+  }
+
+  .app-bar .timeline {
+    order: 2;
+    flex-basis: 100%;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  .bar-label,
+  .timeline-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .dashboard .card {
+    padding: 16px;
+  }
+
+  .dashboard {
+    padding-top: 16px;
+  }
+}

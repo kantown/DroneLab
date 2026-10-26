@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 
 import { FLIGHT_MODE_POSITION } from '@dronelab/flight-wasm';
 import { geodeticFromNed, nedFromGeodetic } from '@dronelab/physics';
-import { quadGpsOutage, quadSquareMission, relocateQuadScenario, type QuadEventAt, type QuadScenario } from '@dronelab/scenarios';
+import { quadGpsOutage, quadRollRecovery, quadSquareMission, relocateQuadScenario, type QuadEventAt, type QuadScenario } from '@dronelab/scenarios';
 import { dipoleField } from '@dronelab/sim-sensors';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -110,7 +110,7 @@ async function importAndRun(contents: string) {
 }
 
 it('offers the built-in scenarios after the one it was given, and starts the one chosen', async () => {
-  render(<App />);
+  render(<App scenario={quadRollRecovery} />);
   await screen.findByRole('button', { name: 'Pause' });
   const picker = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Scenario' });
   expect([...picker.options].map((o) => o.textContent)).toEqual(BUILT_IN);
@@ -122,7 +122,7 @@ it('offers the built-in scenarios after the one it was given, and starts the one
   await waitFor(() => expect(surface.started.length).toBe(1));
   expect(button('Pause')).toBeTruthy();
   expect(screen.getByRole('group', { name: 'GPS' })).toBeTruthy();
-  expect(screen.getByRole('heading', { name: 'Navigation' })).toBeTruthy();
+  expect(screen.getByRole('tab', { name: 'Navigation', selected: true })).toBeTruthy();
   expect(document.querySelector('.quad-view .legend')?.textContent).toContain('Waypoints and route');
 
   cleanup();
@@ -221,7 +221,7 @@ it('words the mission checks, and fails a mission it could not fly on them', asy
   fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
   expect(screen.getByText(/for t ∈ \[2, 3\] s, with each waypoint reached in turn, every leg within 18 s and no more than 2\.5 m past its waypoint\. Held/)).toBeTruthy();
   fireEvent.click(button('Run to end'));
-  expect(screen.getByText('Fail: mission not completed')).toBeTruthy();
+  expect(within(screen.getByText('Fail').closest('details')!).getByRole('listitem').textContent).toBe('mission not completed');
 });
 
 it('edits the mission and flies to a point mid-run, and its export replays to the same run', async () => {
@@ -268,12 +268,16 @@ it('enters Position over the origin before the core has a position, rather than 
 
 it('replays slice 2’s version 1 file, recorded by the M3 core, and it matches', async () => {
   const v1 = await readFile(VERSION_1, 'utf8');
-  render(<App />);
+  render(<App scenario={quadRollRecovery} />);
   // Ended, so the button comes back only with the imported run.
   fireEvent.click(await screen.findByRole('button', { name: 'Run to end' }));
   expect((await importAndRun(v1)).textContent).toBe('✓Replay matches recording');
   expect(screen.getByRole('heading', { name: 'Roll recovery, recorded by the M3 core' })).toBeTruthy();
-  expect(screen.getByText(/has no location/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('tab', { name: 'Map' }));
+  const map = screen.getByRole('tabpanel', { name: 'Map' });
+  expect(within(map).getByText(/has no location/)).toBeTruthy();
+  // A replay keeps its scenario, so the map offers none to pick.
+  expect(within(map).queryByRole('button')).toBeNull();
 });
 
 it('starts a new run at a place picked on the map, in its field and declination, the waypoints moved with it', async () => {

@@ -420,6 +420,20 @@ describe('editing', () => {
   const at: LngLat = [0.3 * DEG - 0.001 + 360, 0.9 * DEG + 0.002];
   const place = { latitudeRad: (0.9 * DEG + 0.002) / DEG, longitudeRad: expect.closeTo(0.3 - 0.001 / DEG, 12) };
 
+  it('puts its tools and the waypoint list where it is told, and they work from there', () => {
+    const elsewhere = document.body.appendChild(document.createElement('div'));
+    const { container } = render(<MapView {...editing({ toolsIn: elsewhere })} />);
+    expect(container.querySelector('.map-tools')).toBeNull();
+    expect(container.querySelector('.map-waypoints')).toBeNull();
+    expect(within(elsewhere).getByRole('group', { name: 'A click on the map' })).toBeTruthy();
+    fireEvent.click(tool('Fly here'));
+    click(at);
+    expect(onApply.mock.calls[0]?.[0].kind).toBe('setpoint');
+    fireEvent.click(within(elsewhere).getByRole('button', { name: 'Remove waypoint 1' }));
+    expect(onApply.mock.calls[1]?.[0]).toEqual({ kind: 'mission', waypoints: [edited[1], edited[2]], current: 0 });
+    elsewhere.remove();
+  });
+
   it('lets the waypoints be dragged while the run takes edits and nothing is hovered', () => {
     const { rerender } = render(<MapView {...editing()} />);
     expect(drawn()?.editable).toBe(true);

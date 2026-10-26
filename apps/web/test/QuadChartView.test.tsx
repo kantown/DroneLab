@@ -127,17 +127,17 @@ describe('tilt error', () => {
     const band = /<rect class="band" x="([\d.]+)" width="([\d.]+)" y="([\d.]+)" height="([\d.]+)"/.exec(html);
     expect(Number(band?.[1])).toBeCloseTo(xAt(1), 6);
     expect(Number(band?.[2])).toBeCloseTo(xAt(4) - xAt(1), 6);
-    // The band's top, at 2 degrees, inside the plot's 12..168.
+    // The band's top, at 2 degrees, inside the plot's 12..148.
     expect(Number(band?.[3])).toBeGreaterThan(12);
-    expect(Number(band?.[3]) + Number(band?.[4])).toBeLessThan(168.01);
+    expect(Number(band?.[3]) + Number(band?.[4])).toBeLessThan(148.01);
     expect(html).toContain('pass band &lt; 2.0° from 1 s');
     expect(render({ panel: 'roll' })).not.toContain('class="band"');
 
     // Tilt errors of 10 down to 2 degrees, padded to -0.5..10.5 and rounded out to whole degrees, put y
-    // at -1..11 degrees over 168..12, the band on 0..2.
+    // at -1..11 degrees over 148..12, the band on 0..2.
     const tall = /<rect class="band" [^>]*y="([\d.]+)" height="([\d.]+)"/.exec(render({ panel: 'tiltError' }));
-    expect(Number(tall?.[1])).toBeCloseTo(168 - (156 * 3) / 12, 6);
-    expect(Number(tall?.[2])).toBeCloseTo((156 * 2) / 12, 6);
+    expect(Number(tall?.[1])).toBeCloseTo(148 - (136 * 3) / 12, 6);
+    expect(Number(tall?.[2])).toBeCloseTo((136 * 2) / 12, 6);
   });
 });
 

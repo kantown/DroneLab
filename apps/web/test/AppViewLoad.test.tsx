@@ -43,6 +43,7 @@ it('keeps the run, its charts and its verdict when the 3D view and the map canno
   expect(await screen.findByText(/^The map could not load: .+\.$/)).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Run to end' }));
   expect(screen.getByText('Pass')).toBeTruthy();
+  fireEvent.click(screen.getByRole('tab', { name: 'Attitude' }));
   expect(screen.getByText('Roll table (every 0.1 s)')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Export run' })).toBeTruthy();
 });

@@ -2,6 +2,7 @@ import { FLIGHT_MISSION_CAPACITY } from '@dronelab/flight-wasm';
 import type { Geodetic } from '@dronelab/physics';
 import type { Place, QuadEvent, QuadEventAt, QuadInitial, QuadSample, QuadTarget, QuadWaypoint } from '@dronelab/scenarios';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import {
   addWaypoint,
@@ -72,6 +73,8 @@ export interface MapViewProps {
   onApply?(event: QuadEvent): void;
   // Undefined in a replay, which starts where it was recorded.
   onStartAt?(place: Place): void;
+  // Where the tools for a click on the map and the waypoint list go, if not under the map.
+  toolsIn?: Element | null;
   createSurface?: CreateMapSurface;
 }
 
@@ -86,6 +89,7 @@ export function MapView({
   mission = NO_WAYPOINTS,
   onApply,
   onStartAt,
+  toolsIn,
   createSurface = maplibreSurface,
 }: MapViewProps) {
   const id = useId();
@@ -187,58 +191,8 @@ export function MapView({
   const tS = samples[shown.index]?.tS;
   const readout = tS === undefined ? 'Before the first tick' : `${shown.hovered ? 'Hovered' : 'Latest'}: t = ${tS.toFixed(3)} s`;
 
-  return (
-    <div className="map-view">
-      <p className="pid-caption">The run on the map at the latest sample, or at the time a chart is hovered</p>
-      <ul className="legend pid-legend">
-        <li>
-          <span className="key map-key-truth" />
-          True position and track
-        </li>
-        <li>
-          <span className="key map-key-estimate" />
-          Estimate
-        </li>
-        <li>
-          <span className="key map-key-fix" />
-          GPS fix
-        </li>
-        <li>
-          <span className="key map-key-home" />
-          Home
-        </li>
-        <li>
-          <span className="key map-key-route" />
-          Waypoints and route
-        </li>
-        <li>
-          <span className="key map-key-target" />
-          Target
-        </li>
-      </ul>
-      {/* MapLibre fills this element, so React puts nothing else in it. */}
-      <div ref={container} className="map-stage" role="region" aria-label="Map" hidden={error !== null} />
-      {error && <p className="subtitle">The map needs WebGL: {error}.</p>}
-      {tileError && <p className="subtitle">The map tiles could not load: {tileError}.</p>}
-      <div className="view-tools">
-        <p className="view-readout">
-          {readout} · {formatLngLat(marks.vehicle.at)}
-        </p>
-        {!error && (
-          <p className="map-attribution">
-            <a href="https://openfreemap.org" target="_blank" rel="noreferrer">
-              OpenFreeMap
-            </a>{' '}
-            <a href="https://www.openmaptiles.org/" target="_blank" rel="noreferrer">
-              © OpenMapTiles
-            </a>{' '}
-            Data from{' '}
-            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
-              OpenStreetMap
-            </a>
-          </p>
-        )}
-      </div>
+  const tools = (
+    <>
       <fieldset className="gains choices map-tools">
         <legend>A click on the map</legend>
         {TOOLS.map((t) => (
@@ -293,6 +247,62 @@ export function MapView({
           ))}
         </ol>
       )}
+    </>
+  );
+
+  return (
+    <div className="map-view">
+      <p className="pid-caption">The run on the map at the latest sample, or at the time a chart is hovered</p>
+      <ul className="legend pid-legend">
+        <li>
+          <span className="key map-key-truth" />
+          True position and track
+        </li>
+        <li>
+          <span className="key map-key-estimate" />
+          Estimate
+        </li>
+        <li>
+          <span className="key map-key-fix" />
+          GPS fix
+        </li>
+        <li>
+          <span className="key map-key-home" />
+          Home
+        </li>
+        <li>
+          <span className="key map-key-route" />
+          Waypoints and route
+        </li>
+        <li>
+          <span className="key map-key-target" />
+          Target
+        </li>
+      </ul>
+      {/* MapLibre fills this element, so React puts nothing else in it. */}
+      <div ref={container} className="map-stage" role="region" aria-label="Map" hidden={error !== null} />
+      {error && <p className="subtitle">The map needs WebGL: {error}.</p>}
+      {tileError && <p className="subtitle">The map tiles could not load: {tileError}.</p>}
+      <div className="view-tools">
+        <p className="view-readout">
+          {readout} · {formatLngLat(marks.vehicle.at)}
+        </p>
+        {!error && (
+          <p className="map-attribution">
+            <a href="https://openfreemap.org" target="_blank" rel="noreferrer">
+              OpenFreeMap
+            </a>{' '}
+            <a href="https://www.openmaptiles.org/" target="_blank" rel="noreferrer">
+              © OpenMapTiles
+            </a>{' '}
+            Data from{' '}
+            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
+              OpenStreetMap
+            </a>
+          </p>
+        )}
+      </div>
+      {toolsIn ? createPortal(tools, toolsIn) : tools}
     </div>
   );
 }

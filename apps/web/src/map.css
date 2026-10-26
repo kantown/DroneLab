@@ -9,7 +9,7 @@
   width: 100%;
   aspect-ratio: 16 / 9;
   min-height: 240px;
-  max-height: 440px;
+  max-height: 500px;
   border-radius: 8px;
   overflow: hidden;
   background: var(--page);

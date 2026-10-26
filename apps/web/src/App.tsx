@@ -4,7 +4,6 @@ import { hoverCommand } from '@dronelab/physics';
 import {
   evaluateAxisRun,
   evaluateQuadRun,
-  quadRollRecovery,
   relocateQuadScenario,
   tiltRad,
   type ImportedAxisRecording,
@@ -19,7 +18,7 @@ import {
 import { lazy, Suspense, useEffect, useId, useMemo, useState } from 'react';
 
 import { AxisRunCharts, AxisRunSubtitle } from './AxisRunView';
-import { BUILT_IN, NO_EVENTS, type Choice } from './builtIn';
+import { BUILT_IN, NO_EVENTS, SQUARE_MISSION, type Choice } from './builtIn';
 import { formatDeg } from './chart';
 import { ImuPanel, keepTunedImu } from './ImuPanel';
 import { KickControl } from './KickControl';
@@ -29,12 +28,14 @@ import { isAxisRecording } from './recordingFile';
 import { RecordingPanel } from './RecordingPanel';
 import { keepTunedSensors, SensorPanel } from './SensorPanel';
 import { SetpointPanel } from './SetpointPanel';
+import { Tabs } from './Tabs';
 import { RunProgress, Timeline } from './Timeline';
 import { keepTunedGains, TuningPanel } from './TuningPanel';
 import { useQuadSim } from './useQuadSim';
 import { useReplay } from './useReplay';
 import { useTimeline } from './useTimeline';
 import { ViewBoundary } from './ViewBoundary';
+import './dashboard.css';
 import './run-tools.css';
 
 const DEG = 180 / Math.PI;
@@ -82,14 +83,37 @@ function QuadSubtitle({ scenario }: { scenario: QuadScenario }) {
   );
 }
 
+// A pass at a glance; a fail with its reasons a click away, as they run long.
 function Verdict({ verdict }: { verdict: QuadVerdict }) {
+  if (verdict.passed) {
+    return (
+      <p className="verdict-chip">
+        <span className="icon good" aria-hidden="true">
+          ✓
+        </span>
+        Pass
+      </p>
+    );
+  }
   return (
-    <p className="verdict">
-      <span className={verdict.passed ? 'icon good' : 'icon critical'} aria-hidden="true">
-        {verdict.passed ? '✓' : '✗'}
-      </span>
-      {verdict.passed ? 'Pass' : `Fail: ${verdict.failures.join('; ')}`}
-    </p>
+    <details
+      className="verdict-chip verdict-fail"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') e.currentTarget.open = false;
+      }}
+    >
+      <summary>
+        <span className="icon critical" aria-hidden="true">
+          ✗
+        </span>
+        Fail
+      </summary>
+      <ul className="verdict-reasons">
+        {verdict.failures.map((failure, i) => (
+          <li key={i}>{failure}</li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
@@ -99,7 +123,9 @@ function ScenarioPicker({ given, chosen, disabled, onChoose }: { given: Choice; 
   const choices = BUILT_IN.includes(given) ? BUILT_IN : [given, ...BUILT_IN];
   return (
     <div className="scenario-picker">
-      <label htmlFor={id}>Scenario</label>
+      <label htmlFor={id}>
+        <span className="bar-label">Scenario</span>
+      </label>
       <select id={id} value={choices.indexOf(chosen)} disabled={disabled} onChange={(e) => onChoose(choices[Number(e.target.value)]!)}>
         {choices.map((choice, i) => (
           <option key={i} value={i}>
@@ -111,8 +137,10 @@ function ScenarioPicker({ given, chosen, disabled, onChoose }: { given: Choice; 
   );
 }
 
+type View = 'map' | '3d';
+
 // A built-in scenario given without a schedule plays its own.
-export function App({ scenario: given = quadRollRecovery, schedule: givenSchedule }: { scenario?: QuadScenario; schedule?: readonly QuadEventAt[] }) {
+export function App({ scenario: given = SQUARE_MISSION.scenario, schedule: givenSchedule }: { scenario?: QuadScenario; schedule?: readonly QuadEventAt[] }) {
   const [core, setCore] = useState<FlightCore | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [replay, setReplay] = useState<QuadRecording | null>(null);
@@ -121,6 +149,10 @@ export function App({ scenario: given = quadRollRecovery, schedule: givenSchedul
   // was typed in them.
   const [viewed, setViewed] = useState<ImportedAxisRecording | null>(null);
   const [hoverS, setHoverS] = useState<number | null>(null);
+  // Null until a tab is picked: the map for a run with a place, the 3D view for one without.
+  const [view, setView] = useState<View | null>(null);
+  // Where the map puts its tools, among the other controls.
+  const [mapTools, setMapTools] = useState<HTMLDivElement | null>(null);
   const givenChoice = useMemo(() => {
     const builtIn = BUILT_IN.find((choice) => choice.scenario === given);
     return builtIn && !givenSchedule ? builtIn : { scenario: given, schedule: givenSchedule ?? NO_EVENTS };
@@ -168,11 +200,42 @@ export function App({ scenario: given = quadRollRecovery, schedule: givenSchedul
   const viewedVerdict = useMemo(() => viewed && evaluateAxisRun(viewed.samples, viewed.scenario.criteria), [viewed]);
   const shown = viewed?.scenario ?? scenario;
 
+  const choose = (picked: Choice) => {
+    setChosen(picked);
+    setMoved(null);
+    timeline.play();
+  };
+  const replaying = replay !== null;
+
   return (
-    <main>
-      <h1>DroneLab</h1>
-      <section className="card">
-        <header>
+    <>
+      <header className="app-bar">
+        <div className="app-bar-row">
+          <h1>DroneLab</h1>
+          {live && (
+            <>
+              <ScenarioPicker given={givenChoice} chosen={chosen} disabled={replaying || viewed !== null} onChoose={choose} />
+              <Timeline
+                controls={timeline}
+                tick={viewed?.samples.length ?? live.tick}
+                done={live.done}
+                controlDtS={shown.controlDtS}
+                durationS={shown.durationS}
+                disabled={viewed !== null}
+              />
+              {viewedVerdict ? (
+                <Verdict verdict={viewedVerdict} />
+              ) : verdict ? (
+                <Verdict verdict={verdict} />
+              ) : (
+                <RunProgress playing={timeline.playing} tick={live.tick} controlDtS={scenario.controlDtS} durationS={scenario.durationS} />
+              )}
+            </>
+          )}
+        </div>
+      </header>
+      <main className="dashboard">
+        <header className="run-head">
           <h2>{capitalized(shown.name)}</h2>
           {viewed ? <AxisRunSubtitle recording={viewed} /> : <QuadSubtitle scenario={scenario} />}
         </header>
@@ -182,116 +245,138 @@ export function App({ scenario: given = quadRollRecovery, schedule: givenSchedul
 
         {live && (
           <>
-            {viewedVerdict ? (
-              <Verdict verdict={viewedVerdict} />
-            ) : verdict ? (
-              <Verdict verdict={verdict} />
-            ) : (
-              <RunProgress playing={timeline.playing} tick={live.tick} controlDtS={scenario.controlDtS} durationS={scenario.durationS} />
-            )}
-            <Timeline
-              controls={timeline}
-              tick={viewed?.samples.length ?? live.tick}
-              done={live.done}
-              controlDtS={shown.controlDtS}
-              durationS={shown.durationS}
-              disabled={viewed !== null}
-            />
-            <div hidden={viewed !== null}>
-              <ScenarioPicker
-                given={givenChoice}
-                chosen={chosen}
-                disabled={replay !== null}
-                onChoose={(picked) => {
-                  setChosen(picked);
-                  setMoved(null);
-                  timeline.play();
-                }}
-              />
-              <KickControl live={live} />
-              <SetpointPanel
-                live={live}
-                defaults={scenario.target}
-                hoverThrottle={hoverCommand(scenario.vehicle)}
-                replaying={replay !== null}
-                origin={origin}
-              />
-              <ViewBoundary name="3D view">
-                <Suspense fallback={<p className="subtitle">Loading the 3D view…</p>}>
-                  <QuadView
-                    samples={live.samples}
-                    hoverS={hoverS}
-                    controlDtS={scenario.controlDtS}
-                    vehicle={scenario.vehicle}
-                    initial={scenario.initial}
-                    navigation={navigation}
+            <div className="run" hidden={viewed !== null}>
+              <div className="workspace">
+                <section className="card views" aria-label="Views">
+                  <Tabs<View>
+                    label="Views"
+                    tabs={[
+                      {
+                        id: 'map',
+                        label: 'Map',
+                        keep: true,
+                        panel: origin ? (
+                          <ViewBoundary name="map">
+                            <Suspense fallback={<p className="subtitle">Loading the map…</p>}>
+                              <MapView
+                                samples={live.samples}
+                                events={live.events}
+                                hoverS={hoverS}
+                                controlDtS={scenario.controlDtS}
+                                origin={origin}
+                                initial={scenario.initial}
+                                target={target}
+                                mission={mission}
+                                onApply={live.done || replay ? undefined : live.apply}
+                                onStartAt={
+                                  replay
+                                    ? undefined
+                                    : (at) => {
+                                        setMoved(relocateQuadScenario(scenario, at));
+                                        timeline.play();
+                                      }
+                                }
+                                toolsIn={mapTools}
+                              />
+                            </Suspense>
+                          </ViewBoundary>
+                        ) : (
+                          <div className="no-map">
+                            <p className="subtitle">This run has no location, so there is no map: its scenario sets no origin.</p>
+                            {!replaying && (
+                              <p className="subtitle">
+                                Pick a scenario with a place to fly it over the map, such as{' '}
+                                <button type="button" className="link-button" onClick={() => choose(SQUARE_MISSION)}>
+                                  {capitalized(SQUARE_MISSION.scenario.name)}
+                                </button>
+                                .
+                              </p>
+                            )}
+                          </div>
+                        ),
+                      },
+                      {
+                        id: '3d',
+                        label: '3D',
+                        keep: true,
+                        panel: (
+                          <ViewBoundary name="3D view">
+                            <Suspense fallback={<p className="subtitle">Loading the 3D view…</p>}>
+                              <QuadView
+                                samples={live.samples}
+                                hoverS={hoverS}
+                                controlDtS={scenario.controlDtS}
+                                vehicle={scenario.vehicle}
+                                initial={scenario.initial}
+                                navigation={navigation}
+                              />
+                            </Suspense>
+                          </ViewBoundary>
+                        ),
+                      },
+                    ]}
+                    selected={view ?? (origin ? 'map' : '3d')}
+                    onSelect={setView}
                   />
-                </Suspense>
-              </ViewBoundary>
-              {origin ? (
-                <ViewBoundary name="map">
-                  <Suspense fallback={<p className="subtitle">Loading the map…</p>}>
-                    <MapView
-                      samples={live.samples}
-                      events={live.events}
-                      hoverS={hoverS}
-                      controlDtS={scenario.controlDtS}
-                      origin={origin}
-                      initial={scenario.initial}
-                      target={target}
-                      mission={mission}
-                      onApply={live.done || replay ? undefined : live.apply}
-                      onStartAt={
-                        replay
-                          ? undefined
-                          : (at) => {
-                              setMoved(relocateQuadScenario(scenario, at));
-                              timeline.play();
-                            }
-                      }
-                    />
-                  </Suspense>
-                </ViewBoundary>
-              ) : (
-                <p className="subtitle">This run has no location, so there is no map: its scenario sets no origin.</p>
-              )}
-              <QuadCharts
-                samples={live.samples}
-                events={live.events}
-                imu={scenario.imu.params}
-                place={place}
-                durationS={scenario.durationS}
-                controlDtS={scenario.controlDtS}
-                criteria={scenario.criteria}
-                hoverS={hoverS}
-                onHover={setHoverS}
-              />
-              <TuningPanel live={live} defaults={scenario.flight} replaying={replay !== null} />
-              <ImuPanel live={live} defaults={scenario.imu.params} replaying={replay !== null} />
-              {(scenario.gps || scenario.baro || scenario.mag) && <SensorPanel live={live} scenario={scenario} replaying={replay !== null} />}
+                </section>
+                <aside className="card controls" aria-label="Controls">
+                  <SetpointPanel live={live} defaults={scenario.target} hoverThrottle={hoverCommand(scenario.vehicle)} replaying={replaying} origin={origin} />
+                  <div ref={setMapTools} className="map-tools-slot" />
+                  <KickControl live={live} />
+                  <details className="more-controls">
+                    <summary>IMU</summary>
+                    <ImuPanel live={live} defaults={scenario.imu.params} replaying={replaying} />
+                  </details>
+                  {(scenario.gps || scenario.baro || scenario.mag) && (
+                    <details className="more-controls">
+                      <summary>Sensors</summary>
+                      <SensorPanel live={live} scenario={scenario} replaying={replaying} />
+                    </details>
+                  )}
+                </aside>
+              </div>
+              <section className="card charts">
+                <QuadCharts
+                  samples={live.samples}
+                  events={live.events}
+                  imu={scenario.imu.params}
+                  place={place}
+                  durationS={scenario.durationS}
+                  controlDtS={scenario.controlDtS}
+                  criteria={scenario.criteria}
+                  hoverS={hoverS}
+                  onHover={setHoverS}
+                />
+              </section>
+              <details className="card more-controls tuning-card">
+                <summary>Tuning</summary>
+                <TuningPanel live={live} defaults={scenario.flight} replaying={replaying} />
+              </details>
             </div>
-            {viewed && <AxisRunCharts recording={viewed} />}
+            {viewed && (
+              <section className="card">
+                <AxisRunCharts recording={viewed} />
+              </section>
+            )}
+            <RecordingPanel
+              scenario={scenario}
+              live={live}
+              imported={viewed ?? replay}
+              check={replayCheck}
+              onImport={(recording) => {
+                if (isAxisRecording(recording)) {
+                  setViewed(recording);
+                } else {
+                  setViewed(null);
+                  setReplay(recording);
+                  timeline.play();
+                }
+              }}
+              onClose={() => (viewed ? setViewed(null) : setReplay(null))}
+            />
           </>
         )}
-      </section>
-      {live && (
-        <RecordingPanel
-          scenario={scenario}
-          live={live}
-          imported={viewed ?? replay}
-          check={replayCheck}
-          onImport={(recording) => {
-            if (isAxisRecording(recording)) {
-              setViewed(recording);
-            } else {
-              setViewed(null);
-              setReplay(recording);
-              timeline.play();
-            }
-          }}
-          onClose={() => (viewed ? setViewed(null) : setReplay(null))}
-        />
-      )}
-    </main>
+      </main>
+    </>
   );
 }

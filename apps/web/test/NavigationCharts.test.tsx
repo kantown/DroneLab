@@ -13,7 +13,7 @@ import {
 import { geodeticFromNed, type Geodetic } from '@dronelab/physics';
 import { angleTarget, type QuadCriteria, type QuadEventAt, type QuadSample, type QuadWaypoint } from '@dronelab/scenarios';
 import { idealImuParams, isaPressurePa } from '@dronelab/sim-sensors';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -251,11 +251,19 @@ describe('in the charts', () => {
     />
   );
 
-  it('adds a navigation section for a run with a place, its altitude chart replacing the one beside the motors', () => {
-    const { container } = render(charts(place));
+  const tabs = () => screen.getAllByRole('tab').map((tab) => [tab.textContent, tab.getAttribute('aria-selected')]);
+
+  it('adds a navigation group for a run with a place, shown first, its altitude chart replacing the one beside the motors', () => {
+    render(charts(place));
     act(() => resize?.([{ contentRect: { width: 600 } }]));
-    expect([...container.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Attitude', 'Rate loops', 'Motors', 'Navigation', 'IMU and estimator']);
-    const section = [...container.querySelectorAll('section')].find((s) => s.querySelector('h3')?.textContent === 'Navigation')!;
+    expect(tabs()).toEqual([
+      ['Navigation', 'true'],
+      ['Attitude', 'false'],
+      ['Rate loops', 'false'],
+      ['Motors', 'false'],
+      ['IMU and estimator', 'false'],
+    ]);
+    const section = screen.getByRole('tabpanel', { name: 'Navigation' });
     const legends = [...section.querySelectorAll('ul.legend')].map((ul) => [...ul.querySelectorAll('li')].map((li) => li.textContent));
     expect(legends).toEqual([
       ['True north', 'GPS', 'Estimate'],
@@ -267,13 +275,32 @@ describe('in the charts', () => {
       ['True heading', 'Estimate'],
     ]);
     expect(section.querySelectorAll('svg')).toHaveLength(8);
-    expect(screen.queryByRole('img', { name: /^Altitude over / })).toBeNull();
     expect(screen.getByRole('img', { name: /^True altitude, the barometer/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'Motors' }));
+    expect(screen.getAllByRole('img').map((img) => img.getAttribute('aria-label')?.split(' over ')[0])).toEqual(['Commands of the four motors']);
   });
 
-  it('keeps the sections of a run without one', () => {
-    const { container } = render(charts());
-    expect([...container.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Attitude', 'Rate loops', 'Motors and altitude', 'IMU and estimator']);
+  it('keeps the groups of a run without one, the attitude first', () => {
+    render(charts());
+    expect(tabs()).toEqual([
+      ['Attitude', 'true'],
+      ['Rate loops', 'false'],
+      ['Motors and altitude', 'false'],
+      ['IMU and estimator', 'false'],
+    ]);
+  });
+
+  it('keeps the group picked for a run that has it too, and goes back to the first for one that does not', () => {
+    const view = render(charts());
+    fireEvent.click(screen.getByRole('tab', { name: 'Rate loops' }));
+    view.rerender(charts(place));
+    expect(screen.getByRole('tab', { selected: true }).textContent).toBe('Rate loops');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Navigation' }));
+    view.rerender(charts());
+    expect(screen.getByRole('tab', { selected: true }).textContent).toBe('Attitude');
+    view.rerender(charts(place));
+    expect(screen.getByRole('tab', { selected: true }).textContent).toBe('Navigation');
   });
 
   const rows = (panel: QuadPanelName) => {

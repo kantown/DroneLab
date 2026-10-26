@@ -21,6 +21,7 @@ const fakes = vi.hoisted(() => {
       this.layers = [];
     });
     resize = vi.fn();
+    fitBounds = vi.fn();
     remove = vi.fn();
     constructor(readonly options: Record<string, unknown>) {
       if (fail) throw fail;
@@ -397,6 +398,26 @@ describe('a new colour scheme', () => {
     surface.restyle({ dark: false, colors });
     expect(map().setStyle).toHaveBeenCalledWith('https://tiles.openfreemap.org/styles/liberty', { diff: false });
   });
+});
+
+const sized = (width: number) => Object.defineProperty(container, 'clientWidth', { configurable: true, value: width });
+
+it('fits a map started hidden to its bounds at the first resize that gives it a size, and only then', () => {
+  sized(0);
+  const surface = maplibreSurface(container, options());
+  surface.resize();
+  expect(map().fitBounds).not.toHaveBeenCalled();
+  sized(600);
+  surface.resize();
+  surface.resize();
+  expect(map().fitBounds.mock.calls).toEqual([[options().bounds, { padding: 48, maxZoom: 18, animate: false }]]);
+});
+
+it('leaves a map started with a size where the user moves it when it resizes', () => {
+  sized(600);
+  const surface = maplibreSurface(container, options());
+  surface.resize();
+  expect(map().fitBounds).not.toHaveBeenCalled();
 });
 
 it('resizes the map, and on dispose takes the markers off and removes it', () => {

@@ -109,7 +109,7 @@ it('sizes the renderer and the camera to the container, and follows a resize', (
   expect(fake.setSize).toHaveBeenLastCalledWith(360, 240);
   expect(lastCamera().aspect).toBeCloseTo(360 / 240, 12);
   expect(fake.render).toHaveBeenCalledTimes(2);
-  expect([viewHeight(2000), viewHeight(640), viewHeight(200)]).toEqual([440, 360, 240]);
+  expect([viewHeight(2000), viewHeight(640), viewHeight(200)]).toEqual([500, 360, 240]);
 });
 
 it('shows the latest sample and its track, and renders again on a new sample', () => {
@@ -201,6 +201,40 @@ it('waits for a width before it sizes or draws anything', () => {
 
   act(() => resize?.([{ contentRect: { width: 600 } }]));
   expect(lastCamera().position.toArray().every(Number.isFinite)).toBe(true);
+});
+
+it('frames another run again once its own samples come in, as the render that changes the run still holds the last one’s', () => {
+  const next = { ...initial };
+  const start = run.slice(0, 2);
+  const distance = () => lastCamera().position.distanceTo(sceneVector(start[1]!.positionM));
+  measured({ samples: start, initial: next });
+  const fresh = distance();
+  cleanup();
+
+  // 30 m long, so framed with it the camera stands far back.
+  const long = run.map((s, k) => ({ ...s, positionM: { ...s.positionM, x: s.positionM.x + 3 * k } }));
+  const { rerender } = measured({ samples: long });
+  rerender(<QuadView {...props({ samples: long, initial: next })} />);
+  rerender(<QuadView {...props({ samples: start, initial: next })} />);
+  expect(distance()).toBeCloseTo(fresh, 9);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Above' }));
+  const above = lastCamera().position.toArray();
+  rerender(<QuadView {...props({ samples: run.slice(0, 2), initial: next })} />);
+  expect(lastCamera().position.toArray()).toEqual(above);
+});
+
+it('draws nothing while hidden, as behind another tab, and draws the latest once shown again', () => {
+  const { rerender } = measured({ samples: run.slice(0, 5) });
+  const before = fake.render.mock.calls.length;
+  act(() => resize?.([{ contentRect: { width: 0 } }]));
+  rerender(<QuadView {...props({ hoverS: 0.1 })} />);
+  rerender(<QuadView {...props()} />);
+  expect(fake.render.mock.calls.length).toBe(before);
+
+  act(() => resize?.([{ contentRect: { width: 600 } }]));
+  expect(fake.render.mock.calls.length).toBe(before + 1);
+  expect(quadAt()).toEqual(sceneVector(run[10]!.positionM).toArray());
 });
 
 it('recolours the scene when the colour scheme changes', () => {

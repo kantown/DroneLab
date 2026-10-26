@@ -18,11 +18,47 @@
 }
 
 .legend.quad-marks {
-  margin-top: 24px;
+  margin: 0;
 }
 
 .plot.quad-plot {
-  min-height: 200px;
+  min-height: 180px;
+}
+
+/* Two to a row, each row lined up across its pair: caption, legend, plot and table. */
+.quad-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 32px;
+}
+
+.quad-panel {
+  display: grid;
+  grid-row: span 4;
+  grid-template-rows: subgrid;
+}
+
+.quad-panel > .pid-caption {
+  grid-row: 1;
+}
+
+.quad-panel > .legend {
+  grid-row: 2;
+}
+
+.quad-panel > .plot {
+  grid-row: 3;
+}
+
+.quad-panel > details {
+  grid-row: 4;
+  margin: 8px 0 8px;
+}
+
+@media (max-width: 760px) {
+  .quad-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .series-quad-true,
@@ -107,9 +143,4 @@
 
 .key[class*='series-quad-true-'] {
   background: repeating-linear-gradient(90deg, var(--series) 0 4px, transparent 4px 7px);
-}
-
-.quad-section h3 {
-  margin: 32px 0 0;
-  font-size: 15px;
 }
