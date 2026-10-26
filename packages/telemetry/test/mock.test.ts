@@ -224,4 +224,67 @@ describe('MockTransport', () => {
     a.send(bytes(2));
     expect(late).toEqual([2]);
   });
+
+  it('gives a listener that starts listening during the end no end of its own', () => {
+    const [a, b] = MockTransport.pair();
+    const late: string[] = [];
+    b.listen({ onEnd: () => b.listen({ onEnd: () => late.push('end') }) });
+    a.close();
+    expect(late).toEqual([]);
+  });
+
+  it('delivers nothing after the end, even to the rest of the listeners of the send that closed it', () => {
+    const [a, b] = MockTransport.pair();
+    const heard: string[] = [];
+    b.listen({ onBytes: () => b.close() });
+    b.listen({ onBytes: (piece) => heard.push(`bytes ${[...piece]}`), onEnd: () => heard.push('end') });
+    a.send(bytes(1));
+    expect(heard).toEqual(['end']);
+  });
+
+  it('delivers no later piece or duplicate of a send once a listener closes on its first piece', () => {
+    const [a, b] = MockTransport.pair({ seed: 1, faults: { split: 1, duplicate: 1 } });
+    const heard: string[] = [];
+    b.listen({
+      onBytes: (piece) => {
+        heard.push(`bytes ${[...piece]}`);
+        b.close();
+      },
+      onEnd: () => heard.push('end'),
+    });
+    a.send(bytes(1, 2, 3, 4));
+    expect(heard).toHaveLength(2);
+    expect(heard[0]).toMatch(/^bytes [\d,]+$/);
+    expect(heard[1]).toBe('end');
+  });
+
+  it('delivers nothing more to a listener stopped by another during the same send', () => {
+    const [a, b] = MockTransport.pair();
+    const heard: number[] = [];
+    let stop = () => {};
+    b.listen({ onBytes: () => stop() });
+    stop = b.listen({ onBytes: (piece) => heard.push(...piece) });
+    a.send(bytes(1));
+    a.send(bytes(2));
+    expect(heard).toEqual([]);
+  });
+
+  it('gives no end to a listener stopped by another during the end', () => {
+    const [a, b] = MockTransport.pair();
+    const heard: string[] = [];
+    let stop = () => {};
+    b.listen({ onEnd: () => stop() });
+    stop = b.listen({ onEnd: () => heard.push('end') });
+    a.close();
+    expect(heard).toEqual([]);
+  });
+
+  it('ends each end once when a listener closes again during the end', () => {
+    const [a, b] = MockTransport.pair();
+    const ends: string[] = [];
+    a.listen({ onEnd: () => (ends.push('a'), b.close()) });
+    b.listen({ onEnd: () => (ends.push('b'), a.close()) });
+    a.close();
+    expect(ends).toEqual(['a', 'b']);
+  });
 });

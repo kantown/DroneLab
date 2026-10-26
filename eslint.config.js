@@ -4,6 +4,7 @@ import tseslint from 'typescript-eslint';
 
 const UNSEEDED = 'Unseeded randomness breaks replay (CLAUDE.md MUST 5): take a generator seeded from the scenario.';
 const LAYERED = 'Transports carry bytes and know nothing about frames (CLAUDE.md MUST 7).';
+const STATIC = `Transports import statically, where the import bans see it. ${LAYERED}`;
 
 const HEADLESS_PATHS = [
   { name: 'node:crypto', message: UNSEEDED },
@@ -49,11 +50,14 @@ export default defineConfig(
           paths: HEADLESS_PATHS,
           patterns: [
             { group: HEADLESS_PATTERNS },
-            { group: ['@dronelab/protocol'], message: LAYERED },
-            { regex: '^\\.\\./', message: LAYERED },
+            { group: ['@dronelab/protocol', '@dronelab/telemetry'], message: LAYERED },
+            { regex: '(^|/)\\.\\.(/|$)', message: LAYERED },
           ],
         },
       ],
+      // no-restricted-imports does not see a dynamic import, and no earlier block sets this rule.
+      // `require` is refused everywhere by @typescript-eslint/no-require-imports.
+      'no-restricted-syntax': ['error', { selector: 'ImportExpression', message: STATIC }],
     },
   },
 );

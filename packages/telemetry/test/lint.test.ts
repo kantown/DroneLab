@@ -65,7 +65,16 @@ describe('transport lint', () => {
     }
   });
 
-  it.each(['@dronelab/protocol', '@dronelab/protocol/src/frame', '../log', '../../../protocol/src'])(
+  it.each([
+    '@dronelab/protocol',
+    '@dronelab/protocol/src/frame',
+    '@dronelab/telemetry',
+    '..',
+    '../log',
+    './../log',
+    './x/../../log',
+    '../../../protocol/src',
+  ])(
     'forbids %s in a transport module (MUST 7)',
     async (source) => {
       expect(await restrictedImports(TRANSPORT, source)).toEqual([
@@ -77,8 +86,28 @@ describe('transport lint', () => {
     },
   );
 
+  it.each([
+    "export const p = import('@dronelab/protocol');",
+    "const name = './types';\nexport const p = import(name);",
+  ])('forbids a dynamic import in a transport module: %s', async (code) => {
+    expect(await messages(TRANSPORT, code)).toEqual([
+      {
+        ruleId: 'no-restricted-syntax',
+        message: expect.stringContaining('Transports import statically, where the import bans see it.'),
+      },
+    ]);
+  });
+
+  it('forbids require in a transport module', async () => {
+    expect(await messages(TRANSPORT, "export const p = require('@dronelab/protocol');")).toEqual([
+      expect.objectContaining({ ruleId: '@typescript-eslint/no-require-imports' }),
+    ]);
+  });
+
   it('lets a transport module import its siblings and the seeded generator', async () => {
     expect(await restrictedImports(TRANSPORT, './types')).toEqual([]);
+    expect(await restrictedImports(TRANSPORT, './x/../types')).toHaveLength(1);
+    for (const sibling of ['./a..b', './b../types', './..b']) expect(await restrictedImports(TRANSPORT, sibling)).toEqual([]);
     expect(await restrictedImports(TRANSPORT, '@dronelab/sim-sensors')).toEqual([]);
   });
 

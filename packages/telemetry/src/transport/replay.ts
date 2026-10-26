@@ -21,7 +21,6 @@ export class ReplayTransport implements ByteSource {
   private playheadUs: number;
   private speedValue = 1;
   private isPlaying = false;
-  private endSent = false;
 
   constructor(chunks: readonly TimedChunk[]) {
     chunks.forEach((chunk, i) => {
@@ -61,7 +60,7 @@ export class ReplayTransport implements ByteSource {
   }
 
   get ended(): boolean {
-    return this.endSent;
+    return this.listeners.ended;
   }
 
   play(): void {
@@ -95,7 +94,7 @@ export class ReplayTransport implements ByteSource {
       this.playheadUs = to;
       this.next = this.chunks.findIndex((chunk) => chunk.timeUs > to);
       if (this.next < 0) this.next = this.chunks.length;
-      this.endSent = false;
+      this.listeners.resume();
       this.listeners.discontinuity(to);
     } else {
       this.playheadUs = to;
@@ -108,9 +107,6 @@ export class ReplayTransport implements ByteSource {
       this.next++;
       this.listeners.bytes(chunk.bytes);
     }
-    if (this.next === this.chunks.length && !this.endSent) {
-      this.endSent = true;
-      this.listeners.end();
-    }
+    if (this.next === this.chunks.length) this.listeners.end();
   }
 }

@@ -238,6 +238,43 @@ describe('ReplayTransport', () => {
     expect(events.at(-2)).toEqual({ bytes: [...chunks[4]!.bytes], atUs: 8_000 });
   });
 
+  it('gives a listener that starts listening during a discontinuity only what comes after it', () => {
+    const chunks = ticks(5);
+    const replay = new ReplayTransport(chunks);
+    const late: Event[] = [];
+    let added = false;
+    replay.listen({
+      onDiscontinuity: () => {
+        if (added) return;
+        added = true;
+        replay.listen({
+          onBytes: (bytes) => late.push({ bytes: [...bytes], atUs: replay.timeUs }),
+          onDiscontinuity: (discontinuityUs) => late.push({ discontinuityUs }),
+        });
+      },
+    });
+    replay.seek(6_000);
+    replay.seek(2_000);
+    replay.step();
+    expect(late).toEqual([{ bytes: [...chunks[2]!.bytes], atUs: 4_000 }]);
+  });
+
+  it('gives a listener that starts listening during the end no end of its own', () => {
+    const replay = new ReplayTransport(ticks(2));
+    const late: string[] = [];
+    replay.listen({ onEnd: () => replay.listen({ onEnd: () => late.push('end') }) });
+    replay.seek(2_000);
+    expect(late).toEqual([]);
+  });
+
+  it('signals the end once when a listener steps again during it', () => {
+    const replay = new ReplayTransport(ticks(2));
+    const events = record(replay);
+    replay.listen({ onEnd: () => replay.step() });
+    replay.seek(2_000);
+    expect(events.filter((event) => event === 'end')).toHaveLength(1);
+  });
+
   it('does not end before the last chunk', () => {
     const replay = new ReplayTransport(ticks(5));
     const events = record(replay);

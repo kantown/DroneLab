@@ -18,8 +18,12 @@ export interface Transport extends ByteSource, ByteSink {
   close(): void;
 }
 
+// After the end, no listener hears anything until the stream resumes. A listener that starts
+// listening during a call hears only what comes after it, and one that stops hears nothing more,
+// even from the call under way.
 export class Listeners implements ByteSource {
   private readonly listeners = new Set<ByteListener>();
+  private hasEnded = false;
 
   listen(listener: ByteListener): () => void {
     this.listeners.add(listener);
@@ -28,16 +32,35 @@ export class Listeners implements ByteSource {
     };
   }
 
-  // Copied first, so a listener that starts listening during a call hears only what comes after.
+  get ended(): boolean {
+    return this.hasEnded;
+  }
+
+  resume(): void {
+    this.hasEnded = false;
+  }
+
   bytes(bytes: Uint8Array): void {
-    for (const listener of [...this.listeners]) listener.onBytes?.(bytes);
+    this.each((listener) => listener.onBytes?.(bytes));
   }
 
   discontinuity(timeUs: number): void {
-    for (const listener of [...this.listeners]) listener.onDiscontinuity?.(timeUs);
+    this.each((listener) => listener.onDiscontinuity?.(timeUs));
   }
 
   end(): void {
-    for (const listener of [...this.listeners]) listener.onEnd?.();
+    if (this.hasEnded) return;
+    const listeners = [...this.listeners];
+    this.hasEnded = true;
+    for (const listener of listeners) {
+      if (this.listeners.has(listener)) listener.onEnd?.();
+    }
+  }
+
+  private each(call: (listener: ByteListener) => void): void {
+    for (const listener of [...this.listeners]) {
+      if (this.hasEnded) return;
+      if (this.listeners.has(listener)) call(listener);
+    }
   }
 }
