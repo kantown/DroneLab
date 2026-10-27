@@ -5,13 +5,15 @@
   "packageManager": "pnpm@12.15.0",
   "scripts": {
     "dev": "pnpm wasm && pnpm --filter @dronelab/web dev",
-    "check": "pnpm lint && pnpm typecheck && pnpm fc-test && pnpm wasm && vitest run && pnpm --filter @dronelab/web build",
+    "check": "pnpm lint && pnpm typecheck && pnpm fc-test && pnpm wasm && pnpm fw && vitest run && pnpm --filter @dronelab/web build",
     "test": "pnpm check",
     "lint": "eslint .",
     "codegen": "node packages/protocol/codegen/cli.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.headless.json",
     "fc-test": "cd firmware/flight-core && cmake --preset native && cmake --build --preset native && ctest --preset native",
-    "wasm": "cd firmware/flight-core && emcmake cmake --preset wasm && cmake --build --preset wasm && ctest --preset wasm"
+    "wasm": "cd firmware/flight-core && emcmake cmake --preset wasm && cmake --build --preset wasm && ctest --preset wasm",
+    "fw": "cd firmware/stm32 && cmake --preset f411 && cmake --build --preset f411 && ctest --preset f411 && cmake --build --preset f411 --target size",
+    "board:flash": "pnpm fw && node tools/board/src/flash.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -37,6 +37,11 @@ flight_core_id(
     CORE_ID FLIGHT_CORE_ID
     SOURCE_ID FLIGHT_CORE_SOURCE_ID
 )
+# For a firmware that adds flight-core as a subdirectory and names it in its LOG_START.
+if(NOT PROJECT_IS_TOP_LEVEL)
+    set(FLIGHT_CORE_ID ${FLIGHT_CORE_ID} PARENT_SCOPE)
+    set(FLIGHT_CORE_SOURCE_ID ${FLIGHT_CORE_SOURCE_ID} PARENT_SCOPE)
+endif()
 
 if(EMSCRIPTEN)
     set(FLIGHT_CORE_WASM_OUT_DIR "${CMAKE_BINARY_DIR}" CACHE PATH "Where flight_core.wasm is written")
