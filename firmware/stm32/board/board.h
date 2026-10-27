@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "diag/mpu6050.h"
 #include "flight_core/contract.h"
 
 /* The clock tree (RM0383, RCC): SYSCLK and AHB at 100 MHz, APB1 at 50 MHz, APB2 at 100 MHz. APB1's prescaler is not 1,
@@ -17,9 +18,9 @@
 #define BOARD_LOOP_HZ 500u
 #define BOARD_BAUD 921600u
 
-/* PA6, the servo's pin (D12), held low as a GPIO. The first thing main does: the pin floats from reset
-   until it is driven. */
-void board_servo_pin_low(void);
+/* The servo's pulses stopped, TIM3's channel disabled, and PA6 (D12) held low as a GPIO, so the servo goes limp.
+   The first thing main does, since the pin floats from reset until it is driven. */
+void board_servo_off(void);
 
 void board_clock_init(void);
 
@@ -70,6 +71,30 @@ typedef struct {
 
 /* Once, at boot: reads and clears the reset cause, counts the boot and draws the session id. */
 void board_identity_read(BoardIdentity *identity);
+
+/* TIM3 channel 1 on PA6 at 50 Hz, its channel left off. */
+void board_servo_init(void);
+/* The pulse for each period from now, clamped to the servo's range; 0 is board_servo_off. The one way the step
+   drives the servo. */
+void board_servo_apply(uint32_t pulse_us);
+
+/* I2C1 on PB8 (SCL, D15) and PB9 (SDA, D14) at 400 kHz, master, polled. Each wait is bounded. A timeout, a bus
+   error, or a NACK where an acknowledge was due counts an error and recovers the bus before returning false. */
+void board_i2c_init(void);
+/* The peripheral reset and the bus clocked free with nine pulses and a STOP. */
+void board_i2c_recover(void);
+bool board_i2c_write(uint8_t address, uint8_t reg, uint8_t value);
+/* `length` is 1 or at least 3: RM0383 §18.3.3 ends a 2-byte read another way, which nothing here needs. */
+bool board_i2c_read(uint8_t address, uint8_t reg, uint8_t *out, size_t length);
+/* Whether a device acknowledges `address`; no answer is no error. */
+bool board_i2c_probe(uint8_t address);
+uint32_t board_i2c_errors(void);
+
+/* The MPU6050's 14 bytes from ACCEL_XOUT_H. Sets the chip up first when it is not, and after a failure tries again a
+   second later. */
+bool board_imu_read(uint32_t now_us, uint8_t raw[DIAG_MPU6050_SAMPLE_BYTES]);
+/* WHO_AM_I of the device at 0x68, 0xFFFFFFFF when it did not answer. */
+uint32_t board_imu_who_am_i(void);
 
 void board_watchdog_start(void);
 void board_watchdog_feed(void);

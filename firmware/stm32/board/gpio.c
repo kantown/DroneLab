@@ -1,14 +1,6 @@
 #include "board.h"
 #include "stm32f4xx.h"
 
-void board_servo_pin_low(void) {
-    RCC->AHB1ENR |= RCC_AHB1ENR_GPIOAEN;
-    (void)RCC->AHB1ENR;
-    /* Low in the output register first, so the pin never drives high on its way to an output. */
-    GPIOA->BSRR = GPIO_BSRR_BR6;
-    GPIOA->MODER = (GPIOA->MODER & ~GPIO_MODER_MODER6) | GPIO_MODER_MODER6_0;
-}
-
 void board_gpio_init(void) {
     RCC->AHB1ENR |= RCC_AHB1ENR_GPIOAEN | RCC_AHB1ENR_GPIOCEN;
     (void)RCC->AHB1ENR;
