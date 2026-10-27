@@ -70,6 +70,9 @@ export interface LogReport {
   heldDropped: number;
   // What a log under another contract than this reader's has otherwise.
   contract: ContractReport;
+  // A log that starts mid-session, as one saved from a running board does: the sequence of its first
+  // frame, a header copy, from which it counts.
+  midSessionAt?: number;
   refusal?: string;
 }
 
