@@ -1,0 +1,29 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "f411",
+      "binaryDir": "${sourceDir}/build/f411",
+      "toolchainFile": "${sourceDir}/cmake/arm-none-eabi.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "FETCHCONTENT_UPDATES_DISCONNECTED": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "f411",
+      "configurePreset": "f411"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "f411",
+      "configurePreset": "f411",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}
