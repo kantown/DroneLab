@@ -26,7 +26,8 @@
     "apps/*/src",
     "apps/*/test",
     "apps/web/plugins",
-    "tools/*/src"
+    "tools/*/src",
+    "tools/*/test"
   ],
   "exclude": [
     "packages/physics",

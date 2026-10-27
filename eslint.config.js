@@ -40,17 +40,20 @@ export default defineConfig(
     },
   },
   {
-    // A later block's option replaces the headless one rather than merging with it, so it carries
-    // the headless bans again. `patterns` cannot mix strings and objects.
-    files: ['packages/telemetry/src/transport/**'],
+    // The typescript-eslint rule, for `allowTypeImports`: a transport implements the `Transport`
+    // type. It replaces the headless block's core rule, so it carries the headless bans again.
+    // `patterns` cannot mix strings and objects.
+    files: ['packages/telemetry/src/transport/**', 'apps/web/src/transport/**', 'tools/board/src/transport/**'],
     rules: {
-      'no-restricted-imports': [
+      'no-restricted-imports': 'off',
+      '@typescript-eslint/no-restricted-imports': [
         'error',
         {
           paths: HEADLESS_PATHS,
           patterns: [
             { group: HEADLESS_PATTERNS },
-            { group: ['@dronelab/protocol', '@dronelab/telemetry'], message: LAYERED },
+            { group: ['@dronelab/protocol'], message: LAYERED },
+            { group: ['@dronelab/telemetry'], allowTypeImports: true, message: LAYERED },
             { regex: '(^|/)\\.\\.(/|$)', message: LAYERED },
           ],
         },
