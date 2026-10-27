@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs';
+
 import {
+  ARM_MODE_BENCH,
   CONTRACT_HASH,
   CONTRACT_SCHEMA,
   FLIGHT_FLAG_FAILSAFE,
@@ -10,8 +13,9 @@ import {
   MESSAGES,
   MESSAGE_TYPE_ARM,
   MESSAGE_TYPE_CONTROL_TARGET,
+  MESSAGE_TYPE_DISARM,
   MESSAGE_TYPE_FLIGHT_OUTPUT,
-  MESSAGE_TYPE_HEARTBEAT,
+  MESSAGE_TYPE_LOG,
   MESSAGE_TYPE_LOG_START,
   MESSAGE_TYPE_MARKER,
   MESSAGE_TYPE_MISSION_LOAD,
@@ -44,7 +48,7 @@ import {
   type TickView,
   type TimedChunk,
 } from '../src';
-import { changed, contractOf, encodeByName, foreignLog, laidOut, offsetOf, type Contract, type Raw } from './contracts';
+import { changed, contractOf, encodeByName, foreignLog, laidOut, offsetOf, type Raw } from './contracts';
 import { DT_US, bytesOf, concat, flipped, framesOf, logStart, rawFrame, rearranged, sample, simMessages, writeLog, type ParsedFrame, type Timed } from './logs';
 
 function read(bytes: Uint8Array): Extract<ReadLogResult, { ok: true }> {
@@ -115,7 +119,7 @@ const OLDER = changed((d) => {
   d.messages.MESSAGE_TYPE_FLIGHT_OUTPUT!.id = 10;
   d.messages.MESSAGE_TYPE_SIM_TRUTH!.id = 9;
   d.messages.MESSAGE_TYPE_CONTROL_TARGET!.id = 30;
-  d.messages.MESSAGE_TYPE_ARM!.id = 40;
+  d.messages.MESSAGE_TYPE_ARM!.id = 45;
 });
 
 const TICKS = 400;
@@ -123,15 +127,11 @@ const KICK: Timed = { message: { type: MESSAGE_TYPE_MARKER, payload: { tick: 200
 const MISSION: Timed = { message: { type: MESSAGE_TYPE_MISSION_LOAD, payload: { current: 1 }, items: [sample('Waypoint', 3), sample('Waypoint', 4)] }, timeUs: 250 * DT_US };
 const RUN: Timed[] = [...simMessages({ ticks: TICKS, targetChanges: [150] }), KICK, MISSION].sort((a, b) => a.timeUs - b.timeUs);
 const ARM_US = 100 * DT_US;
-const arm = (contract: Contract): Raw => ({ raw: { type: idOf(contract.description, MESSAGE_TYPE_ARM), payload: new Uint8Array() }, timeUs: ARM_US });
-// The run, with an ARM, which no encoder writes, in the log of another contract.
-const armed = (contract: Contract): (Timed | Raw)[] => {
-  const at = RUN.findIndex((entry) => entry.timeUs >= ARM_US);
-  return [...RUN.slice(0, at), arm(contract), ...RUN.slice(at)];
-};
+// The run, with an ARM, which only the log of another contract holds.
+const ARMED: Timed[] = [...RUN.filter((entry) => entry.timeUs < ARM_US), { message: { type: MESSAGE_TYPE_ARM, payload: { mode: ARM_MODE_BENCH } }, timeUs: ARM_US }, ...RUN.filter((entry) => entry.timeUs >= ARM_US)];
 
 const current = read(writeLog(RUN));
-const olderBytes = foreignLog(OLDER, armed(OLDER));
+const olderBytes = foreignLog(OLDER, ARMED);
 const older = read(olderBytes);
 
 // A tick of the current run as the older log holds it.
@@ -233,6 +233,29 @@ describe('a log under an older contract', () => {
   });
 });
 
+// main's description when M6 began, as an M5 log carries it: ARM and DISARM reserved, so frames
+// without a payload.
+const M5_TEXT = readFileSync(new URL('./m5-contract.json', import.meta.url), 'utf8');
+const M5 = contractOf(JSON.parse(M5_TEXT) as ContractDescription, M5_TEXT);
+
+describe('a log under the M5 contract', () => {
+  it('reads and plays through its description, its reserved ARM and DISARM still markers', () => {
+    expect(M5.hash).toBe(0x715fe056);
+    const endUs = RUN.at(-1)!.timeUs;
+    const reserved = (type: number, timeUs: number): Raw => ({ raw: { type: idOf(M5.description, type), payload: new Uint8Array() }, timeUs });
+    const entries = [...RUN.filter((entry) => entry.timeUs < ARM_US), reserved(MESSAGE_TYPE_ARM, ARM_US), ...RUN.filter((entry) => entry.timeUs >= ARM_US), reserved(MESSAGE_TYPE_DISARM, endUs)];
+    const { model, report } = read(foreignLog(M5, entries));
+    expect(report).toMatchObject({ wrongLength: 0, unknownType: 0, gaps: [], reserved: { MESSAGE_TYPE_ARM: 1, MESSAGE_TYPE_DISARM: 1 } });
+    expect(ticksOf(model)).toStrictEqual(ticksOf(current.model));
+    const markers = [{ timeUs: ARM_US, kind: 'arm' }, ...current.model.markers, { timeUs: endUs, kind: 'disarm' }];
+    expect(model.markers).toEqual(markers);
+    const { link, telemetry } = playThrough(model.chunks(), { log: model });
+    expect(link.report).toEqual(report);
+    expect(telemetry.ticks).toStrictEqual(ticksOf(model));
+    expect(telemetry.markers).toEqual(markers);
+  });
+});
+
 describe('the decoders by name', () => {
   // The same contract described with other bytes, so read by name.
   const SAME = contractOf(OWN_DESCRIPTION, JSON.stringify(OWN_DESCRIPTION, null, 1));
@@ -298,9 +321,9 @@ describe('the description', () => {
     const wrong = OLDER.text.replace('"FLIGHT_MODE_MISSION":7', '"FLIGHT_MODE_MISSION":8');
     expect(wrong.length).toBe(OLDER.text.length);
     const log = foreignLog(OLDER, RUN, { intervalUs: 100 * DT_US, copy: (copy) => (copy === 1 ? wrong : OLDER.text) });
-    expect(copiesOf(framesOf(log)).map((copy) => copy.length)).toEqual([8, 8, 8, 8, 8]);
+    expect(copiesOf(framesOf(log)).map((copy) => copy.length)).toEqual([12, 12, 12, 12, 12]);
     // The first two lose the chunk at index 6, which only the third brings.
-    const { model } = read(losing(log, (copy) => (copy < 2 ? [6] : copy === 2 ? [1, 2, 3, 4, 5, 7] : [1, 2, 3, 4, 5, 6, 7])));
+    const { model } = read(losing(log, (copy) => (copy < 2 ? [6] : copy === 2 ? [1, 2, 3, 4, 5, 7, 8, 9, 10, 11] : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])));
     expect(model.description).toBe(OLDER.text);
   });
 
@@ -407,7 +430,7 @@ describe('parseDescription', () => {
 
   it('takes the generated description', () => {
     expect(parseDescription(CONTRACT_SCHEMA)).toEqual(OWN_DESCRIPTION);
-    expect(parseDescription(malformed((d) => void (message(d, 'MESSAGE_TYPE_ARM').size = -1)))).toBeDefined();
+    expect(parseDescription(malformed((d) => void (message(d, 'MESSAGE_TYPE_LOG').size = -1)))).toBeDefined();
   });
 
   it.each([
@@ -508,8 +531,8 @@ describe('what this reader does not know', () => {
 
   it('passes up as reserved, of any length, a message either side reserves', () => {
     const contract = changed((d) => {
-      d.structs.Heartbeat = laidOut(d, [['uptime_s', 'u32']]);
-      d.messages.MESSAGE_TYPE_HEARTBEAT = { id: 50, payload: 'Heartbeat', size: 4 };
+      d.structs.LogLine = laidOut(d, [['uptime_s', 'u32']]);
+      d.messages.MESSAGE_TYPE_LOG = { id: 50, payload: 'LogLine', size: 4 };
       d.messages.MESSAGE_TYPE_RESET = { id: 51, reserved: true };
     });
     const entries = RUN.flatMap((entry): (Timed | Raw)[] => {
@@ -518,7 +541,7 @@ describe('what this reader does not know', () => {
       return [entry, { raw: { type: 50, payload: new Uint8Array(4) }, timeUs: entry.timeUs }];
     });
     const { model, report } = read(foreignLog(contract, entries));
-    expect(report.reserved).toEqual({ MESSAGE_TYPE_RESET: 1, MESSAGE_TYPE_HEARTBEAT: TICKS / 100 });
+    expect(report.reserved).toEqual({ MESSAGE_TYPE_RESET: 1, MESSAGE_TYPE_LOG: TICKS / 100 });
     expect(report.contract.unreadMessages).toEqual({});
     expect(model.resets).toEqual([]);
     expect(ticksOf(model)).toStrictEqual(ticksOf(current.model));
@@ -526,7 +549,7 @@ describe('what this reader does not know', () => {
     const { replay, link } = player(model.chunks(), { log: model });
     link.listen({ onReserved: (type, name) => reserved.push([type, name]) });
     replay.seek(replay.endUs);
-    expect(reserved).toEqual([[MESSAGE_TYPE_RESET, 'MESSAGE_TYPE_RESET'], ...Array.from({ length: TICKS / 100 }, () => [MESSAGE_TYPE_HEARTBEAT, 'MESSAGE_TYPE_HEARTBEAT'])]);
+    expect(reserved).toEqual([[MESSAGE_TYPE_RESET, 'MESSAGE_TYPE_RESET'], ...Array.from({ length: TICKS / 100 }, () => [MESSAGE_TYPE_LOG, 'MESSAGE_TYPE_LOG'])]);
   });
 
   it('has no item to audit, as no item struct of this contract holds an enum or flag set', () => {

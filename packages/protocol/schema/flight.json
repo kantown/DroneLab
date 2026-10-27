@@ -46,6 +46,39 @@
       "doc": "Converted from a JSON recording, which writes -0 as 0: a replay check counts 0 and -0 as equal."
     },
     { "name": "SIM_TRUTH_FLAG_HELD", "bit": 0, "set": "SimTruthFlags", "doc": "The vehicle was held at rest this tick, before its release." }
+,
+    { "name": "DIAG_FLAG_HEARTBEAT_FRESH", "bit": 0, "set": "DiagFlags", "doc": "A HEARTBEAT came within the last 500 ms." },
+    {
+      "name": "DIAG_FLAG_CONTRACT_MATCH",
+      "bit": 1,
+      "set": "DiagFlags",
+      "doc": "The last HEARTBEAT carried this board's contract hash, so it takes commands."
+    },
+    { "name": "DIAG_FLAG_IMU_ANSWERING", "bit": 2, "set": "DiagFlags", "doc": "The MPU6050 answered its last read." },
+    { "name": "DIAG_FLAG_BUTTON_DOWN", "bit": 3, "set": "DiagFlags", "doc": "B1 is held, after its debounce." },
+    { "name": "DIAG_FLAG_LED_ON", "bit": 4, "set": "DiagFlags", "doc": "LD2 is lit." },
+    {
+      "name": "IMU_SAMPLE_FLAG_SATURATED",
+      "bit": 0,
+      "set": "ImuSampleFlags",
+      "doc": "A raw axis read -32768 or 32767, the end of its range."
+    },
+    {
+      "name": "IMU_SAMPLE_FLAG_READ_FAILED",
+      "bit": 1,
+      "set": "ImuSampleFlags",
+      "doc": "The read failed, so the axes and the temperature are 0."
+    },
+    { "name": "DEVICE_CAPABILITY_LED", "bit": 0, "set": "DeviceCapabilities", "doc": "LED_SET drives a user LED." },
+    { "name": "DEVICE_CAPABILITY_BUTTON", "bit": 1, "set": "DeviceCapabilities", "doc": "The status carries a user button." },
+    {
+      "name": "DEVICE_CAPABILITY_SERVO",
+      "bit": 2,
+      "set": "DeviceCapabilities",
+      "doc": "SERVO_SET drives a servo while the bench is armed."
+    },
+    { "name": "DEVICE_CAPABILITY_IMU", "bit": 3, "set": "DeviceCapabilities", "doc": "An MPU6050 is read, and IMU_STREAM streams it." },
+    { "name": "DEVICE_CAPABILITY_I2C_SCAN", "bit": 4, "set": "DeviceCapabilities", "doc": "I2C_SCAN probes the I2C bus." }
   ],
   "enums": [
     {
@@ -74,7 +107,11 @@
       "name": "MessageType",
       "doc": "A frame's type byte. 0 is never a message, so a zeroed type byte never reads as one.",
       "values": [
-        { "name": "MESSAGE_TYPE_HEARTBEAT", "value": 1, "doc": "Reserved for M6." },
+        {
+          "name": "MESSAGE_TYPE_HEARTBEAT",
+          "value": 1,
+          "doc": "The host's, every 200 ms: the board takes commands only while the last one carried its contract hash, and disarms 500 ms after the last. Frozen."
+        },
         { "name": "MESSAGE_TYPE_LOG_START", "value": 2, "doc": "A log's first frame, and the first of each header copy. Frozen." },
         {
           "name": "MESSAGE_TYPE_SCHEMA",
@@ -89,12 +126,21 @@
         { "name": "MESSAGE_TYPE_FLIGHT_OUTPUT", "value": 9, "doc": "What that update returned." },
         { "name": "MESSAGE_TYPE_SIM_TRUTH", "value": 10, "doc": "The sim's true state in a tick, for display and comparison." },
         { "name": "MESSAGE_TYPE_MARKER", "value": 11, "doc": "A scenario event in a tick, for display only." },
-        { "name": "MESSAGE_TYPE_ARM", "value": 16, "doc": "Reserved." },
-        { "name": "MESSAGE_TYPE_DISARM", "value": 17, "doc": "Reserved." },
+        { "name": "MESSAGE_TYPE_ARM", "value": 16, "doc": "Arms the bench, given a heartbeat no older than 500 ms that matched the contract." },
+        { "name": "MESSAGE_TYPE_DISARM", "value": 17, "doc": "Turns every output off, under any contract. Frozen." },
         { "name": "MESSAGE_TYPE_PARAMETER_GET", "value": 18, "doc": "Reserved." },
         { "name": "MESSAGE_TYPE_PARAMETER_SET", "value": 19, "doc": "Reserved." },
         { "name": "MESSAGE_TYPE_LOG", "value": 20, "doc": "Reserved." },
-        { "name": "MESSAGE_TYPE_ERROR", "value": 21, "doc": "Reserved." }
+        { "name": "MESSAGE_TYPE_ERROR", "value": 21, "doc": "The board refused a frame." },
+        { "name": "MESSAGE_TYPE_HEADER_REQUEST", "value": 32, "doc": "Asks for a header copy at once; answered under any contract." },
+        { "name": "MESSAGE_TYPE_DEVICE_INFO", "value": 33, "doc": "The board's identity, after each header copy's description." },
+        { "name": "MESSAGE_TYPE_DIAG_STATUS", "value": 34, "doc": "The diagnostics firmware's state, at 10 Hz." },
+        { "name": "MESSAGE_TYPE_IMU_SAMPLE", "value": 35, "doc": "One MPU6050 read, at the stream's rate." },
+        { "name": "MESSAGE_TYPE_IMU_STREAM", "value": 36, "doc": "Sets the IMU stream's rate." },
+        { "name": "MESSAGE_TYPE_I2C_SCAN", "value": 37, "doc": "Probes the I2C bus's addresses." },
+        { "name": "MESSAGE_TYPE_I2C_SCAN_RESULT", "value": 38, "doc": "The addresses that answered a scan." },
+        { "name": "MESSAGE_TYPE_SERVO_SET", "value": 39, "doc": "Sets a servo's pulse while the bench is armed." },
+        { "name": "MESSAGE_TYPE_LED_SET", "value": 40, "doc": "Sets how a user LED shows." }
       ]
     },
     {
@@ -112,7 +158,8 @@
       "values": [
         { "name": "LOG_SOURCE_SIM", "value": 0 },
         { "name": "LOG_SOURCE_HIL", "value": 1 },
-        { "name": "LOG_SOURCE_FLIGHT", "value": 2 }
+        { "name": "LOG_SOURCE_FLIGHT", "value": 2 },
+        { "name": "LOG_SOURCE_BENCH", "value": 3, "doc": "A diagnostics firmware at the bench, not a flight." }
       ]
     },
     {
@@ -124,6 +171,69 @@
         { "name": "MARKER_KIND_GPS", "value": 3, "doc": "The GPS's params changed." },
         { "name": "MARKER_KIND_BARO", "value": 4, "doc": "The barometer's params changed." },
         { "name": "MARKER_KIND_MAG", "value": 5, "doc": "The magnetometer's params changed." }
+      ]
+    }
+,
+    {
+      "name": "ArmMode",
+      "doc": "What ARM arms. 0 is never a mode.",
+      "values": [{ "name": "ARM_MODE_BENCH", "value": 1, "doc": "The bench: SERVO_SET moves the servo." }]
+    },
+    {
+      "name": "ErrorCode",
+      "doc": "Why the board refused a frame. 0 is never a code.",
+      "values": [
+        { "name": "ERROR_UNKNOWN_TYPE", "value": 1, "doc": "A type the board does not know; the detail is the type." },
+        { "name": "ERROR_WRONG_LENGTH", "value": 2, "doc": "A known type at a length it does not take; the detail is the length." },
+        {
+          "name": "ERROR_CONTRACT",
+          "value": 3,
+          "doc": "A command while the last HEARTBEAT did not carry the board's contract hash; the detail is the board's hash."
+        },
+        { "name": "ERROR_NOT_ARMED", "value": 4, "doc": "A command that needs the bench armed." },
+        { "name": "ERROR_OUT_OF_RANGE", "value": 5, "doc": "A value outside what its field takes; the detail is the value." },
+        { "name": "ERROR_NO_HEARTBEAT", "value": 6, "doc": "ARM without a HEARTBEAT in the last 500 ms." }
+      ]
+    },
+    { "name": "Board", "doc": "The board a firmware runs on. 0 is never one.", "values": [{ "name": "BOARD_NUCLEO_F411RE", "value": 1 }] },
+    {
+      "name": "ResetCause",
+      "doc": "What reset the board last, one cause by precedence, since the flags overlap.",
+      "values": [
+        { "name": "RESET_CAUSE_UNKNOWN", "value": 0, "doc": "No flag the board reads was set." },
+        { "name": "RESET_CAUSE_WATCHDOG", "value": 1 },
+        { "name": "RESET_CAUSE_SOFTWARE", "value": 2 },
+        {
+          "name": "RESET_CAUSE_POWER",
+          "value": 3,
+          "doc": "Power-on or brown-out: with the brown-out level off, the F411's flags do not tell them apart."
+        },
+        { "name": "RESET_CAUSE_PIN", "value": 4, "doc": "The reset pin alone: the reset button or the ST-Link." }
+      ]
+    },
+    {
+      "name": "BenchState",
+      "values": [
+        { "name": "BENCH_STATE_DISARMED", "value": 0, "doc": "Every output off." },
+        { "name": "BENCH_STATE_BENCH", "value": 1, "doc": "Armed for the bench: SERVO_SET moves the servo." }
+      ]
+    },
+    {
+      "name": "DisarmReason",
+      "values": [
+        { "name": "DISARM_REASON_BOOT", "value": 0 },
+        { "name": "DISARM_REASON_HOST", "value": 1, "doc": "A DISARM." },
+        { "name": "DISARM_REASON_HEARTBEAT_LOST", "value": 2, "doc": "No valid HEARTBEAT for 500 ms." },
+        { "name": "DISARM_REASON_BUTTON", "value": 3, "doc": "B1, the bench's kill switch." },
+        { "name": "DISARM_REASON_WATCHDOG_RESET", "value": 4, "doc": "The boot after a watchdog reset." }
+      ]
+    },
+    {
+      "name": "LedMode",
+      "values": [
+        { "name": "LED_MODE_OFF", "value": 0 },
+        { "name": "LED_MODE_ON", "value": 1 },
+        { "name": "LED_MODE_BLINK", "value": 2, "doc": "At 1 Hz, as from boot." }
       ]
     }
   ],
@@ -539,9 +649,109 @@
         { "name": "delta_body_rate_rad_s", "type": "Vec3", "doc": "Body FRD; a kick's, zero for the other kinds." }
       ]
     }
+,
+    {
+      "name": "Heartbeat",
+      "doc": "Frozen: two contracts must always recognise each other.",
+      "fields": [{ "name": "contract_hash", "type": "u32", "doc": "CONTRACT_HASH of the host." }]
+    },
+    { "name": "Arm", "fields": [{ "name": "mode", "type": "ArmMode" }] },
+    {
+      "name": "ErrorReport",
+      "fields": [
+        { "name": "code", "type": "ErrorCode" },
+        { "name": "sequence", "type": "u32", "doc": "The refused frame's." },
+        { "name": "detail", "type": "u32", "doc": "As the code says; 0 for none." }
+      ]
+    },
+    {
+      "name": "DeviceInfo",
+      "fields": [
+        { "name": "board", "type": "Board" },
+        {
+          "name": "mcu_id_code",
+          "type": "u32",
+          "doc": "DBGMCU IDCODE: the device id in bits 0 to 11 (0x431, the F411), the revision in bits 16 to 31."
+        },
+        { "name": "unique_id_0", "type": "u32", "doc": "The 96-bit unique id, lowest word first." },
+        { "name": "unique_id_1", "type": "u32" },
+        { "name": "unique_id_2", "type": "u32" },
+        { "name": "flash_size_kb", "type": "u32" },
+        { "name": "clock_hz", "type": "u32", "doc": "The system clock." },
+        { "name": "firmware_id", "type": "u32", "doc": "As core_id, over the firmware's own sources and build inputs; 0 unknown." },
+        { "name": "capabilities", "type": "u32", "set": "DeviceCapabilities" },
+        { "name": "loop_rate_hz", "type": "u32" },
+        { "name": "reset_cause", "type": "ResetCause" },
+        { "name": "boot_count", "type": "u32", "doc": "Boots since power-on." },
+        { "name": "servo_min_us", "type": "u32", "doc": "The shortest pulse SERVO_SET takes." },
+        { "name": "servo_max_us", "type": "u32", "doc": "The longest pulse SERVO_SET takes." },
+        { "name": "baud_rate", "type": "u32" }
+      ]
+    },
+    {
+      "name": "DiagStatus",
+      "doc": "Times and counts since boot, but the loop's period and busy time, which cover the steps since the last status.",
+      "fields": [
+        { "name": "state", "type": "BenchState" },
+        { "name": "disarm_reason", "type": "DisarmReason", "doc": "The last disarm's." },
+        { "name": "flags", "type": "u32", "set": "DiagFlags" },
+        { "name": "uptime_ms", "type": "u32" },
+        { "name": "loop_steps", "type": "u32" },
+        { "name": "period_min_ns", "type": "u32" },
+        { "name": "period_max_ns", "type": "u32" },
+        { "name": "period_mean_ns", "type": "u32" },
+        { "name": "busy_max_ns", "type": "u32", "doc": "The longest step, from its start to its end." },
+        { "name": "overruns", "type": "u32", "doc": "Loop ticks that came before the last step had finished." },
+        { "name": "frames_received", "type": "u32" },
+        { "name": "bad_crc", "type": "u32" },
+        { "name": "skipped_bytes", "type": "u32", "doc": "Bytes the parser skipped looking for a frame." },
+        { "name": "uart_overruns", "type": "u32" },
+        { "name": "sequence_gaps", "type": "u32", "doc": "Gaps in the host's sequence." },
+        { "name": "frames_dropped", "type": "u32", "doc": "Frames the board dropped for want of room to send them." },
+        { "name": "button_presses", "type": "u32" },
+        { "name": "servo_pulse_us", "type": "u32", "doc": "0 while the output is off." },
+        { "name": "i2c_errors", "type": "u32" },
+        { "name": "imu_rate_hz", "type": "u32", "doc": "The IMU stream's; 0 stopped." }
+      ]
+    },
+    {
+      "name": "ImuSample",
+      "doc": "The chip's axes, as printed on the GY-521: mapping them to body FRD is a mount setting (M7).",
+      "fields": [
+        { "name": "step", "type": "u32", "doc": "The loop step it was read in." },
+        { "name": "gyro_rad_s", "type": "Vec3" },
+        { "name": "accel_m_s2", "type": "Vec3", "doc": "Specific force." },
+        { "name": "temperature_c", "type": "f32", "doc": "The chip's." },
+        { "name": "flags", "type": "u32", "set": "ImuSampleFlags" }
+      ]
+    },
+    { "name": "ImuStream", "fields": [{ "name": "rate_hz", "type": "u32", "doc": "0, 50, 100, 250 or 500; 0 stops the stream." }] },
+    {
+      "name": "I2cScanResult",
+      "doc": "Each answered_k holds addresses 32k to 32k + 31, address 32k + n in bit n.",
+      "fields": [
+        { "name": "answered_0", "type": "u32" },
+        { "name": "answered_1", "type": "u32" },
+        { "name": "answered_2", "type": "u32" },
+        { "name": "answered_3", "type": "u32" },
+        {
+          "name": "who_am_i",
+          "type": "u32",
+          "doc": "Register 0x75 of the device at 0x68, 0x68 for an MPU6050; 0xFFFFFFFF when it did not answer."
+        }
+      ]
+    },
+    {
+      "name": "ServoSet",
+      "fields": [
+        { "name": "channel", "type": "u32", "doc": "0, the one servo." },
+        { "name": "pulse_us", "type": "u32", "doc": "Within the DeviceInfo's servo limits." }
+      ]
+    },
+    { "name": "LedSet", "fields": [{ "name": "mode", "type": "LedMode" }] }
   ],
   "messages": [
-    { "type": "MESSAGE_TYPE_HEARTBEAT", "reserved": true },
+    { "type": "MESSAGE_TYPE_HEARTBEAT", "payload": "Heartbeat" },
     { "type": "MESSAGE_TYPE_LOG_START", "payload": "LogStart" },
     { "type": "MESSAGE_TYPE_SCHEMA", "payload": "SchemaChunk", "items": { "type": "u8", "max": "FRAME_SCHEMA_CHUNK_MAX" } },
     { "type": "MESSAGE_TYPE_PARAMS", "payload": "FlightParams" },
@@ -552,11 +762,20 @@
     { "type": "MESSAGE_TYPE_FLIGHT_OUTPUT", "payload": "TickOutput" },
     { "type": "MESSAGE_TYPE_SIM_TRUTH", "payload": "SimTruth" },
     { "type": "MESSAGE_TYPE_MARKER", "payload": "Marker" },
-    { "type": "MESSAGE_TYPE_ARM", "reserved": true },
-    { "type": "MESSAGE_TYPE_DISARM", "reserved": true },
+    { "type": "MESSAGE_TYPE_ARM", "payload": "Arm" },
+    { "type": "MESSAGE_TYPE_DISARM" },
     { "type": "MESSAGE_TYPE_PARAMETER_GET", "reserved": true },
     { "type": "MESSAGE_TYPE_PARAMETER_SET", "reserved": true },
     { "type": "MESSAGE_TYPE_LOG", "reserved": true },
-    { "type": "MESSAGE_TYPE_ERROR", "reserved": true }
+    { "type": "MESSAGE_TYPE_ERROR", "payload": "ErrorReport" },
+    { "type": "MESSAGE_TYPE_HEADER_REQUEST" },
+    { "type": "MESSAGE_TYPE_DEVICE_INFO", "payload": "DeviceInfo" },
+    { "type": "MESSAGE_TYPE_DIAG_STATUS", "payload": "DiagStatus" },
+    { "type": "MESSAGE_TYPE_IMU_SAMPLE", "payload": "ImuSample" },
+    { "type": "MESSAGE_TYPE_IMU_STREAM", "payload": "ImuStream" },
+    { "type": "MESSAGE_TYPE_I2C_SCAN" },
+    { "type": "MESSAGE_TYPE_I2C_SCAN_RESULT", "payload": "I2cScanResult" },
+    { "type": "MESSAGE_TYPE_SERVO_SET", "payload": "ServoSet" },
+    { "type": "MESSAGE_TYPE_LED_SET", "payload": "LedSet" }
   ]
 }

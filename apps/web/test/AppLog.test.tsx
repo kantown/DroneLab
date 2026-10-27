@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
-import { createFlightCore, MESSAGE_TYPE_ARM, MESSAGE_TYPE_DISARM } from '@dronelab/flight-wasm';
+import { ARM_MODE_BENCH, createFlightCore, MESSAGE_TYPE_ARM, MESSAGE_TYPE_DISARM } from '@dronelab/flight-wasm';
 import { fromBinaryAngle } from '@dronelab/physics';
 import { createQuadRecording, createQuadSim, quadRollRecovery, quadScenarioHash, type QuadSample } from '@dronelab/scenarios';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -210,7 +210,7 @@ it('moves the map and the 3D view to the time a log’s chart is hovered', async
 it('marks a log’s ARM and DISARM on the timeline', async () => {
   const entries = tickMessages(views);
   const at = (i: number) => entries[i]!.timeUs;
-  const armed: LogEntry[] = [...entries.slice(0, 90), { raw: MESSAGE_TYPE_ARM, timeUs: at(89) }, ...entries.slice(90, 600), { raw: MESSAGE_TYPE_DISARM, timeUs: at(599) }, ...entries.slice(600)];
+  const armed: LogEntry[] = [...entries.slice(0, 90), { message: { type: MESSAGE_TYPE_ARM, payload: { mode: ARM_MODE_BENCH } }, timeUs: at(89) }, ...entries.slice(90, 600), { message: { type: MESSAGE_TYPE_DISARM }, timeUs: at(599) }, ...entries.slice(600)];
   await importLog(writeLog(armed));
   const markers = within(screen.getByRole('list', { name: 'Markers' })).getAllByRole('listitem');
   expect(markers.map((marker) => marker.textContent)).toEqual([`ARM at ${(at(89) / 1e6).toFixed(3)} s`, `DISARM at ${(at(599) / 1e6).toFixed(3)} s`]);

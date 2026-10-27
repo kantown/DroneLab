@@ -96,8 +96,59 @@ describe('sets', () => {
       'SimTruth.flags SimTruthFlags',
       'Marker.tick',
       'Marker.kind MarkerKind',
+      'Heartbeat.contract_hash',
+      'Arm.mode ArmMode',
+      'ErrorReport.code ErrorCode',
+      'ErrorReport.sequence',
+      'ErrorReport.detail',
+      'DeviceInfo.board Board',
+      'DeviceInfo.mcu_id_code',
+      'DeviceInfo.unique_id_0',
+      'DeviceInfo.unique_id_1',
+      'DeviceInfo.unique_id_2',
+      'DeviceInfo.flash_size_kb',
+      'DeviceInfo.clock_hz',
+      'DeviceInfo.firmware_id',
+      'DeviceInfo.capabilities DeviceCapabilities',
+      'DeviceInfo.loop_rate_hz',
+      'DeviceInfo.reset_cause ResetCause',
+      'DeviceInfo.boot_count',
+      'DeviceInfo.servo_min_us',
+      'DeviceInfo.servo_max_us',
+      'DeviceInfo.baud_rate',
+      'DiagStatus.state BenchState',
+      'DiagStatus.disarm_reason DisarmReason',
+      'DiagStatus.flags DiagFlags',
+      'DiagStatus.uptime_ms',
+      'DiagStatus.loop_steps',
+      'DiagStatus.period_min_ns',
+      'DiagStatus.period_max_ns',
+      'DiagStatus.period_mean_ns',
+      'DiagStatus.busy_max_ns',
+      'DiagStatus.overruns',
+      'DiagStatus.frames_received',
+      'DiagStatus.bad_crc',
+      'DiagStatus.skipped_bytes',
+      'DiagStatus.uart_overruns',
+      'DiagStatus.sequence_gaps',
+      'DiagStatus.frames_dropped',
+      'DiagStatus.button_presses',
+      'DiagStatus.servo_pulse_us',
+      'DiagStatus.i2c_errors',
+      'DiagStatus.imu_rate_hz',
+      'ImuSample.step',
+      'ImuSample.flags ImuSampleFlags',
+      'ImuStream.rate_hz',
+      'I2cScanResult.answered_0',
+      'I2cScanResult.answered_1',
+      'I2cScanResult.answered_2',
+      'I2cScanResult.answered_3',
+      'I2cScanResult.who_am_i',
+      'ServoSet.channel',
+      'ServoSet.pulse_us',
+      'LedSet.mode LedMode',
     ]);
-    expect(Object.keys(description.flagSets)).toEqual(['FlightFlags', 'SensorFresh', 'LogFlags', 'SimTruthFlags']);
+    expect(Object.keys(description.flagSets)).toEqual(['FlightFlags', 'SensorFresh', 'LogFlags', 'SimTruthFlags', 'DiagFlags', 'ImuSampleFlags', 'DeviceCapabilities']);
   });
 });
 
@@ -135,7 +186,14 @@ describe('frozen', () => {
     });
     expect(description.structs.SchemaChunk).toEqual({ size: 8, fields: [['offset', 'u32', 0], ['total_length', 'u32', 4]] });
     expect(description.enums.CorePlatform).toMatchObject({ CORE_PLATFORM_UNKNOWN: 0, CORE_PLATFORM_NATIVE: 1, CORE_PLATFORM_WASM: 2, CORE_PLATFORM_STM32: 3 });
-    expect(description.enums.LogSource).toMatchObject({ LOG_SOURCE_SIM: 0, LOG_SOURCE_HIL: 1, LOG_SOURCE_FLIGHT: 2 });
+    expect(description.enums.LogSource).toMatchObject({ LOG_SOURCE_SIM: 0, LOG_SOURCE_HIL: 1, LOG_SOURCE_FLIGHT: 2, LOG_SOURCE_BENCH: 3 });
     expect(description.flagSets.LogFlags).toMatchObject({ LOG_FLAG_ORIGIN: 0, LOG_FLAG_ZERO_SIGNS_LOST: 1 });
+  });
+
+  // Two contracts must always recognise each other, and always be able to stop.
+  it('keeps HEARTBEAT and DISARM, and what HEARTBEAT carries', () => {
+    expect(description.messages.MESSAGE_TYPE_HEARTBEAT).toEqual({ id: 1, payload: 'Heartbeat', size: 4 });
+    expect(description.structs.Heartbeat).toEqual({ size: 4, fields: [['contract_hash', 'u32', 0]] });
+    expect(description.messages.MESSAGE_TYPE_DISARM).toEqual({ id: 17, size: 0 });
   });
 });

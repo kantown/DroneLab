@@ -33,6 +33,42 @@ export const LOG_FLAG_ZERO_SIGNS_LOST = 2 ** 1;
 // The vehicle was held at rest this tick, before its release.
 export const SIM_TRUTH_FLAG_HELD = 2 ** 0;
 
+// A HEARTBEAT came within the last 500 ms.
+export const DIAG_FLAG_HEARTBEAT_FRESH = 2 ** 0;
+
+// The last HEARTBEAT carried this board's contract hash, so it takes commands.
+export const DIAG_FLAG_CONTRACT_MATCH = 2 ** 1;
+
+// The MPU6050 answered its last read.
+export const DIAG_FLAG_IMU_ANSWERING = 2 ** 2;
+
+// B1 is held, after its debounce.
+export const DIAG_FLAG_BUTTON_DOWN = 2 ** 3;
+
+// LD2 is lit.
+export const DIAG_FLAG_LED_ON = 2 ** 4;
+
+// A raw axis read -32768 or 32767, the end of its range.
+export const IMU_SAMPLE_FLAG_SATURATED = 2 ** 0;
+
+// The read failed, so the axes and the temperature are 0.
+export const IMU_SAMPLE_FLAG_READ_FAILED = 2 ** 1;
+
+// LED_SET drives a user LED.
+export const DEVICE_CAPABILITY_LED = 2 ** 0;
+
+// The status carries a user button.
+export const DEVICE_CAPABILITY_BUTTON = 2 ** 1;
+
+// SERVO_SET drives a servo while the bench is armed.
+export const DEVICE_CAPABILITY_SERVO = 2 ** 2;
+
+// An MPU6050 is read, and IMU_STREAM streams it.
+export const DEVICE_CAPABILITY_IMU = 2 ** 3;
+
+// I2C_SCAN probes the I2C bus.
+export const DEVICE_CAPABILITY_I2C_SCAN = 2 ** 4;
+
 // What the target asks of the core. One it does not know fails safe. Without an altitude estimate, ALTITUDE, POSITION and MISSION fly level at the hover throttle.
 // Roll, pitch, yaw rate and throttle as the collective.
 export const FLIGHT_MODE_ANGLE = 0;
@@ -45,7 +81,7 @@ export const FLIGHT_MODE_MISSION = 3;
 export type FlightMode = typeof FLIGHT_MODE_ANGLE | typeof FLIGHT_MODE_ALTITUDE | typeof FLIGHT_MODE_POSITION | typeof FLIGHT_MODE_MISSION;
 
 // A frame's type byte. 0 is never a message, so a zeroed type byte never reads as one.
-// Reserved for M6.
+// The host's, every 200 ms: the board takes commands only while the last one carried its contract hash, and disarms 500 ms after the last. Frozen.
 export const MESSAGE_TYPE_HEARTBEAT = 1;
 // A log's first frame, and the first of each header copy. Frozen.
 export const MESSAGE_TYPE_LOG_START = 2;
@@ -67,9 +103,9 @@ export const MESSAGE_TYPE_FLIGHT_OUTPUT = 9;
 export const MESSAGE_TYPE_SIM_TRUTH = 10;
 // A scenario event in a tick, for display only.
 export const MESSAGE_TYPE_MARKER = 11;
-// Reserved.
+// Arms the bench, given a heartbeat no older than 500 ms that matched the contract.
 export const MESSAGE_TYPE_ARM = 16;
-// Reserved.
+// Turns every output off, under any contract. Frozen.
 export const MESSAGE_TYPE_DISARM = 17;
 // Reserved.
 export const MESSAGE_TYPE_PARAMETER_GET = 18;
@@ -77,9 +113,27 @@ export const MESSAGE_TYPE_PARAMETER_GET = 18;
 export const MESSAGE_TYPE_PARAMETER_SET = 19;
 // Reserved.
 export const MESSAGE_TYPE_LOG = 20;
-// Reserved.
+// The board refused a frame.
 export const MESSAGE_TYPE_ERROR = 21;
-export type MessageType = typeof MESSAGE_TYPE_HEARTBEAT | typeof MESSAGE_TYPE_LOG_START | typeof MESSAGE_TYPE_SCHEMA | typeof MESSAGE_TYPE_PARAMS | typeof MESSAGE_TYPE_RESET | typeof MESSAGE_TYPE_MISSION_LOAD | typeof MESSAGE_TYPE_CONTROL_TARGET | typeof MESSAGE_TYPE_SENSOR_FRAME | typeof MESSAGE_TYPE_FLIGHT_OUTPUT | typeof MESSAGE_TYPE_SIM_TRUTH | typeof MESSAGE_TYPE_MARKER | typeof MESSAGE_TYPE_ARM | typeof MESSAGE_TYPE_DISARM | typeof MESSAGE_TYPE_PARAMETER_GET | typeof MESSAGE_TYPE_PARAMETER_SET | typeof MESSAGE_TYPE_LOG | typeof MESSAGE_TYPE_ERROR;
+// Asks for a header copy at once; answered under any contract.
+export const MESSAGE_TYPE_HEADER_REQUEST = 32;
+// The board's identity, after each header copy's description.
+export const MESSAGE_TYPE_DEVICE_INFO = 33;
+// The diagnostics firmware's state, at 10 Hz.
+export const MESSAGE_TYPE_DIAG_STATUS = 34;
+// One MPU6050 read, at the stream's rate.
+export const MESSAGE_TYPE_IMU_SAMPLE = 35;
+// Sets the IMU stream's rate.
+export const MESSAGE_TYPE_IMU_STREAM = 36;
+// Probes the I2C bus's addresses.
+export const MESSAGE_TYPE_I2C_SCAN = 37;
+// The addresses that answered a scan.
+export const MESSAGE_TYPE_I2C_SCAN_RESULT = 38;
+// Sets a servo's pulse while the bench is armed.
+export const MESSAGE_TYPE_SERVO_SET = 39;
+// Sets how a user LED shows.
+export const MESSAGE_TYPE_LED_SET = 40;
+export type MessageType = typeof MESSAGE_TYPE_HEARTBEAT | typeof MESSAGE_TYPE_LOG_START | typeof MESSAGE_TYPE_SCHEMA | typeof MESSAGE_TYPE_PARAMS | typeof MESSAGE_TYPE_RESET | typeof MESSAGE_TYPE_MISSION_LOAD | typeof MESSAGE_TYPE_CONTROL_TARGET | typeof MESSAGE_TYPE_SENSOR_FRAME | typeof MESSAGE_TYPE_FLIGHT_OUTPUT | typeof MESSAGE_TYPE_SIM_TRUTH | typeof MESSAGE_TYPE_MARKER | typeof MESSAGE_TYPE_ARM | typeof MESSAGE_TYPE_DISARM | typeof MESSAGE_TYPE_PARAMETER_GET | typeof MESSAGE_TYPE_PARAMETER_SET | typeof MESSAGE_TYPE_LOG | typeof MESSAGE_TYPE_ERROR | typeof MESSAGE_TYPE_HEADER_REQUEST | typeof MESSAGE_TYPE_DEVICE_INFO | typeof MESSAGE_TYPE_DIAG_STATUS | typeof MESSAGE_TYPE_IMU_SAMPLE | typeof MESSAGE_TYPE_IMU_STREAM | typeof MESSAGE_TYPE_I2C_SCAN | typeof MESSAGE_TYPE_I2C_SCAN_RESULT | typeof MESSAGE_TYPE_SERVO_SET | typeof MESSAGE_TYPE_LED_SET;
 
 // What the core that wrote a log ran on.
 export const CORE_PLATFORM_UNKNOWN = 0;
@@ -91,7 +145,9 @@ export type CorePlatform = typeof CORE_PLATFORM_UNKNOWN | typeof CORE_PLATFORM_N
 export const LOG_SOURCE_SIM = 0;
 export const LOG_SOURCE_HIL = 1;
 export const LOG_SOURCE_FLIGHT = 2;
-export type LogSource = typeof LOG_SOURCE_SIM | typeof LOG_SOURCE_HIL | typeof LOG_SOURCE_FLIGHT;
+// A diagnostics firmware at the bench, not a flight.
+export const LOG_SOURCE_BENCH = 3;
+export type LogSource = typeof LOG_SOURCE_SIM | typeof LOG_SOURCE_HIL | typeof LOG_SOURCE_FLIGHT | typeof LOG_SOURCE_BENCH;
 
 // The vehicle let go.
 export const MARKER_KIND_RELEASE = 0;
@@ -106,6 +162,64 @@ export const MARKER_KIND_BARO = 4;
 // The magnetometer's params changed.
 export const MARKER_KIND_MAG = 5;
 export type MarkerKind = typeof MARKER_KIND_RELEASE | typeof MARKER_KIND_KICK | typeof MARKER_KIND_IMU | typeof MARKER_KIND_GPS | typeof MARKER_KIND_BARO | typeof MARKER_KIND_MAG;
+
+// What ARM arms. 0 is never a mode.
+// The bench: SERVO_SET moves the servo.
+export const ARM_MODE_BENCH = 1;
+export type ArmMode = typeof ARM_MODE_BENCH;
+
+// Why the board refused a frame. 0 is never a code.
+// A type the board does not know; the detail is the type.
+export const ERROR_UNKNOWN_TYPE = 1;
+// A known type at a length it does not take; the detail is the length.
+export const ERROR_WRONG_LENGTH = 2;
+// A command while the last HEARTBEAT did not carry the board's contract hash; the detail is the board's hash.
+export const ERROR_CONTRACT = 3;
+// A command that needs the bench armed.
+export const ERROR_NOT_ARMED = 4;
+// A value outside what its field takes; the detail is the value.
+export const ERROR_OUT_OF_RANGE = 5;
+// ARM without a HEARTBEAT in the last 500 ms.
+export const ERROR_NO_HEARTBEAT = 6;
+export type ErrorCode = typeof ERROR_UNKNOWN_TYPE | typeof ERROR_WRONG_LENGTH | typeof ERROR_CONTRACT | typeof ERROR_NOT_ARMED | typeof ERROR_OUT_OF_RANGE | typeof ERROR_NO_HEARTBEAT;
+
+// The board a firmware runs on. 0 is never one.
+export const BOARD_NUCLEO_F411RE = 1;
+export type Board = typeof BOARD_NUCLEO_F411RE;
+
+// What reset the board last, one cause by precedence, since the flags overlap.
+// No flag the board reads was set.
+export const RESET_CAUSE_UNKNOWN = 0;
+export const RESET_CAUSE_WATCHDOG = 1;
+export const RESET_CAUSE_SOFTWARE = 2;
+// Power-on or brown-out: with the brown-out level off, the F411's flags do not tell them apart.
+export const RESET_CAUSE_POWER = 3;
+// The reset pin alone: the reset button or the ST-Link.
+export const RESET_CAUSE_PIN = 4;
+export type ResetCause = typeof RESET_CAUSE_UNKNOWN | typeof RESET_CAUSE_WATCHDOG | typeof RESET_CAUSE_SOFTWARE | typeof RESET_CAUSE_POWER | typeof RESET_CAUSE_PIN;
+
+// Every output off.
+export const BENCH_STATE_DISARMED = 0;
+// Armed for the bench: SERVO_SET moves the servo.
+export const BENCH_STATE_BENCH = 1;
+export type BenchState = typeof BENCH_STATE_DISARMED | typeof BENCH_STATE_BENCH;
+
+export const DISARM_REASON_BOOT = 0;
+// A DISARM.
+export const DISARM_REASON_HOST = 1;
+// No valid HEARTBEAT for 500 ms.
+export const DISARM_REASON_HEARTBEAT_LOST = 2;
+// B1, the bench's kill switch.
+export const DISARM_REASON_BUTTON = 3;
+// The boot after a watchdog reset.
+export const DISARM_REASON_WATCHDOG_RESET = 4;
+export type DisarmReason = typeof DISARM_REASON_BOOT | typeof DISARM_REASON_HOST | typeof DISARM_REASON_HEARTBEAT_LOST | typeof DISARM_REASON_BUTTON | typeof DISARM_REASON_WATCHDOG_RESET;
+
+export const LED_MODE_OFF = 0;
+export const LED_MODE_ON = 1;
+// At 1 Hz, as from boot.
+export const LED_MODE_BLINK = 2;
+export type LedMode = typeof LED_MODE_OFF | typeof LED_MODE_ON | typeof LED_MODE_BLINK;
 
 // Waypoints a mission holds.
 export const FLIGHT_MISSION_CAPACITY = 32;
@@ -411,6 +525,119 @@ export interface Marker {
   kind: MarkerKind;
   // Body FRD; a kick's, zero for the other kinds.
   deltaBodyRateRadS: Vec3;
+}
+
+// Frozen: two contracts must always recognise each other.
+export interface Heartbeat {
+  // CONTRACT_HASH of the host.
+  contractHash: number;
+}
+
+export interface Arm {
+  mode: ArmMode;
+}
+
+export interface ErrorReport {
+  code: ErrorCode;
+  // The refused frame's.
+  sequence: number;
+  // As the code says; 0 for none.
+  detail: number;
+}
+
+export interface DeviceInfo {
+  board: Board;
+  // DBGMCU IDCODE: the device id in bits 0 to 11 (0x431, the F411), the revision in bits 16 to 31.
+  mcuIdCode: number;
+  // The 96-bit unique id, lowest word first.
+  uniqueId0: number;
+  uniqueId1: number;
+  uniqueId2: number;
+  flashSizeKb: number;
+  // The system clock.
+  clockHz: number;
+  // As core_id, over the firmware's own sources and build inputs; 0 unknown.
+  firmwareId: number;
+  capabilities: number;
+  loopRateHz: number;
+  resetCause: ResetCause;
+  // Boots since power-on.
+  bootCount: number;
+  // The shortest pulse SERVO_SET takes.
+  servoMinUs: number;
+  // The longest pulse SERVO_SET takes.
+  servoMaxUs: number;
+  baudRate: number;
+}
+
+// Times and counts since boot, but the loop's period and busy time, which cover the steps since the last status.
+export interface DiagStatus {
+  state: BenchState;
+  // The last disarm's.
+  disarmReason: DisarmReason;
+  flags: number;
+  uptimeMs: number;
+  loopSteps: number;
+  periodMinNs: number;
+  periodMaxNs: number;
+  periodMeanNs: number;
+  // The longest step, from its start to its end.
+  busyMaxNs: number;
+  // Loop ticks that came before the last step had finished.
+  overruns: number;
+  framesReceived: number;
+  badCrc: number;
+  // Bytes the parser skipped looking for a frame.
+  skippedBytes: number;
+  uartOverruns: number;
+  // Gaps in the host's sequence.
+  sequenceGaps: number;
+  // Frames the board dropped for want of room to send them.
+  framesDropped: number;
+  buttonPresses: number;
+  // 0 while the output is off.
+  servoPulseUs: number;
+  i2cErrors: number;
+  // The IMU stream's; 0 stopped.
+  imuRateHz: number;
+}
+
+// The chip's axes, as printed on the GY-521: mapping them to body FRD is a mount setting (M7).
+export interface ImuSample {
+  // The loop step it was read in.
+  step: number;
+  gyroRadS: Vec3;
+  // Specific force.
+  accelMS2: Vec3;
+  // The chip's.
+  temperatureC: number;
+  flags: number;
+}
+
+export interface ImuStream {
+  // 0, 50, 100, 250 or 500; 0 stops the stream.
+  rateHz: number;
+}
+
+// Each answered_k holds addresses 32k to 32k + 31, address 32k + n in bit n.
+export interface I2cScanResult {
+  answered0: number;
+  answered1: number;
+  answered2: number;
+  answered3: number;
+  // Register 0x75 of the device at 0x68, 0x68 for an MPU6050; 0xFFFFFFFF when it did not answer.
+  whoAmI: number;
+}
+
+export interface ServoSet {
+  // 0, the one servo.
+  channel: number;
+  // Within the DeviceInfo's servo limits.
+  pulseUs: number;
+}
+
+export interface LedSet {
+  mode: LedMode;
 }
 
 // The structs as laid out in C, little-endian as in WASM and on the Cortex-M targets.
@@ -844,6 +1071,194 @@ export function readMarker(view: DataView, ptr: number): Marker {
   };
 }
 
+export function writeHeartbeat(view: DataView, ptr: number, value: Heartbeat): void {
+  view.setUint32(ptr, value.contractHash, true);
+}
+
+export function readHeartbeat(view: DataView, ptr: number): Heartbeat {
+  return {
+    contractHash: view.getUint32(ptr, true),
+  };
+}
+
+export function writeArm(view: DataView, ptr: number, value: Arm): void {
+  view.setUint32(ptr, value.mode, true);
+}
+
+export function readArm(view: DataView, ptr: number): Arm {
+  return {
+    mode: view.getUint32(ptr, true) as ArmMode,
+  };
+}
+
+export function writeErrorReport(view: DataView, ptr: number, value: ErrorReport): void {
+  view.setUint32(ptr, value.code, true);
+  view.setUint32(ptr + 4, value.sequence, true);
+  view.setUint32(ptr + 8, value.detail, true);
+}
+
+export function readErrorReport(view: DataView, ptr: number): ErrorReport {
+  return {
+    code: view.getUint32(ptr, true) as ErrorCode,
+    sequence: view.getUint32(ptr + 4, true),
+    detail: view.getUint32(ptr + 8, true),
+  };
+}
+
+export function writeDeviceInfo(view: DataView, ptr: number, value: DeviceInfo): void {
+  view.setUint32(ptr, value.board, true);
+  view.setUint32(ptr + 4, value.mcuIdCode, true);
+  view.setUint32(ptr + 8, value.uniqueId0, true);
+  view.setUint32(ptr + 12, value.uniqueId1, true);
+  view.setUint32(ptr + 16, value.uniqueId2, true);
+  view.setUint32(ptr + 20, value.flashSizeKb, true);
+  view.setUint32(ptr + 24, value.clockHz, true);
+  view.setUint32(ptr + 28, value.firmwareId, true);
+  view.setUint32(ptr + 32, value.capabilities, true);
+  view.setUint32(ptr + 36, value.loopRateHz, true);
+  view.setUint32(ptr + 40, value.resetCause, true);
+  view.setUint32(ptr + 44, value.bootCount, true);
+  view.setUint32(ptr + 48, value.servoMinUs, true);
+  view.setUint32(ptr + 52, value.servoMaxUs, true);
+  view.setUint32(ptr + 56, value.baudRate, true);
+}
+
+export function readDeviceInfo(view: DataView, ptr: number): DeviceInfo {
+  return {
+    board: view.getUint32(ptr, true) as Board,
+    mcuIdCode: view.getUint32(ptr + 4, true),
+    uniqueId0: view.getUint32(ptr + 8, true),
+    uniqueId1: view.getUint32(ptr + 12, true),
+    uniqueId2: view.getUint32(ptr + 16, true),
+    flashSizeKb: view.getUint32(ptr + 20, true),
+    clockHz: view.getUint32(ptr + 24, true),
+    firmwareId: view.getUint32(ptr + 28, true),
+    capabilities: view.getUint32(ptr + 32, true),
+    loopRateHz: view.getUint32(ptr + 36, true),
+    resetCause: view.getUint32(ptr + 40, true) as ResetCause,
+    bootCount: view.getUint32(ptr + 44, true),
+    servoMinUs: view.getUint32(ptr + 48, true),
+    servoMaxUs: view.getUint32(ptr + 52, true),
+    baudRate: view.getUint32(ptr + 56, true),
+  };
+}
+
+export function writeDiagStatus(view: DataView, ptr: number, value: DiagStatus): void {
+  view.setUint32(ptr, value.state, true);
+  view.setUint32(ptr + 4, value.disarmReason, true);
+  view.setUint32(ptr + 8, value.flags, true);
+  view.setUint32(ptr + 12, value.uptimeMs, true);
+  view.setUint32(ptr + 16, value.loopSteps, true);
+  view.setUint32(ptr + 20, value.periodMinNs, true);
+  view.setUint32(ptr + 24, value.periodMaxNs, true);
+  view.setUint32(ptr + 28, value.periodMeanNs, true);
+  view.setUint32(ptr + 32, value.busyMaxNs, true);
+  view.setUint32(ptr + 36, value.overruns, true);
+  view.setUint32(ptr + 40, value.framesReceived, true);
+  view.setUint32(ptr + 44, value.badCrc, true);
+  view.setUint32(ptr + 48, value.skippedBytes, true);
+  view.setUint32(ptr + 52, value.uartOverruns, true);
+  view.setUint32(ptr + 56, value.sequenceGaps, true);
+  view.setUint32(ptr + 60, value.framesDropped, true);
+  view.setUint32(ptr + 64, value.buttonPresses, true);
+  view.setUint32(ptr + 68, value.servoPulseUs, true);
+  view.setUint32(ptr + 72, value.i2cErrors, true);
+  view.setUint32(ptr + 76, value.imuRateHz, true);
+}
+
+export function readDiagStatus(view: DataView, ptr: number): DiagStatus {
+  return {
+    state: view.getUint32(ptr, true) as BenchState,
+    disarmReason: view.getUint32(ptr + 4, true) as DisarmReason,
+    flags: view.getUint32(ptr + 8, true),
+    uptimeMs: view.getUint32(ptr + 12, true),
+    loopSteps: view.getUint32(ptr + 16, true),
+    periodMinNs: view.getUint32(ptr + 20, true),
+    periodMaxNs: view.getUint32(ptr + 24, true),
+    periodMeanNs: view.getUint32(ptr + 28, true),
+    busyMaxNs: view.getUint32(ptr + 32, true),
+    overruns: view.getUint32(ptr + 36, true),
+    framesReceived: view.getUint32(ptr + 40, true),
+    badCrc: view.getUint32(ptr + 44, true),
+    skippedBytes: view.getUint32(ptr + 48, true),
+    uartOverruns: view.getUint32(ptr + 52, true),
+    sequenceGaps: view.getUint32(ptr + 56, true),
+    framesDropped: view.getUint32(ptr + 60, true),
+    buttonPresses: view.getUint32(ptr + 64, true),
+    servoPulseUs: view.getUint32(ptr + 68, true),
+    i2cErrors: view.getUint32(ptr + 72, true),
+    imuRateHz: view.getUint32(ptr + 76, true),
+  };
+}
+
+export function writeImuSample(view: DataView, ptr: number, value: ImuSample): void {
+  view.setUint32(ptr, value.step, true);
+  writeVec3(view, ptr + 4, value.gyroRadS);
+  writeVec3(view, ptr + 16, value.accelMS2);
+  view.setFloat32(ptr + 28, value.temperatureC, true);
+  view.setUint32(ptr + 32, value.flags, true);
+}
+
+export function readImuSample(view: DataView, ptr: number): ImuSample {
+  return {
+    step: view.getUint32(ptr, true),
+    gyroRadS: readVec3(view, ptr + 4),
+    accelMS2: readVec3(view, ptr + 16),
+    temperatureC: view.getFloat32(ptr + 28, true),
+    flags: view.getUint32(ptr + 32, true),
+  };
+}
+
+export function writeImuStream(view: DataView, ptr: number, value: ImuStream): void {
+  view.setUint32(ptr, value.rateHz, true);
+}
+
+export function readImuStream(view: DataView, ptr: number): ImuStream {
+  return {
+    rateHz: view.getUint32(ptr, true),
+  };
+}
+
+export function writeI2cScanResult(view: DataView, ptr: number, value: I2cScanResult): void {
+  view.setUint32(ptr, value.answered0, true);
+  view.setUint32(ptr + 4, value.answered1, true);
+  view.setUint32(ptr + 8, value.answered2, true);
+  view.setUint32(ptr + 12, value.answered3, true);
+  view.setUint32(ptr + 16, value.whoAmI, true);
+}
+
+export function readI2cScanResult(view: DataView, ptr: number): I2cScanResult {
+  return {
+    answered0: view.getUint32(ptr, true),
+    answered1: view.getUint32(ptr + 4, true),
+    answered2: view.getUint32(ptr + 8, true),
+    answered3: view.getUint32(ptr + 12, true),
+    whoAmI: view.getUint32(ptr + 16, true),
+  };
+}
+
+export function writeServoSet(view: DataView, ptr: number, value: ServoSet): void {
+  view.setUint32(ptr, value.channel, true);
+  view.setUint32(ptr + 4, value.pulseUs, true);
+}
+
+export function readServoSet(view: DataView, ptr: number): ServoSet {
+  return {
+    channel: view.getUint32(ptr, true),
+    pulseUs: view.getUint32(ptr + 4, true),
+  };
+}
+
+export function writeLedSet(view: DataView, ptr: number, value: LedSet): void {
+  view.setUint32(ptr, value.mode, true);
+}
+
+export function readLedSet(view: DataView, ptr: number): LedSet {
+  return {
+    mode: view.getUint32(ptr, true) as LedMode,
+  };
+}
+
 // sizeof each struct in C, for arrays of one laid out back to back.
 export const STRUCT_SIZE = {
   Vec3: 12,
@@ -866,6 +1281,16 @@ export const STRUCT_SIZE = {
   MissionLoad: 4,
   SimTruth: 76,
   Marker: 20,
+  Heartbeat: 4,
+  Arm: 4,
+  ErrorReport: 12,
+  DeviceInfo: 60,
+  DiagStatus: 80,
+  ImuSample: 36,
+  ImuStream: 4,
+  I2cScanResult: 20,
+  ServoSet: 8,
+  LedSet: 4,
 } as const;
 
 // sizeof each struct, then the offset of each of its scalar fields, nested ones depth first:
@@ -912,6 +1337,26 @@ export function layoutTable(): number[] {
     76, 0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64, 68, 72,
     // Marker
     20, 0, 4, 8, 12, 16,
+    // Heartbeat
+    4, 0,
+    // Arm
+    4, 0,
+    // ErrorReport
+    12, 0, 4, 8,
+    // DeviceInfo
+    60, 0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56,
+    // DiagStatus
+    80, 0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64, 68, 72, 76,
+    // ImuSample
+    36, 0, 4, 8, 12, 16, 20, 24, 28, 32,
+    // ImuStream
+    4, 0,
+    // I2cScanResult
+    20, 0, 4, 8, 12, 16,
+    // ServoSet
+    8, 0, 4,
+    // LedSet
+    4, 0,
   ];
 }
 
@@ -930,6 +1375,18 @@ export function valuesTable(): number[] {
     LOG_FLAG_ORIGIN,
     LOG_FLAG_ZERO_SIGNS_LOST,
     SIM_TRUTH_FLAG_HELD,
+    DIAG_FLAG_HEARTBEAT_FRESH,
+    DIAG_FLAG_CONTRACT_MATCH,
+    DIAG_FLAG_IMU_ANSWERING,
+    DIAG_FLAG_BUTTON_DOWN,
+    DIAG_FLAG_LED_ON,
+    IMU_SAMPLE_FLAG_SATURATED,
+    IMU_SAMPLE_FLAG_READ_FAILED,
+    DEVICE_CAPABILITY_LED,
+    DEVICE_CAPABILITY_BUTTON,
+    DEVICE_CAPABILITY_SERVO,
+    DEVICE_CAPABILITY_IMU,
+    DEVICE_CAPABILITY_I2C_SCAN,
     FLIGHT_MODE_ANGLE,
     FLIGHT_MODE_ALTITUDE,
     FLIGHT_MODE_POSITION,
@@ -951,6 +1408,15 @@ export function valuesTable(): number[] {
     MESSAGE_TYPE_PARAMETER_SET,
     MESSAGE_TYPE_LOG,
     MESSAGE_TYPE_ERROR,
+    MESSAGE_TYPE_HEADER_REQUEST,
+    MESSAGE_TYPE_DEVICE_INFO,
+    MESSAGE_TYPE_DIAG_STATUS,
+    MESSAGE_TYPE_IMU_SAMPLE,
+    MESSAGE_TYPE_IMU_STREAM,
+    MESSAGE_TYPE_I2C_SCAN,
+    MESSAGE_TYPE_I2C_SCAN_RESULT,
+    MESSAGE_TYPE_SERVO_SET,
+    MESSAGE_TYPE_LED_SET,
     CORE_PLATFORM_UNKNOWN,
     CORE_PLATFORM_NATIVE,
     CORE_PLATFORM_WASM,
@@ -958,12 +1424,36 @@ export function valuesTable(): number[] {
     LOG_SOURCE_SIM,
     LOG_SOURCE_HIL,
     LOG_SOURCE_FLIGHT,
+    LOG_SOURCE_BENCH,
     MARKER_KIND_RELEASE,
     MARKER_KIND_KICK,
     MARKER_KIND_IMU,
     MARKER_KIND_GPS,
     MARKER_KIND_BARO,
     MARKER_KIND_MAG,
+    ARM_MODE_BENCH,
+    ERROR_UNKNOWN_TYPE,
+    ERROR_WRONG_LENGTH,
+    ERROR_CONTRACT,
+    ERROR_NOT_ARMED,
+    ERROR_OUT_OF_RANGE,
+    ERROR_NO_HEARTBEAT,
+    BOARD_NUCLEO_F411RE,
+    RESET_CAUSE_UNKNOWN,
+    RESET_CAUSE_WATCHDOG,
+    RESET_CAUSE_SOFTWARE,
+    RESET_CAUSE_POWER,
+    RESET_CAUSE_PIN,
+    BENCH_STATE_DISARMED,
+    BENCH_STATE_BENCH,
+    DISARM_REASON_BOOT,
+    DISARM_REASON_HOST,
+    DISARM_REASON_HEARTBEAT_LOST,
+    DISARM_REASON_BUTTON,
+    DISARM_REASON_WATCHDOG_RESET,
+    LED_MODE_OFF,
+    LED_MODE_ON,
+    LED_MODE_BLINK,
     FLIGHT_MISSION_CAPACITY,
     FRAME_SYNC_FIRST,
     FRAME_SYNC_SECOND,
@@ -998,6 +1488,16 @@ export const STRUCT_CODECS = {
   MissionLoad: { write: writeMissionLoad, read: readMissionLoad },
   SimTruth: { write: writeSimTruth, read: readSimTruth },
   Marker: { write: writeMarker, read: readMarker },
+  Heartbeat: { write: writeHeartbeat, read: readHeartbeat },
+  Arm: { write: writeArm, read: readArm },
+  ErrorReport: { write: writeErrorReport, read: readErrorReport },
+  DeviceInfo: { write: writeDeviceInfo, read: readDeviceInfo },
+  DiagStatus: { write: writeDiagStatus, read: readDiagStatus },
+  ImuSample: { write: writeImuSample, read: readImuSample },
+  ImuStream: { write: writeImuStream, read: readImuStream },
+  I2cScanResult: { write: writeI2cScanResult, read: readI2cScanResult },
+  ServoSet: { write: writeServoSet, read: readServoSet },
+  LedSet: { write: writeLedSet, read: readLedSet },
 };
 
 // A row of the message table: the payload's struct, then up to maxItems items, each a struct or one
@@ -1015,7 +1515,7 @@ export interface MessageLayout {
 
 // In schema order, the order of CONTRACT_MESSAGES in firmware/flight-core/include/flight_core/contract.h.
 export const MESSAGES: readonly MessageLayout[] = [
-  { type: MESSAGE_TYPE_HEARTBEAT, name: 'MESSAGE_TYPE_HEARTBEAT', payload: null, size: 0, item: null, itemSize: 0, maxItems: 0, reserved: true },
+  { type: MESSAGE_TYPE_HEARTBEAT, name: 'MESSAGE_TYPE_HEARTBEAT', payload: 'Heartbeat', size: 4, item: null, itemSize: 0, maxItems: 0, reserved: false },
   { type: MESSAGE_TYPE_LOG_START, name: 'MESSAGE_TYPE_LOG_START', payload: 'LogStart', size: 52, item: null, itemSize: 0, maxItems: 0, reserved: false },
   { type: MESSAGE_TYPE_SCHEMA, name: 'MESSAGE_TYPE_SCHEMA', payload: 'SchemaChunk', size: 8, item: 'u8', itemSize: 1, maxItems: 1016, reserved: false },
   { type: MESSAGE_TYPE_PARAMS, name: 'MESSAGE_TYPE_PARAMS', payload: 'FlightParams', size: 240, item: null, itemSize: 0, maxItems: 0, reserved: false },
@@ -1026,16 +1526,26 @@ export const MESSAGES: readonly MessageLayout[] = [
   { type: MESSAGE_TYPE_FLIGHT_OUTPUT, name: 'MESSAGE_TYPE_FLIGHT_OUTPUT', payload: 'TickOutput', size: 188, item: null, itemSize: 0, maxItems: 0, reserved: false },
   { type: MESSAGE_TYPE_SIM_TRUTH, name: 'MESSAGE_TYPE_SIM_TRUTH', payload: 'SimTruth', size: 76, item: null, itemSize: 0, maxItems: 0, reserved: false },
   { type: MESSAGE_TYPE_MARKER, name: 'MESSAGE_TYPE_MARKER', payload: 'Marker', size: 20, item: null, itemSize: 0, maxItems: 0, reserved: false },
-  { type: MESSAGE_TYPE_ARM, name: 'MESSAGE_TYPE_ARM', payload: null, size: 0, item: null, itemSize: 0, maxItems: 0, reserved: true },
-  { type: MESSAGE_TYPE_DISARM, name: 'MESSAGE_TYPE_DISARM', payload: null, size: 0, item: null, itemSize: 0, maxItems: 0, reserved: true },
+  { type: MESSAGE_TYPE_ARM, name: 'MESSAGE_TYPE_ARM', payload: 'Arm', size: 4, item: null, itemSize: 0, maxItems: 0, reserved: false },
+  { type: MESSAGE_TYPE_DISARM, name: 'MESSAGE_TYPE_DISARM', payload: null, size: 0, item: null, itemSize: 0, maxItems: 0, reserved: false },
   { type: MESSAGE_TYPE_PARAMETER_GET, name: 'MESSAGE_TYPE_PARAMETER_GET', payload: null, size: 0, item: null, itemSize: 0, maxItems: 0, reserved: true },
   { type: MESSAGE_TYPE_PARAMETER_SET, name: 'MESSAGE_TYPE_PARAMETER_SET', payload: null, size: 0, item: null, itemSize: 0, maxItems: 0, reserved: true },
   { type: MESSAGE_TYPE_LOG, name: 'MESSAGE_TYPE_LOG', payload: null, size: 0, item: null, itemSize: 0, maxItems: 0, reserved: true },
-  { type: MESSAGE_TYPE_ERROR, name: 'MESSAGE_TYPE_ERROR', payload: null, size: 0, item: null, itemSize: 0, maxItems: 0, reserved: true },
+  { type: MESSAGE_TYPE_ERROR, name: 'MESSAGE_TYPE_ERROR', payload: 'ErrorReport', size: 12, item: null, itemSize: 0, maxItems: 0, reserved: false },
+  { type: MESSAGE_TYPE_HEADER_REQUEST, name: 'MESSAGE_TYPE_HEADER_REQUEST', payload: null, size: 0, item: null, itemSize: 0, maxItems: 0, reserved: false },
+  { type: MESSAGE_TYPE_DEVICE_INFO, name: 'MESSAGE_TYPE_DEVICE_INFO', payload: 'DeviceInfo', size: 60, item: null, itemSize: 0, maxItems: 0, reserved: false },
+  { type: MESSAGE_TYPE_DIAG_STATUS, name: 'MESSAGE_TYPE_DIAG_STATUS', payload: 'DiagStatus', size: 80, item: null, itemSize: 0, maxItems: 0, reserved: false },
+  { type: MESSAGE_TYPE_IMU_SAMPLE, name: 'MESSAGE_TYPE_IMU_SAMPLE', payload: 'ImuSample', size: 36, item: null, itemSize: 0, maxItems: 0, reserved: false },
+  { type: MESSAGE_TYPE_IMU_STREAM, name: 'MESSAGE_TYPE_IMU_STREAM', payload: 'ImuStream', size: 4, item: null, itemSize: 0, maxItems: 0, reserved: false },
+  { type: MESSAGE_TYPE_I2C_SCAN, name: 'MESSAGE_TYPE_I2C_SCAN', payload: null, size: 0, item: null, itemSize: 0, maxItems: 0, reserved: false },
+  { type: MESSAGE_TYPE_I2C_SCAN_RESULT, name: 'MESSAGE_TYPE_I2C_SCAN_RESULT', payload: 'I2cScanResult', size: 20, item: null, itemSize: 0, maxItems: 0, reserved: false },
+  { type: MESSAGE_TYPE_SERVO_SET, name: 'MESSAGE_TYPE_SERVO_SET', payload: 'ServoSet', size: 8, item: null, itemSize: 0, maxItems: 0, reserved: false },
+  { type: MESSAGE_TYPE_LED_SET, name: 'MESSAGE_TYPE_LED_SET', payload: 'LedSet', size: 4, item: null, itemSize: 0, maxItems: 0, reserved: false },
 ];
 
 // What encodeMessage takes and decodeMessage gives.
 export type Message =
+  | { type: typeof MESSAGE_TYPE_HEARTBEAT; payload: Heartbeat }
   | { type: typeof MESSAGE_TYPE_LOG_START; payload: LogStart }
   | { type: typeof MESSAGE_TYPE_SCHEMA; payload: SchemaChunk; items: Uint8Array }
   | { type: typeof MESSAGE_TYPE_PARAMS; payload: FlightParams }
@@ -1045,10 +1555,22 @@ export type Message =
   | { type: typeof MESSAGE_TYPE_SENSOR_FRAME; payload: TickInput }
   | { type: typeof MESSAGE_TYPE_FLIGHT_OUTPUT; payload: TickOutput }
   | { type: typeof MESSAGE_TYPE_SIM_TRUTH; payload: SimTruth }
-  | { type: typeof MESSAGE_TYPE_MARKER; payload: Marker };
+  | { type: typeof MESSAGE_TYPE_MARKER; payload: Marker }
+  | { type: typeof MESSAGE_TYPE_ARM; payload: Arm }
+  | { type: typeof MESSAGE_TYPE_DISARM }
+  | { type: typeof MESSAGE_TYPE_ERROR; payload: ErrorReport }
+  | { type: typeof MESSAGE_TYPE_HEADER_REQUEST }
+  | { type: typeof MESSAGE_TYPE_DEVICE_INFO; payload: DeviceInfo }
+  | { type: typeof MESSAGE_TYPE_DIAG_STATUS; payload: DiagStatus }
+  | { type: typeof MESSAGE_TYPE_IMU_SAMPLE; payload: ImuSample }
+  | { type: typeof MESSAGE_TYPE_IMU_STREAM; payload: ImuStream }
+  | { type: typeof MESSAGE_TYPE_I2C_SCAN }
+  | { type: typeof MESSAGE_TYPE_I2C_SCAN_RESULT; payload: I2cScanResult }
+  | { type: typeof MESSAGE_TYPE_SERVO_SET; payload: ServoSet }
+  | { type: typeof MESSAGE_TYPE_LED_SET; payload: LedSet };
 
 // The contract's description as a log carries it: compact JSON without doc strings.
-export const CONTRACT_SCHEMA = "{\"constants\":{\"FLIGHT_MISSION_CAPACITY\":32,\"FRAME_SYNC_FIRST\":245,\"FRAME_SYNC_SECOND\":193,\"FRAME_VERSION\":1,\"FRAME_HEADER_SIZE\":14,\"FRAME_CRC_SIZE\":4,\"FRAME_MAX_PAYLOAD\":1024,\"FRAME_SCHEMA_CHUNK_MAX\":1016,\"LOG_FORMAT_VERSION\":1},\"enums\":{\"FlightMode\":{\"FLIGHT_MODE_ANGLE\":0,\"FLIGHT_MODE_ALTITUDE\":1,\"FLIGHT_MODE_POSITION\":2,\"FLIGHT_MODE_MISSION\":3},\"MessageType\":{\"MESSAGE_TYPE_HEARTBEAT\":1,\"MESSAGE_TYPE_LOG_START\":2,\"MESSAGE_TYPE_SCHEMA\":3,\"MESSAGE_TYPE_PARAMS\":4,\"MESSAGE_TYPE_RESET\":5,\"MESSAGE_TYPE_MISSION_LOAD\":6,\"MESSAGE_TYPE_CONTROL_TARGET\":7,\"MESSAGE_TYPE_SENSOR_FRAME\":8,\"MESSAGE_TYPE_FLIGHT_OUTPUT\":9,\"MESSAGE_TYPE_SIM_TRUTH\":10,\"MESSAGE_TYPE_MARKER\":11,\"MESSAGE_TYPE_ARM\":16,\"MESSAGE_TYPE_DISARM\":17,\"MESSAGE_TYPE_PARAMETER_GET\":18,\"MESSAGE_TYPE_PARAMETER_SET\":19,\"MESSAGE_TYPE_LOG\":20,\"MESSAGE_TYPE_ERROR\":21},\"CorePlatform\":{\"CORE_PLATFORM_UNKNOWN\":0,\"CORE_PLATFORM_NATIVE\":1,\"CORE_PLATFORM_WASM\":2,\"CORE_PLATFORM_STM32\":3},\"LogSource\":{\"LOG_SOURCE_SIM\":0,\"LOG_SOURCE_HIL\":1,\"LOG_SOURCE_FLIGHT\":2},\"MarkerKind\":{\"MARKER_KIND_RELEASE\":0,\"MARKER_KIND_KICK\":1,\"MARKER_KIND_IMU\":2,\"MARKER_KIND_GPS\":3,\"MARKER_KIND_BARO\":4,\"MARKER_KIND_MAG\":5}},\"flagSets\":{\"FlightFlags\":{\"FLIGHT_FLAG_FAILSAFE\":0,\"FLIGHT_FLAG_UNALIGNED\":1,\"FLIGHT_FLAG_NO_HEADING\":2,\"FLIGHT_FLAG_NO_ALTITUDE\":3,\"FLIGHT_FLAG_NO_POSITION\":4},\"SensorFresh\":{\"SENSOR_FRESH_MAG\":0,\"SENSOR_FRESH_BARO\":1,\"SENSOR_FRESH_GPS\":2},\"LogFlags\":{\"LOG_FLAG_ORIGIN\":0,\"LOG_FLAG_ZERO_SIGNS_LOST\":1},\"SimTruthFlags\":{\"SIM_TRUTH_FLAG_HELD\":0}},\"structs\":{\"Vec3\":{\"size\":12,\"fields\":[[\"x\",\"f32\",0],[\"y\",\"f32\",4],[\"z\",\"f32\",8]]},\"Quat\":{\"size\":16,\"fields\":[[\"w\",\"f32\",0],[\"x\",\"f32\",4],[\"y\",\"f32\",8],[\"z\",\"f32\",12]]},\"GpsFix\":{\"size\":20,\"fields\":[[\"latitude_bam\",\"i32\",0],[\"longitude_bam\",\"i32\",4],[\"velocity_m_s\",\"Vec3\",8]]},\"SensorFrame\":{\"size\":64,\"fields\":[[\"gyro_rad_s\",\"Vec3\",0],[\"accel_m_s2\",\"Vec3\",12],[\"mag_ut\",\"Vec3\",24],[\"pressure_pa\",\"f32\",36],[\"gps\",\"GpsFix\",40],[\"fresh\",\"u32\",60,\"SensorFresh\"]]},\"PidParams\":{\"size\":20,\"fields\":[[\"kp\",\"f32\",0],[\"ki\",\"f32\",4],[\"kd\",\"f32\",8],[\"i_limit\",\"f32\",12],[\"out_limit\",\"f32\",16]]},\"EstimatorParams\":{\"size\":60,\"fields\":[[\"kp\",\"f32\",0],[\"ki\",\"f32\",4],[\"bias_limit_rad_s\",\"f32\",8],[\"align_samples\",\"u32\",12],[\"align_accel_spread_m_s2\",\"f32\",16],[\"align_gyro_spread_rad_s\",\"f32\",20],[\"align_timeout_s\",\"f32\",24],[\"mag_kp\",\"f32\",28],[\"mag_min_horizontal_ut\",\"f32\",32],[\"declination_rad\",\"f32\",36],[\"mag_offset_ut\",\"Vec3\",40],[\"mag_timeout_s\",\"f32\",52],[\"compensated_kp\",\"f32\",56]]},\"PositionParams\":{\"size\":20,\"fields\":[[\"horizontal_tau_s\",\"f32\",0],[\"vertical_tau_s\",\"f32\",4],[\"gps_timeout_s\",\"f32\",8],[\"baro_timeout_s\",\"f32\",12],[\"acceleration_cutoff_hz\",\"f32\",16]]},\"NavigationParams\":{\"size\":88,\"fields\":[[\"position_kp\",\"f32\",0],[\"velocity\",\"PidParams\",4],[\"altitude_kp\",\"f32\",24],[\"climb\",\"PidParams\",28],[\"hover_throttle\",\"f32\",48],[\"min_collective\",\"f32\",52],[\"max_speed_m_s\",\"f32\",56],[\"max_climb_m_s\",\"f32\",60],[\"max_descent_m_s\",\"f32\",64],[\"max_descent_acceleration_m_s2\",\"f32\",68],[\"max_tilt_rad\",\"f32\",72],[\"heading_kp\",\"f32\",76],[\"max_yaw_rate_rad_s\",\"f32\",80],[\"acceptance_radius_m\",\"f32\",84]]},\"PidOutput\":{\"size\":16,\"fields\":[[\"p\",\"f32\",0],[\"i\",\"f32\",4],[\"d\",\"f32\",8],[\"out\",\"f32\",12]]},\"ControlTarget\":{\"size\":40,\"fields\":[[\"roll_rad\",\"f32\",0],[\"pitch_rad\",\"f32\",4],[\"yaw_rate_rad_s\",\"f32\",8],[\"throttle\",\"f32\",12],[\"mode\",\"u32\",16,\"FlightMode\"],[\"climb_rate_m_s\",\"f32\",20],[\"latitude_bam\",\"i32\",24],[\"longitude_bam\",\"i32\",28],[\"altitude_m\",\"f32\",32],[\"heading_rad\",\"f32\",36]]},\"Waypoint\":{\"size\":12,\"fields\":[[\"latitude_bam\",\"i32\",0],[\"longitude_bam\",\"i32\",4],[\"altitude_m\",\"f32\",8]]},\"FlightParams\":{\"size\":240,\"fields\":[[\"angle_kp\",\"f32\",0],[\"tilt_rate_limit_rad_s\",\"f32\",4],[\"roll_rate\",\"PidParams\",8],[\"pitch_rate\",\"PidParams\",28],[\"yaw_rate\",\"PidParams\",48],[\"d_cutoff_hz\",\"f32\",68],[\"attitude\",\"EstimatorParams\",72],[\"position\",\"PositionParams\",132],[\"navigation\",\"NavigationParams\",152]]},\"FlightOutput\":{\"size\":184,\"fields\":[[\"motor_front_left\",\"f32\",0],[\"motor_front_right\",\"f32\",4],[\"motor_rear_right\",\"f32\",8],[\"motor_rear_left\",\"f32\",12],[\"rate_setpoint_rad_s\",\"Vec3\",16],[\"roll_rate_pid\",\"PidOutput\",28],[\"pitch_rate_pid\",\"PidOutput\",44],[\"yaw_rate_pid\",\"PidOutput\",60],[\"flags\",\"u32\",76,\"FlightFlags\"],[\"attitude\",\"Quat\",80],[\"gyro_bias_rad_s\",\"Vec3\",96],[\"position_m\",\"Vec3\",108],[\"velocity_m_s\",\"Vec3\",120],[\"home_latitude_bam\",\"i32\",132],[\"home_longitude_bam\",\"i32\",136],[\"velocity_setpoint_m_s\",\"Vec3\",140],[\"acceleration_setpoint_m_s2\",\"Vec3\",152],[\"tilt_target_roll_rad\",\"f32\",164],[\"tilt_target_pitch_rad\",\"f32\",168],[\"heading_target_rad\",\"f32\",172],[\"collective\",\"f32\",176],[\"mission_index\",\"u32\",180]]},\"LogStart\":{\"size\":52,\"fields\":[[\"format_version\",\"u32\",0],[\"contract_hash\",\"u32\",4],[\"core_id\",\"u32\",8],[\"source_id\",\"u32\",12],[\"session_id\",\"u32\",16],[\"platform\",\"u32\",20,\"CorePlatform\"],[\"source\",\"u32\",24,\"LogSource\"],[\"scenario_hash\",\"u32\",28],[\"control_dt_s\",\"f32\",32],[\"origin_latitude_bam\",\"i32\",36],[\"origin_longitude_bam\",\"i32\",40],[\"origin_altitude_m\",\"f32\",44],[\"flags\",\"u32\",48,\"LogFlags\"]]},\"SchemaChunk\":{\"size\":8,\"fields\":[[\"offset\",\"u32\",0],[\"total_length\",\"u32\",4]]},\"TickInput\":{\"size\":72,\"fields\":[[\"tick\",\"u32\",0],[\"dt_s\",\"f32\",4],[\"sensors\",\"SensorFrame\",8]]},\"TickOutput\":{\"size\":188,\"fields\":[[\"tick\",\"u32\",0],[\"output\",\"FlightOutput\",4]]},\"MissionLoad\":{\"size\":4,\"fields\":[[\"current\",\"u32\",0]]},\"SimTruth\":{\"size\":76,\"fields\":[[\"tick\",\"u32\",0],[\"position_m\",\"Vec3\",4],[\"velocity_m_s\",\"Vec3\",16],[\"attitude\",\"Quat\",28],[\"body_rate_rad_s\",\"Vec3\",44],[\"thrust_front_left_n\",\"f32\",56],[\"thrust_front_right_n\",\"f32\",60],[\"thrust_rear_right_n\",\"f32\",64],[\"thrust_rear_left_n\",\"f32\",68],[\"flags\",\"u32\",72,\"SimTruthFlags\"]]},\"Marker\":{\"size\":20,\"fields\":[[\"tick\",\"u32\",0],[\"kind\",\"u32\",4,\"MarkerKind\"],[\"delta_body_rate_rad_s\",\"Vec3\",8]]}},\"messages\":{\"MESSAGE_TYPE_HEARTBEAT\":{\"id\":1,\"reserved\":true},\"MESSAGE_TYPE_LOG_START\":{\"id\":2,\"payload\":\"LogStart\",\"size\":52},\"MESSAGE_TYPE_SCHEMA\":{\"id\":3,\"payload\":\"SchemaChunk\",\"size\":8,\"item\":\"u8\",\"itemSize\":1,\"maxItems\":1016},\"MESSAGE_TYPE_PARAMS\":{\"id\":4,\"payload\":\"FlightParams\",\"size\":240},\"MESSAGE_TYPE_RESET\":{\"id\":5,\"size\":0},\"MESSAGE_TYPE_MISSION_LOAD\":{\"id\":6,\"payload\":\"MissionLoad\",\"size\":4,\"item\":\"Waypoint\",\"itemSize\":12,\"maxItems\":32},\"MESSAGE_TYPE_CONTROL_TARGET\":{\"id\":7,\"payload\":\"ControlTarget\",\"size\":40},\"MESSAGE_TYPE_SENSOR_FRAME\":{\"id\":8,\"payload\":\"TickInput\",\"size\":72},\"MESSAGE_TYPE_FLIGHT_OUTPUT\":{\"id\":9,\"payload\":\"TickOutput\",\"size\":188},\"MESSAGE_TYPE_SIM_TRUTH\":{\"id\":10,\"payload\":\"SimTruth\",\"size\":76},\"MESSAGE_TYPE_MARKER\":{\"id\":11,\"payload\":\"Marker\",\"size\":20},\"MESSAGE_TYPE_ARM\":{\"id\":16,\"reserved\":true},\"MESSAGE_TYPE_DISARM\":{\"id\":17,\"reserved\":true},\"MESSAGE_TYPE_PARAMETER_GET\":{\"id\":18,\"reserved\":true},\"MESSAGE_TYPE_PARAMETER_SET\":{\"id\":19,\"reserved\":true},\"MESSAGE_TYPE_LOG\":{\"id\":20,\"reserved\":true},\"MESSAGE_TYPE_ERROR\":{\"id\":21,\"reserved\":true}}}";
+export const CONTRACT_SCHEMA = "{\"constants\":{\"FLIGHT_MISSION_CAPACITY\":32,\"FRAME_SYNC_FIRST\":245,\"FRAME_SYNC_SECOND\":193,\"FRAME_VERSION\":1,\"FRAME_HEADER_SIZE\":14,\"FRAME_CRC_SIZE\":4,\"FRAME_MAX_PAYLOAD\":1024,\"FRAME_SCHEMA_CHUNK_MAX\":1016,\"LOG_FORMAT_VERSION\":1},\"enums\":{\"FlightMode\":{\"FLIGHT_MODE_ANGLE\":0,\"FLIGHT_MODE_ALTITUDE\":1,\"FLIGHT_MODE_POSITION\":2,\"FLIGHT_MODE_MISSION\":3},\"MessageType\":{\"MESSAGE_TYPE_HEARTBEAT\":1,\"MESSAGE_TYPE_LOG_START\":2,\"MESSAGE_TYPE_SCHEMA\":3,\"MESSAGE_TYPE_PARAMS\":4,\"MESSAGE_TYPE_RESET\":5,\"MESSAGE_TYPE_MISSION_LOAD\":6,\"MESSAGE_TYPE_CONTROL_TARGET\":7,\"MESSAGE_TYPE_SENSOR_FRAME\":8,\"MESSAGE_TYPE_FLIGHT_OUTPUT\":9,\"MESSAGE_TYPE_SIM_TRUTH\":10,\"MESSAGE_TYPE_MARKER\":11,\"MESSAGE_TYPE_ARM\":16,\"MESSAGE_TYPE_DISARM\":17,\"MESSAGE_TYPE_PARAMETER_GET\":18,\"MESSAGE_TYPE_PARAMETER_SET\":19,\"MESSAGE_TYPE_LOG\":20,\"MESSAGE_TYPE_ERROR\":21,\"MESSAGE_TYPE_HEADER_REQUEST\":32,\"MESSAGE_TYPE_DEVICE_INFO\":33,\"MESSAGE_TYPE_DIAG_STATUS\":34,\"MESSAGE_TYPE_IMU_SAMPLE\":35,\"MESSAGE_TYPE_IMU_STREAM\":36,\"MESSAGE_TYPE_I2C_SCAN\":37,\"MESSAGE_TYPE_I2C_SCAN_RESULT\":38,\"MESSAGE_TYPE_SERVO_SET\":39,\"MESSAGE_TYPE_LED_SET\":40},\"CorePlatform\":{\"CORE_PLATFORM_UNKNOWN\":0,\"CORE_PLATFORM_NATIVE\":1,\"CORE_PLATFORM_WASM\":2,\"CORE_PLATFORM_STM32\":3},\"LogSource\":{\"LOG_SOURCE_SIM\":0,\"LOG_SOURCE_HIL\":1,\"LOG_SOURCE_FLIGHT\":2,\"LOG_SOURCE_BENCH\":3},\"MarkerKind\":{\"MARKER_KIND_RELEASE\":0,\"MARKER_KIND_KICK\":1,\"MARKER_KIND_IMU\":2,\"MARKER_KIND_GPS\":3,\"MARKER_KIND_BARO\":4,\"MARKER_KIND_MAG\":5},\"ArmMode\":{\"ARM_MODE_BENCH\":1},\"ErrorCode\":{\"ERROR_UNKNOWN_TYPE\":1,\"ERROR_WRONG_LENGTH\":2,\"ERROR_CONTRACT\":3,\"ERROR_NOT_ARMED\":4,\"ERROR_OUT_OF_RANGE\":5,\"ERROR_NO_HEARTBEAT\":6},\"Board\":{\"BOARD_NUCLEO_F411RE\":1},\"ResetCause\":{\"RESET_CAUSE_UNKNOWN\":0,\"RESET_CAUSE_WATCHDOG\":1,\"RESET_CAUSE_SOFTWARE\":2,\"RESET_CAUSE_POWER\":3,\"RESET_CAUSE_PIN\":4},\"BenchState\":{\"BENCH_STATE_DISARMED\":0,\"BENCH_STATE_BENCH\":1},\"DisarmReason\":{\"DISARM_REASON_BOOT\":0,\"DISARM_REASON_HOST\":1,\"DISARM_REASON_HEARTBEAT_LOST\":2,\"DISARM_REASON_BUTTON\":3,\"DISARM_REASON_WATCHDOG_RESET\":4},\"LedMode\":{\"LED_MODE_OFF\":0,\"LED_MODE_ON\":1,\"LED_MODE_BLINK\":2}},\"flagSets\":{\"FlightFlags\":{\"FLIGHT_FLAG_FAILSAFE\":0,\"FLIGHT_FLAG_UNALIGNED\":1,\"FLIGHT_FLAG_NO_HEADING\":2,\"FLIGHT_FLAG_NO_ALTITUDE\":3,\"FLIGHT_FLAG_NO_POSITION\":4},\"SensorFresh\":{\"SENSOR_FRESH_MAG\":0,\"SENSOR_FRESH_BARO\":1,\"SENSOR_FRESH_GPS\":2},\"LogFlags\":{\"LOG_FLAG_ORIGIN\":0,\"LOG_FLAG_ZERO_SIGNS_LOST\":1},\"SimTruthFlags\":{\"SIM_TRUTH_FLAG_HELD\":0},\"DiagFlags\":{\"DIAG_FLAG_HEARTBEAT_FRESH\":0,\"DIAG_FLAG_CONTRACT_MATCH\":1,\"DIAG_FLAG_IMU_ANSWERING\":2,\"DIAG_FLAG_BUTTON_DOWN\":3,\"DIAG_FLAG_LED_ON\":4},\"ImuSampleFlags\":{\"IMU_SAMPLE_FLAG_SATURATED\":0,\"IMU_SAMPLE_FLAG_READ_FAILED\":1},\"DeviceCapabilities\":{\"DEVICE_CAPABILITY_LED\":0,\"DEVICE_CAPABILITY_BUTTON\":1,\"DEVICE_CAPABILITY_SERVO\":2,\"DEVICE_CAPABILITY_IMU\":3,\"DEVICE_CAPABILITY_I2C_SCAN\":4}},\"structs\":{\"Vec3\":{\"size\":12,\"fields\":[[\"x\",\"f32\",0],[\"y\",\"f32\",4],[\"z\",\"f32\",8]]},\"Quat\":{\"size\":16,\"fields\":[[\"w\",\"f32\",0],[\"x\",\"f32\",4],[\"y\",\"f32\",8],[\"z\",\"f32\",12]]},\"GpsFix\":{\"size\":20,\"fields\":[[\"latitude_bam\",\"i32\",0],[\"longitude_bam\",\"i32\",4],[\"velocity_m_s\",\"Vec3\",8]]},\"SensorFrame\":{\"size\":64,\"fields\":[[\"gyro_rad_s\",\"Vec3\",0],[\"accel_m_s2\",\"Vec3\",12],[\"mag_ut\",\"Vec3\",24],[\"pressure_pa\",\"f32\",36],[\"gps\",\"GpsFix\",40],[\"fresh\",\"u32\",60,\"SensorFresh\"]]},\"PidParams\":{\"size\":20,\"fields\":[[\"kp\",\"f32\",0],[\"ki\",\"f32\",4],[\"kd\",\"f32\",8],[\"i_limit\",\"f32\",12],[\"out_limit\",\"f32\",16]]},\"EstimatorParams\":{\"size\":60,\"fields\":[[\"kp\",\"f32\",0],[\"ki\",\"f32\",4],[\"bias_limit_rad_s\",\"f32\",8],[\"align_samples\",\"u32\",12],[\"align_accel_spread_m_s2\",\"f32\",16],[\"align_gyro_spread_rad_s\",\"f32\",20],[\"align_timeout_s\",\"f32\",24],[\"mag_kp\",\"f32\",28],[\"mag_min_horizontal_ut\",\"f32\",32],[\"declination_rad\",\"f32\",36],[\"mag_offset_ut\",\"Vec3\",40],[\"mag_timeout_s\",\"f32\",52],[\"compensated_kp\",\"f32\",56]]},\"PositionParams\":{\"size\":20,\"fields\":[[\"horizontal_tau_s\",\"f32\",0],[\"vertical_tau_s\",\"f32\",4],[\"gps_timeout_s\",\"f32\",8],[\"baro_timeout_s\",\"f32\",12],[\"acceleration_cutoff_hz\",\"f32\",16]]},\"NavigationParams\":{\"size\":88,\"fields\":[[\"position_kp\",\"f32\",0],[\"velocity\",\"PidParams\",4],[\"altitude_kp\",\"f32\",24],[\"climb\",\"PidParams\",28],[\"hover_throttle\",\"f32\",48],[\"min_collective\",\"f32\",52],[\"max_speed_m_s\",\"f32\",56],[\"max_climb_m_s\",\"f32\",60],[\"max_descent_m_s\",\"f32\",64],[\"max_descent_acceleration_m_s2\",\"f32\",68],[\"max_tilt_rad\",\"f32\",72],[\"heading_kp\",\"f32\",76],[\"max_yaw_rate_rad_s\",\"f32\",80],[\"acceptance_radius_m\",\"f32\",84]]},\"PidOutput\":{\"size\":16,\"fields\":[[\"p\",\"f32\",0],[\"i\",\"f32\",4],[\"d\",\"f32\",8],[\"out\",\"f32\",12]]},\"ControlTarget\":{\"size\":40,\"fields\":[[\"roll_rad\",\"f32\",0],[\"pitch_rad\",\"f32\",4],[\"yaw_rate_rad_s\",\"f32\",8],[\"throttle\",\"f32\",12],[\"mode\",\"u32\",16,\"FlightMode\"],[\"climb_rate_m_s\",\"f32\",20],[\"latitude_bam\",\"i32\",24],[\"longitude_bam\",\"i32\",28],[\"altitude_m\",\"f32\",32],[\"heading_rad\",\"f32\",36]]},\"Waypoint\":{\"size\":12,\"fields\":[[\"latitude_bam\",\"i32\",0],[\"longitude_bam\",\"i32\",4],[\"altitude_m\",\"f32\",8]]},\"FlightParams\":{\"size\":240,\"fields\":[[\"angle_kp\",\"f32\",0],[\"tilt_rate_limit_rad_s\",\"f32\",4],[\"roll_rate\",\"PidParams\",8],[\"pitch_rate\",\"PidParams\",28],[\"yaw_rate\",\"PidParams\",48],[\"d_cutoff_hz\",\"f32\",68],[\"attitude\",\"EstimatorParams\",72],[\"position\",\"PositionParams\",132],[\"navigation\",\"NavigationParams\",152]]},\"FlightOutput\":{\"size\":184,\"fields\":[[\"motor_front_left\",\"f32\",0],[\"motor_front_right\",\"f32\",4],[\"motor_rear_right\",\"f32\",8],[\"motor_rear_left\",\"f32\",12],[\"rate_setpoint_rad_s\",\"Vec3\",16],[\"roll_rate_pid\",\"PidOutput\",28],[\"pitch_rate_pid\",\"PidOutput\",44],[\"yaw_rate_pid\",\"PidOutput\",60],[\"flags\",\"u32\",76,\"FlightFlags\"],[\"attitude\",\"Quat\",80],[\"gyro_bias_rad_s\",\"Vec3\",96],[\"position_m\",\"Vec3\",108],[\"velocity_m_s\",\"Vec3\",120],[\"home_latitude_bam\",\"i32\",132],[\"home_longitude_bam\",\"i32\",136],[\"velocity_setpoint_m_s\",\"Vec3\",140],[\"acceleration_setpoint_m_s2\",\"Vec3\",152],[\"tilt_target_roll_rad\",\"f32\",164],[\"tilt_target_pitch_rad\",\"f32\",168],[\"heading_target_rad\",\"f32\",172],[\"collective\",\"f32\",176],[\"mission_index\",\"u32\",180]]},\"LogStart\":{\"size\":52,\"fields\":[[\"format_version\",\"u32\",0],[\"contract_hash\",\"u32\",4],[\"core_id\",\"u32\",8],[\"source_id\",\"u32\",12],[\"session_id\",\"u32\",16],[\"platform\",\"u32\",20,\"CorePlatform\"],[\"source\",\"u32\",24,\"LogSource\"],[\"scenario_hash\",\"u32\",28],[\"control_dt_s\",\"f32\",32],[\"origin_latitude_bam\",\"i32\",36],[\"origin_longitude_bam\",\"i32\",40],[\"origin_altitude_m\",\"f32\",44],[\"flags\",\"u32\",48,\"LogFlags\"]]},\"SchemaChunk\":{\"size\":8,\"fields\":[[\"offset\",\"u32\",0],[\"total_length\",\"u32\",4]]},\"TickInput\":{\"size\":72,\"fields\":[[\"tick\",\"u32\",0],[\"dt_s\",\"f32\",4],[\"sensors\",\"SensorFrame\",8]]},\"TickOutput\":{\"size\":188,\"fields\":[[\"tick\",\"u32\",0],[\"output\",\"FlightOutput\",4]]},\"MissionLoad\":{\"size\":4,\"fields\":[[\"current\",\"u32\",0]]},\"SimTruth\":{\"size\":76,\"fields\":[[\"tick\",\"u32\",0],[\"position_m\",\"Vec3\",4],[\"velocity_m_s\",\"Vec3\",16],[\"attitude\",\"Quat\",28],[\"body_rate_rad_s\",\"Vec3\",44],[\"thrust_front_left_n\",\"f32\",56],[\"thrust_front_right_n\",\"f32\",60],[\"thrust_rear_right_n\",\"f32\",64],[\"thrust_rear_left_n\",\"f32\",68],[\"flags\",\"u32\",72,\"SimTruthFlags\"]]},\"Marker\":{\"size\":20,\"fields\":[[\"tick\",\"u32\",0],[\"kind\",\"u32\",4,\"MarkerKind\"],[\"delta_body_rate_rad_s\",\"Vec3\",8]]},\"Heartbeat\":{\"size\":4,\"fields\":[[\"contract_hash\",\"u32\",0]]},\"Arm\":{\"size\":4,\"fields\":[[\"mode\",\"u32\",0,\"ArmMode\"]]},\"ErrorReport\":{\"size\":12,\"fields\":[[\"code\",\"u32\",0,\"ErrorCode\"],[\"sequence\",\"u32\",4],[\"detail\",\"u32\",8]]},\"DeviceInfo\":{\"size\":60,\"fields\":[[\"board\",\"u32\",0,\"Board\"],[\"mcu_id_code\",\"u32\",4],[\"unique_id_0\",\"u32\",8],[\"unique_id_1\",\"u32\",12],[\"unique_id_2\",\"u32\",16],[\"flash_size_kb\",\"u32\",20],[\"clock_hz\",\"u32\",24],[\"firmware_id\",\"u32\",28],[\"capabilities\",\"u32\",32,\"DeviceCapabilities\"],[\"loop_rate_hz\",\"u32\",36],[\"reset_cause\",\"u32\",40,\"ResetCause\"],[\"boot_count\",\"u32\",44],[\"servo_min_us\",\"u32\",48],[\"servo_max_us\",\"u32\",52],[\"baud_rate\",\"u32\",56]]},\"DiagStatus\":{\"size\":80,\"fields\":[[\"state\",\"u32\",0,\"BenchState\"],[\"disarm_reason\",\"u32\",4,\"DisarmReason\"],[\"flags\",\"u32\",8,\"DiagFlags\"],[\"uptime_ms\",\"u32\",12],[\"loop_steps\",\"u32\",16],[\"period_min_ns\",\"u32\",20],[\"period_max_ns\",\"u32\",24],[\"period_mean_ns\",\"u32\",28],[\"busy_max_ns\",\"u32\",32],[\"overruns\",\"u32\",36],[\"frames_received\",\"u32\",40],[\"bad_crc\",\"u32\",44],[\"skipped_bytes\",\"u32\",48],[\"uart_overruns\",\"u32\",52],[\"sequence_gaps\",\"u32\",56],[\"frames_dropped\",\"u32\",60],[\"button_presses\",\"u32\",64],[\"servo_pulse_us\",\"u32\",68],[\"i2c_errors\",\"u32\",72],[\"imu_rate_hz\",\"u32\",76]]},\"ImuSample\":{\"size\":36,\"fields\":[[\"step\",\"u32\",0],[\"gyro_rad_s\",\"Vec3\",4],[\"accel_m_s2\",\"Vec3\",16],[\"temperature_c\",\"f32\",28],[\"flags\",\"u32\",32,\"ImuSampleFlags\"]]},\"ImuStream\":{\"size\":4,\"fields\":[[\"rate_hz\",\"u32\",0]]},\"I2cScanResult\":{\"size\":20,\"fields\":[[\"answered_0\",\"u32\",0],[\"answered_1\",\"u32\",4],[\"answered_2\",\"u32\",8],[\"answered_3\",\"u32\",12],[\"who_am_i\",\"u32\",16]]},\"ServoSet\":{\"size\":8,\"fields\":[[\"channel\",\"u32\",0],[\"pulse_us\",\"u32\",4]]},\"LedSet\":{\"size\":4,\"fields\":[[\"mode\",\"u32\",0,\"LedMode\"]]}},\"messages\":{\"MESSAGE_TYPE_HEARTBEAT\":{\"id\":1,\"payload\":\"Heartbeat\",\"size\":4},\"MESSAGE_TYPE_LOG_START\":{\"id\":2,\"payload\":\"LogStart\",\"size\":52},\"MESSAGE_TYPE_SCHEMA\":{\"id\":3,\"payload\":\"SchemaChunk\",\"size\":8,\"item\":\"u8\",\"itemSize\":1,\"maxItems\":1016},\"MESSAGE_TYPE_PARAMS\":{\"id\":4,\"payload\":\"FlightParams\",\"size\":240},\"MESSAGE_TYPE_RESET\":{\"id\":5,\"size\":0},\"MESSAGE_TYPE_MISSION_LOAD\":{\"id\":6,\"payload\":\"MissionLoad\",\"size\":4,\"item\":\"Waypoint\",\"itemSize\":12,\"maxItems\":32},\"MESSAGE_TYPE_CONTROL_TARGET\":{\"id\":7,\"payload\":\"ControlTarget\",\"size\":40},\"MESSAGE_TYPE_SENSOR_FRAME\":{\"id\":8,\"payload\":\"TickInput\",\"size\":72},\"MESSAGE_TYPE_FLIGHT_OUTPUT\":{\"id\":9,\"payload\":\"TickOutput\",\"size\":188},\"MESSAGE_TYPE_SIM_TRUTH\":{\"id\":10,\"payload\":\"SimTruth\",\"size\":76},\"MESSAGE_TYPE_MARKER\":{\"id\":11,\"payload\":\"Marker\",\"size\":20},\"MESSAGE_TYPE_ARM\":{\"id\":16,\"payload\":\"Arm\",\"size\":4},\"MESSAGE_TYPE_DISARM\":{\"id\":17,\"size\":0},\"MESSAGE_TYPE_PARAMETER_GET\":{\"id\":18,\"reserved\":true},\"MESSAGE_TYPE_PARAMETER_SET\":{\"id\":19,\"reserved\":true},\"MESSAGE_TYPE_LOG\":{\"id\":20,\"reserved\":true},\"MESSAGE_TYPE_ERROR\":{\"id\":21,\"payload\":\"ErrorReport\",\"size\":12},\"MESSAGE_TYPE_HEADER_REQUEST\":{\"id\":32,\"size\":0},\"MESSAGE_TYPE_DEVICE_INFO\":{\"id\":33,\"payload\":\"DeviceInfo\",\"size\":60},\"MESSAGE_TYPE_DIAG_STATUS\":{\"id\":34,\"payload\":\"DiagStatus\",\"size\":80},\"MESSAGE_TYPE_IMU_SAMPLE\":{\"id\":35,\"payload\":\"ImuSample\",\"size\":36},\"MESSAGE_TYPE_IMU_STREAM\":{\"id\":36,\"payload\":\"ImuStream\",\"size\":4},\"MESSAGE_TYPE_I2C_SCAN\":{\"id\":37,\"size\":0},\"MESSAGE_TYPE_I2C_SCAN_RESULT\":{\"id\":38,\"payload\":\"I2cScanResult\",\"size\":20},\"MESSAGE_TYPE_SERVO_SET\":{\"id\":39,\"payload\":\"ServoSet\",\"size\":8},\"MESSAGE_TYPE_LED_SET\":{\"id\":40,\"payload\":\"LedSet\",\"size\":4}}}";
 
 // FNV-1a 32 of the bytes of CONTRACT_SCHEMA.
-export const CONTRACT_HASH = 0x715fe056;
+export const CONTRACT_HASH = 0x26ec5f52;

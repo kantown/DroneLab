@@ -1,4 +1,5 @@
 import {
+  ARM_MODE_BENCH,
   CONTRACT_SCHEMA,
   FRAME_CRC_SIZE,
   FRAME_HEADER_SIZE,
@@ -8,6 +9,7 @@ import {
   MESSAGE_TYPE_ARM,
   MESSAGE_TYPE_DISARM,
   MESSAGE_TYPE_FLIGHT_OUTPUT,
+  MESSAGE_TYPE_LOG,
   MESSAGE_TYPE_LOG_START,
   MESSAGE_TYPE_MARKER,
   MESSAGE_TYPE_PARAMS,
@@ -459,13 +461,11 @@ describe('segments', () => {
 });
 
 describe('reserved frames', () => {
-  it('are counted by name, and kept as markers for ARM and DISARM', () => {
-    const bytes = simLog({ ticks: 3 });
+  it('are counted by name, and ARM and DISARM, decoded, kept as markers', () => {
+    const bytes = writeLog([...simMessages({ ticks: 3 }), { message: { type: MESSAGE_TYPE_ARM, payload: { mode: ARM_MODE_BENCH } }, timeUs: 6000 }, { message: { type: MESSAGE_TYPE_DISARM }, timeUs: 8000 }]);
     const n = framesOf(bytes).length;
-    const { model, report } = read(
-      concat(bytes, rawFrame(MESSAGE_TYPE_ARM, n, 6000, new Uint8Array()), rawFrame(MESSAGE_TYPE_DISARM, n + 1, 8000, new Uint8Array()), rawFrame(1, n + 2, 9000, Uint8Array.of(1))),
-    );
-    expect(report.reserved).toEqual({ MESSAGE_TYPE_ARM: 1, MESSAGE_TYPE_DISARM: 1, MESSAGE_TYPE_HEARTBEAT: 1 });
+    const { model, report } = read(concat(bytes, rawFrame(MESSAGE_TYPE_LOG, n, 9000, Uint8Array.of(1))));
+    expect(report.reserved).toEqual({ MESSAGE_TYPE_LOG: 1 });
     expect(report.gaps).toEqual([]);
     expect(model.markers).toEqual([
       { timeUs: 6000, kind: 'arm' },
@@ -592,7 +592,7 @@ describe('size', () => {
   });
 
   it('pins the header', () => {
-    expect(headerSize).toBe(70 + 7 * 26 + DESCRIPTION_BYTES.length);
+    expect(headerSize).toBe(70 + 11 * 26 + DESCRIPTION_BYTES.length);
     expect(headerMessages(logStart()).reduce((n, m) => n + headerBytes(encodeMessage(m).length), 0)).toBe(headerSize);
     expect(new LogWriter(logStart()).close().length).toBe(2 * headerSize);
   });
@@ -602,6 +602,6 @@ describe('size', () => {
     const starts = Array.from({ length: model.frameCount }, (_, i) => model.frame(i)).filter((f) => f.type === MESSAGE_TYPE_LOG_START);
     expect(starts.map((f) => f.timeUs)).toEqual([0, 10_000_000, 20_000_000, 25_000_000]);
     const copy = Array.from({ length: model.frameCount }, (_, i) => model.frame(i)).filter((f) => f.timeUs === 10_000_000 && f.type !== MESSAGE_TYPE_SENSOR_FRAME);
-    expect(copy.slice(0, 1 + 7).reduce((n, f) => n + f.size, 0)).toBe(headerSize);
+    expect(copy.slice(0, 1 + 11).reduce((n, f) => n + f.size, 0)).toBe(headerSize);
   });
 });

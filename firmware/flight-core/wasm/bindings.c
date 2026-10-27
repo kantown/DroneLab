@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 #include "contract_layout.h"
-#include "contract_schema.h"
+#include "flight_core/contract_schema.h"
 #include "flight_core/flight.h"
 #include "flight_core/frame.h"
 #include "flight_core/geo.h"

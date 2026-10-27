@@ -6,7 +6,9 @@ import {
   CONTRACT_MESSAGE_TABLE,
   crc32,
   createCoreFrameCodec,
+  decodeMessage,
   encodeFrame,
+  encodeMessage,
   FRAME_CRC_SIZE,
   FRAME_HEADER_SIZE,
   FRAME_MAX_PAYLOAD,
@@ -275,6 +277,20 @@ describe('the C encoder through WASM', () => {
 
   it("refuses a payload over the maximum without copying it in, even one larger than the module's memory", () => {
     expect(codec.encode(MESSAGE_TYPE_SCHEMA, 0, 0, new Uint8Array(2 ** 21))).toBeNull();
+  });
+});
+
+describe('the C codec through WASM', () => {
+  it('carries every message: framed and parsed in C, it decodes to what was sent', () => {
+    const random = generator(11);
+    for (const row of MESSAGES.filter((r) => !r.reserved)) {
+      // No byte at 0x7f or over, so no f32 is a NaN, whose bits a decode need not keep.
+      const message = decodeMessage(row.type, Uint8Array.from({ length: row.size + row.itemSize }, () => Math.floor(random() * 0x7f)));
+      const parser = codec.parser();
+      for (const byte of codec.encode(row.type, 7, 9, encodeMessage(message))!) parser.push(byte);
+      const result = parser.next();
+      expect(result?.kind === 'frame' && decodeMessage(result.frame.type, result.frame.payload), row.name).toEqual(message);
+    }
   });
 });
 
