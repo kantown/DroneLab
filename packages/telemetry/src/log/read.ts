@@ -43,6 +43,7 @@ import {
   type StreamFrame,
   type StreamState,
 } from './stream';
+import type { SequenceStart } from './trackers';
 
 // What a log holds for one tick. Every field but the tick and its time may be missing, at any depth
 // under another contract, and the views treat a missing field as they treat missing truth.
@@ -221,8 +222,8 @@ interface ResumePoints {
 
 // The frame layer of a straight play reads each chunk as it comes, so a damaged length that claims
 // more bytes than have come holds them until later chunks show its CRC bad.
-function resumePoints(header: LogStart, contract: LogContract, chunks: readonly TimedChunk[]): ResumePoints {
-  const stream = new LogStream({ header, contract, start: 'file' });
+function resumePoints(header: LogStart, contract: LogContract, start: SequenceStart, chunks: readonly TimedChunk[]): ResumePoints {
+  const stream = new LogStream({ header, contract, start });
   const points: ResumePoints = { timeUs: [], state: [], at: [], end: stream.state };
   let at = 0;
   chunks.forEach((chunk, i) => {
@@ -263,6 +264,8 @@ export class LogModel {
     readonly description: string | undefined,
     readonly contract: LogContract,
     built: Builder,
+    // The sequence of its first frame, a header copy, when the log starts mid-session.
+    readonly midSessionAt?: number,
   ) {
     ({ frames: this.frames, ticks: this.ticks, params: this.params, targets: this.targets, missions: this.missions, resets: this.resets, markers: this.markers } = built);
     this.firstTimeUs = built.firstTimeUs ?? 0;
@@ -388,7 +391,7 @@ export class LogModel {
   // playback resumes after a discontinuity at it, and the bytes before that chunk its frame layer
   // still holds.
   resumeAt(timeUs: number): { state: StreamState; pending: Uint8Array } {
-    const points = (this.resumeCache ??= resumePoints(this.start, this.contract, this.chunks()));
+    const points = (this.resumeCache ??= resumePoints(this.start, this.contract, this.sequenceStart, this.chunks()));
     const times = points.timeUs;
     let lo = 0;
     let hi = times.length;
@@ -400,6 +403,11 @@ export class LogModel {
     if (lo === times.length) return { state: points.end, pending: this.bytes.subarray(points.end.position) };
     const state = points.state[lo]!;
     return { state, pending: this.bytes.subarray(state.position, points.at[lo]) };
+  }
+
+  // A log that starts mid-session numbers its first frame from where the session was.
+  get sequenceStart(): SequenceStart {
+    return this.midSessionAt === undefined ? 'file' : 'baseline';
   }
 
   private payloadAt(frame: number): number | undefined {
@@ -437,6 +445,9 @@ interface Scan {
   segments: number;
   // The first complete one in the first segment that hashes to the header's contract.
   description?: Uint8Array;
+  // The sequence of the first intact frame, when that is a header copy: a log saved from a session
+  // already running starts there.
+  midSessionAt?: number;
 }
 
 // The first intact LOG_START wherever it is, the first complete description of its contract, and
@@ -449,6 +460,7 @@ function scan(bytes: Uint8Array): Scan | undefined {
   let found: Scan | undefined;
   let session = 0;
   const chunks = new DescriptionChunks();
+  let firstFrame = true;
   for (let result = parser.next(); result; result = parser.next()) {
     if (result.kind !== 'frame') {
       position += result.kind === 'fault' ? result.skipped : result.bytes;
@@ -457,9 +469,11 @@ function scan(bytes: Uint8Array): Scan | undefined {
     const { frame } = result;
     const at = position;
     position += FRAME_HEADER_SIZE + frame.payload.length + FRAME_CRC_SIZE;
+    const midSession = firstFrame && frame.sequence > 0;
+    firstFrame = false;
     if (isLogStart(frame)) {
       const start = decodeLogStart(frame.payload);
-      if (!found) found = { start, segmentEnd: bytes.length, segments: 1 };
+      if (!found) found = { start, segmentEnd: bytes.length, segments: 1, ...(midSession && { midSessionAt: frame.sequence }) };
       else if (start.sessionId !== session) {
         if (found.segments === 1) found.segmentEnd = at;
         found.segments++;
@@ -482,9 +496,12 @@ export class LogReader {
   constructor(
     private readonly start: LogStart,
     private readonly contract = LogContract.OWN,
+    // The sequence of the first frame, a header copy, of a log that starts mid-session.
+    private readonly midSessionAt?: number,
   ) {
     if (contract.hash !== start.contractHash) throw new Error(`the log's contract ${hex(start.contractHash)} needs its description`);
-    this.stream = new LogStream({ header: start, contract, start: 'file', onFrame: (frame) => this.builder.add(frame, contract) });
+    const sequence = midSessionAt === undefined ? 'file' : 'baseline';
+    this.stream = new LogStream({ header: start, contract, start: sequence, onFrame: (frame) => this.builder.add(frame, contract) });
   }
 
   push(bytes: Uint8Array): void {
@@ -495,7 +512,9 @@ export class LogReader {
   finish(bytes: Uint8Array): { model: LogModel; report: LogReport } {
     this.stream.finish();
     this.builder.finish();
-    return { model: new LogModel(bytes, this.start, this.stream.description, this.contract, this.builder), report: this.stream.report };
+    const report = this.stream.report;
+    if (this.midSessionAt !== undefined) report.midSessionAt = this.midSessionAt;
+    return { model: new LogModel(bytes, this.start, this.stream.description, this.contract, this.builder, this.midSessionAt), report };
   }
 }
 
@@ -508,7 +527,7 @@ export function readLog(bytes: Uint8Array): ReadLogResult {
   const contract = contractOf(found.start.contractHash, found.description);
   if (typeof contract === 'string') return { ok: false, reason: contract };
   const segment = bytes.subarray(0, found.segmentEnd);
-  const reader = new LogReader(found.start, contract);
+  const reader = new LogReader(found.start, contract, found.midSessionAt);
   reader.push(segment);
   const { model, report } = reader.finish(segment);
   report.restarts = found.segments - 1;

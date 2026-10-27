@@ -1,0 +1,325 @@
+import {
+  ARM_MODE_BENCH,
+  BENCH_STATE_BENCH,
+  CONTRACT_HASH,
+  MESSAGE_TYPE_ARM,
+  MESSAGE_TYPE_DEVICE_INFO,
+  MESSAGE_TYPE_DIAG_STATUS,
+  MESSAGE_TYPE_DISARM,
+  MESSAGE_TYPE_ERROR,
+  MESSAGE_TYPE_HEADER_REQUEST,
+  MESSAGE_TYPE_HEARTBEAT,
+  MESSAGE_TYPE_I2C_SCAN,
+  MESSAGE_TYPE_I2C_SCAN_RESULT,
+  MESSAGE_TYPE_IMU_SAMPLE,
+  MESSAGE_TYPE_IMU_STREAM,
+  MESSAGE_TYPE_LED_SET,
+  MESSAGE_TYPE_SERVO_SET,
+  encodeFrame,
+  encodeMessage,
+  type DeviceInfo,
+  type DiagStatus,
+  type ErrorReport,
+  type I2cScanResult,
+  type ImuSample,
+  type LedMode,
+  type LogStart,
+  type Message,
+  type ResetCause,
+} from '@dronelab/protocol';
+
+import { Link, type LinkFrame } from '../link';
+import type { Fields, LogMessage } from '../log/contract';
+import { hex, type LogReport } from '../log/stream';
+import type { Transport } from '../transport';
+import { systemClock, type DeviceClock } from './clock';
+import { SessionBytes, type SavedSession } from './saved';
+
+export const HEARTBEAT_PERIOD_MS = 200;
+// No frame for this long reads as a lost link.
+export const LINK_LOST_MS = 1000;
+export const SAVE_CAP_BYTES = 64 * 2 ** 20;
+
+const U32 = 2 ** 32;
+// How many of the last frames sent an ERROR can still be matched to.
+const SENT_KEPT = 256;
+const ERRORS_KEPT = 100;
+
+export type LinkState = 'waiting' | 'live' | 'lost' | 'closed';
+
+// The board's contract against this reader's, once a header has told it.
+export type ContractState = 'unknown' | 'match' | 'mismatch';
+
+export interface TimedImuSample {
+  // The board's clock, unwrapped.
+  timeUs: number;
+  sample: Fields<ImuSample>;
+}
+
+export interface DeviceError extends Fields<ErrorReport> {
+  // The frame sent with the refused sequence, while the session still has it.
+  command?: Message;
+  atMs: number;
+}
+
+export interface DeviceRestart {
+  sessionId: number;
+  atMs: number;
+  // From the new session's DEVICE_INFO, once it comes.
+  resetCause?: ResetCause;
+}
+
+export interface DeviceSessionOptions {
+  clock?: DeviceClock;
+  // IMU samples kept; 5 s at 500 Hz by default.
+  imuCapacity?: number;
+  // Per saved session.
+  saveCapBytes?: number;
+}
+
+class Ring<T> {
+  private readonly items: T[] = [];
+  private next = 0;
+
+  constructor(private readonly capacity: number) {
+    if (!(Number.isInteger(capacity) && capacity > 0)) throw new Error(`a ring holds a positive whole number of items, got ${capacity}`);
+  }
+
+  push(item: T) {
+    this.items[this.next] = item;
+    this.next = (this.next + 1) % this.capacity;
+  }
+
+  // Oldest first.
+  toArray(): T[] {
+    return this.items.length < this.capacity ? this.items.slice() : [...this.items.slice(this.next), ...this.items.slice(0, this.next)];
+  }
+
+  clear() {
+    this.items.length = 0;
+    this.next = 0;
+  }
+}
+
+// The host's side of the link to a bench board: what the board reports, the commands it takes, and
+// the bytes of each of its sessions to save. It knows nothing of what carries the bytes (MUST 7).
+export class DeviceSession {
+  info: Fields<DeviceInfo> | undefined;
+  status: Fields<DiagStatus> | undefined;
+  scanResult: Fields<I2cScanResult> | undefined;
+  readonly errors: DeviceError[] = [];
+  readonly restarts: DeviceRestart[] = [];
+  framesSent = 0;
+  framesReceived = 0;
+
+  private readonly clock: DeviceClock;
+  private readonly link: Link;
+  private readonly saved: SessionBytes;
+  private readonly imuRing: Ring<TimedImuSample>;
+  private readonly sent = new Map<number, Message>();
+  private readonly subscribers = new Set<() => void>();
+  private readonly stops: (() => void)[] = [];
+  private readonly startMs: number;
+  private sequence = 0;
+  private lastFrameMs: number | undefined;
+  private started = false;
+  private closed = false;
+  private shown: LinkState = 'waiting';
+  private causeDue: DeviceRestart | undefined;
+
+  constructor(
+    private readonly transport: Transport,
+    options: DeviceSessionOptions = {},
+  ) {
+    this.clock = options.clock ?? systemClock;
+    this.startMs = this.clock.now();
+    this.saved = new SessionBytes(options.saveCapBytes ?? SAVE_CAP_BYTES);
+    this.imuRing = new Ring(options.imuCapacity ?? 2500);
+    this.link = new Link(transport);
+    this.stops.push(
+      this.link.listen({
+        onMessage: (message, frame) => this.message(message, frame),
+        onRestart: (header) => this.restart(header),
+        onEnd: () => this.end(),
+      }),
+      () => this.link.close(),
+      // After the link's, so a subscriber hears of the bytes once the link has read them.
+      transport.listen({ onBytes: (bytes) => this.bytes(bytes) }),
+    );
+  }
+
+  // Asks for a header copy, so the board is known within one round trip, and keeps it hearing this
+  // host: it disarms when the heartbeat stops.
+  start(): void {
+    if (this.started || this.closed) return;
+    this.started = true;
+    this.send({ type: MESSAGE_TYPE_HEADER_REQUEST });
+    this.heartbeat();
+    this.stops.push(
+      this.clock.every(HEARTBEAT_PERIOD_MS, () => {
+        this.heartbeat();
+        if (this.linkState !== this.shown) this.notify();
+      }),
+    );
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.end();
+    this.transport.close();
+  }
+
+  // Called after any change; a lost link is noticed within one heartbeat period.
+  subscribe(run: () => void): () => void {
+    this.subscribers.add(run);
+    return () => {
+      this.subscribers.delete(run);
+    };
+  }
+
+  get linkState(): LinkState {
+    if (this.closed) return 'closed';
+    if (this.lastFrameMs === undefined) return 'waiting';
+    return this.clock.now() - this.lastFrameMs >= LINK_LOST_MS ? 'lost' : 'live';
+  }
+
+  get header(): LogStart | undefined {
+    return this.link.header;
+  }
+
+  get contract(): ContractState {
+    const header = this.link.header;
+    if (header === undefined) return 'unknown';
+    return header.contractHash === CONTRACT_HASH ? 'match' : 'mismatch';
+  }
+
+  // Why every command but disarm is refused, or undefined while they are sent.
+  get readOnly(): string | undefined {
+    const header = this.link.header;
+    if (header === undefined) return 'the board has not sent its header yet';
+    if (header.contractHash !== CONTRACT_HASH) return `the board's contract ${hex(header.contractHash)} is not this page's ${hex(CONTRACT_HASH)}`;
+    return undefined;
+  }
+
+  get armed(): boolean {
+    return this.status?.state === BENCH_STATE_BENCH;
+  }
+
+  // The link's counts since it started.
+  get report(): LogReport {
+    return this.link.report;
+  }
+
+  // Oldest first.
+  imu(): TimedImuSample[] {
+    return this.imuRing.toArray();
+  }
+
+  // The previous session, if the board restarted, then the current one.
+  sessions(): SavedSession[] {
+    return this.saved.sessions();
+  }
+
+  arm(): boolean {
+    return this.command({ type: MESSAGE_TYPE_ARM, payload: { mode: ARM_MODE_BENCH } });
+  }
+
+  // Any board takes it, whatever its contract, so it is never refused here.
+  disarm(): boolean {
+    return this.send({ type: MESSAGE_TYPE_DISARM });
+  }
+
+  servo(pulseUs: number): boolean {
+    return this.command({ type: MESSAGE_TYPE_SERVO_SET, payload: { channel: 0, pulseUs } });
+  }
+
+  led(mode: LedMode): boolean {
+    return this.command({ type: MESSAGE_TYPE_LED_SET, payload: { mode } });
+  }
+
+  imuRate(rateHz: number): boolean {
+    return this.command({ type: MESSAGE_TYPE_IMU_STREAM, payload: { rateHz } });
+  }
+
+  scan(): boolean {
+    return this.command({ type: MESSAGE_TYPE_I2C_SCAN });
+  }
+
+  private command(message: Message): boolean {
+    return this.readOnly === undefined && this.send(message);
+  }
+
+  private heartbeat() {
+    this.send({ type: MESSAGE_TYPE_HEARTBEAT, payload: { contractHash: CONTRACT_HASH } });
+  }
+
+  private send(message: Message): boolean {
+    if (this.closed) return false;
+    const sequence = this.sequence;
+    const timeUs = Math.round((this.clock.now() - this.startMs) * 1000) % U32;
+    const frame = encodeFrame(message.type, sequence, timeUs, encodeMessage(message));
+    this.sent.set(sequence, message);
+    this.sent.delete((sequence - SENT_KEPT + U32) % U32);
+    this.sequence = (sequence + 1) % U32;
+    this.framesSent++;
+    this.transport.send(frame);
+    return true;
+  }
+
+  private bytes(bytes: Uint8Array) {
+    const frames = this.saved.push(bytes);
+    if (frames > 0) {
+      this.framesReceived += frames;
+      this.lastFrameMs = this.clock.now();
+    }
+    this.notify();
+  }
+
+  private message(message: LogMessage, frame: LinkFrame) {
+    switch (message.type) {
+      case MESSAGE_TYPE_DEVICE_INFO:
+        this.info = message.payload;
+        if (this.causeDue) this.causeDue.resetCause = message.payload.resetCause;
+        this.causeDue = undefined;
+        break;
+      case MESSAGE_TYPE_DIAG_STATUS:
+        this.status = message.payload;
+        break;
+      case MESSAGE_TYPE_IMU_SAMPLE:
+        this.imuRing.push({ timeUs: frame.timeUs, sample: message.payload });
+        break;
+      case MESSAGE_TYPE_I2C_SCAN_RESULT:
+        this.scanResult = message.payload;
+        break;
+      case MESSAGE_TYPE_ERROR: {
+        const { sequence } = message.payload;
+        const command = sequence === undefined ? undefined : this.sent.get(sequence);
+        this.errors.push({ ...message.payload, ...(command && { command }), atMs: this.clock.now() });
+        if (this.errors.length > ERRORS_KEPT) this.errors.shift();
+        break;
+      }
+    }
+  }
+
+  // The board booted again: nothing it said before holds, and it boots disarmed.
+  private restart(header: LogStart) {
+    this.causeDue = { sessionId: header.sessionId, atMs: this.clock.now() };
+    this.restarts.push(this.causeDue);
+    this.info = undefined;
+    this.status = undefined;
+    this.scanResult = undefined;
+    this.imuRing.clear();
+  }
+
+  private end() {
+    if (this.closed) return;
+    this.closed = true;
+    for (const stop of this.stops.splice(0)) stop();
+    this.notify();
+  }
+
+  private notify() {
+    this.shown = this.linkState;
+    for (const run of [...this.subscribers]) if (this.subscribers.has(run)) run();
+  }
+}

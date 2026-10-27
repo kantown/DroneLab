@@ -540,10 +540,12 @@ describe('chunks', () => {
     const { model } = read(concat(rawFrame(MESSAGE_TYPE_FLIGHT_OUTPUT, 0, 900_000, new Uint8Array(3)), bytes));
     expect(model.frame(0).status).toBe('wrongLength');
     expect(model.chunks().map((c) => c.timeUs)).toEqual([7000, ...framesOf(bytes).map((f) => f.timestampUs)]);
-    // At a file start the highest sequence is 2^32 − 1, so a LOG_START numbered that is a duplicate.
-    const untimed = read(rawFrame(MESSAGE_TYPE_LOG_START, 2 ** 32 - 1, 5000, encodeMessage({ type: MESSAGE_TYPE_LOG_START, payload: logStart() }))).model;
-    expect(untimed.frame(0).status).toBe('duplicate');
-    expect(untimed.chunks().map((c) => c.timeUs)).toEqual([0]);
+    // At a file start the highest sequence is 2^32 − 1, so a LOG_START numbered that is a duplicate,
+    // unless it is the first frame: the file then starts mid-session there.
+    const wrong = rawFrame(MESSAGE_TYPE_FLIGHT_OUTPUT, 0, 900_000, new Uint8Array(3));
+    const untimed = read(concat(wrong, rawFrame(MESSAGE_TYPE_LOG_START, 2 ** 32 - 1, 5000, encodeMessage({ type: MESSAGE_TYPE_LOG_START, payload: logStart() })))).model;
+    expect(untimed.frame(1).status).toBe('duplicate');
+    expect(untimed.chunks().map((c) => c.timeUs)).toEqual([0, 0]);
   });
 
   it('give a frame without a time of its own the time before it, even when that is 0', () => {

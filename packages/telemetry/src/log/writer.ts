@@ -16,13 +16,13 @@ const U32 = 2 ** 32;
 export const DESCRIPTION_BYTES = new TextEncoder().encode(CONTRACT_SCHEMA);
 
 // LOG_START, then the description in order, each chunk but the last FRAME_SCHEMA_CHUNK_MAX long.
-export function headerMessages(start: LogStart): Message[] {
+export function headerMessages(start: LogStart, description: Uint8Array = DESCRIPTION_BYTES): Message[] {
   const messages: Message[] = [{ type: MESSAGE_TYPE_LOG_START, payload: start }];
-  for (let offset = 0; offset < DESCRIPTION_BYTES.length; offset += FRAME_SCHEMA_CHUNK_MAX) {
+  for (let offset = 0; offset < description.length; offset += FRAME_SCHEMA_CHUNK_MAX) {
     messages.push({
       type: MESSAGE_TYPE_SCHEMA,
-      payload: { offset, totalLength: DESCRIPTION_BYTES.length },
-      items: DESCRIPTION_BYTES.subarray(offset, offset + FRAME_SCHEMA_CHUNK_MAX),
+      payload: { offset, totalLength: description.length },
+      items: description.subarray(offset, offset + FRAME_SCHEMA_CHUNK_MAX),
     });
   }
   return messages;

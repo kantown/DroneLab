@@ -1,4 +1,5 @@
 export * from './compare';
+export * from './device';
 export * from './link';
 export * from './log';
 export * from './replay';
