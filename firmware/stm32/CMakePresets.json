@@ -2,6 +2,13 @@
   "version": 6,
   "configurePresets": [
     {
+      "name": "native",
+      "binaryDir": "${sourceDir}/build/native",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
       "name": "f411",
       "binaryDir": "${sourceDir}/build/f411",
       "toolchainFile": "${sourceDir}/cmake/arm-none-eabi.cmake",
@@ -13,11 +20,22 @@
   ],
   "buildPresets": [
     {
+      "name": "native",
+      "configurePreset": "native"
+    },
+    {
       "name": "f411",
       "configurePreset": "f411"
     }
   ],
   "testPresets": [
+    {
+      "name": "native",
+      "configurePreset": "native",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
     {
       "name": "f411",
       "configurePreset": "f411",

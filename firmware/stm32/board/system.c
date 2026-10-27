@@ -1,4 +1,5 @@
 #include "board.h"
+#include "diag/session.h"
 #include "stm32f4xx.h"
 
 /* The LSI's nominal 32 kHz / 4 = 8 kHz, so 800 counts are 100 ms; 68 to 188 ms over the LSI's 17 to
@@ -14,25 +15,14 @@
 /* A bound on waits for a peripheral, far past a conversion's 20 µs (480 + 12 ADC clocks at 25 MHz). */
 #define TIMEOUT_CYCLES (5000u * (BOARD_SYSCLK_HZ / 1000000u))
 
-#define FNV_OFFSET 2166136261u
-#define FNV_PRIME 16777619u
-
-static uint32_t fnv1a(uint32_t hash, uint32_t word) {
-    for (uint32_t i = 0; i < 4u; i++) {
-        hash ^= (word >> (8u * i)) & 0xFFu;
-        hash *= FNV_PRIME;
-    }
-    return hash;
-}
-
 /* The flags overlap: a power-on also sets the brown-out flag, and the pin flag comes with every reset,
    so the first that applies in this order names the cause. */
-static BoardResetCause reset_cause(uint32_t flags) {
-    if ((flags & (RCC_CSR_IWDGRSTF | RCC_CSR_WWDGRSTF)) != 0u) return BOARD_RESET_WATCHDOG;
-    if ((flags & RCC_CSR_SFTRSTF) != 0u) return BOARD_RESET_SOFTWARE;
-    if ((flags & (RCC_CSR_PORRSTF | RCC_CSR_BORRSTF)) != 0u) return BOARD_RESET_POWER_ON_OR_BROWN_OUT;
-    if ((flags & RCC_CSR_PINRSTF) != 0u) return BOARD_RESET_PIN;
-    return BOARD_RESET_OTHER;
+static ResetCause reset_cause(uint32_t flags) {
+    if ((flags & (RCC_CSR_IWDGRSTF | RCC_CSR_WWDGRSTF)) != 0u) return RESET_CAUSE_WATCHDOG;
+    if ((flags & RCC_CSR_SFTRSTF) != 0u) return RESET_CAUSE_SOFTWARE;
+    if ((flags & (RCC_CSR_PORRSTF | RCC_CSR_BORRSTF)) != 0u) return RESET_CAUSE_POWER;
+    if ((flags & RCC_CSR_PINRSTF) != 0u) return RESET_CAUSE_PIN;
+    return RESET_CAUSE_UNKNOWN;
 }
 
 /* RTC backup register 0 survives every reset but a power cut: the backup domain runs from VDD on the
@@ -90,10 +80,7 @@ void board_identity_read(BoardIdentity *identity) {
     RCC->CSR |= RCC_CSR_RMVF;
     identity->boot_count = count_boot();
 
-    uint32_t hash = FNV_OFFSET;
-    for (uint32_t i = 0; i < 3u; i++) hash = fnv1a(hash, identity->unique_id[i]);
-    hash = fnv1a(hash, identity->boot_count);
-    identity->session_id = fnv1a(hash, adc_noise());
+    identity->session_id = diag_session_id(identity->unique_id, identity->boot_count, adc_noise());
 }
 
 void board_watchdog_start(void) {

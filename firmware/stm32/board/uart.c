@@ -107,6 +107,10 @@ bool board_uart_send(const uint8_t *bytes, size_t length) {
     return true;
 }
 
+size_t board_uart_room(void) {
+    return TX_SIZE - (tx_head - tx_tail);
+}
+
 BoardUartCounters board_uart_counters(void) {
     return (BoardUartCounters){.rx_overruns = rx_overruns, .rx_dropped = rx_dropped, .tx_dropped_frames = tx_dropped_frames};
 }
