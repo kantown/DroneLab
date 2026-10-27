@@ -22,6 +22,10 @@ import { AxisRunCharts, AxisRunSubtitle } from './AxisRunView';
 import { BUILT_IN, NO_EVENTS, SQUARE_MISSION, type Choice } from './builtIn';
 import { formatDeg } from './chart';
 import { placeB, readRunLog, runBOfLog, runBOfReplay, runLogModel, type RunA, type RunB } from './compareRun';
+import { ConnectButton, ModeSwitch, StopAll, type Mode } from './hardware/HardwareBar';
+import { HardwareView } from './hardware/HardwareView';
+import { pageOpener, type BoardOpener } from './hardware/opener';
+import { useDevice } from './hardware/useDevice';
 import { ImuPanel, keepTunedImu } from './ImuPanel';
 import { KickControl } from './KickControl';
 import { logRunOf, type LogRun } from './logRun';
@@ -171,10 +175,12 @@ export function App({
   scenario: given = SQUARE_MISSION.scenario,
   schedule: givenSchedule,
   nextChunk = nextTask,
+  boardOpener,
 }: {
   scenario?: QuadScenario;
   schedule?: readonly QuadEventAt[];
   nextChunk?: Schedule;
+  boardOpener?: BoardOpener;
 }) {
   const [core, setCore] = useState<FlightCore | null>(null);
   const wasm = useRef<ArrayBuffer | null>(null);
@@ -195,6 +201,10 @@ export function App({
   // Where the map puts its tools, among the other controls.
   const [mapTools, setMapTools] = useState<HTMLDivElement | null>(null);
   const bar = useHeight();
+  // The sim stays mounted, hidden, while the Hardware view is shown, so it keeps its state.
+  const [mode, setMode] = useState<Mode>('sim');
+  const opener = useMemo(() => boardOpener ?? pageOpener(), [boardOpener]);
+  const device = useDevice(opener);
   const givenChoice = useMemo(() => {
     const builtIn = BUILT_IN.find((choice) => choice.scenario === given);
     return builtIn && !givenSchedule ? builtIn : { scenario: given, schedule: givenSchedule ?? NO_EVENTS };
@@ -370,7 +380,9 @@ export function App({
       <header ref={bar.measure} className="app-bar">
         <div className="app-bar-row">
           <h1>DroneLab</h1>
-          {live && (
+          <ModeSwitch mode={mode} onChange={setMode} />
+          {mode === 'hardware' && <ConnectButton device={device} />}
+          {mode === 'sim' && live && (
             <>
               <ScenarioPicker given={givenChoice} chosen={chosen} disabled={replaying || covered} onChoose={choose} />
               {playback ? (
@@ -409,9 +421,15 @@ export function App({
               )}
             </>
           )}
+          <StopAll device={device} />
         </div>
       </header>
-      <main className="dashboard" style={{ '--bar-height': `${bar.height}px` } as CSSProperties}>
+      {mode === 'hardware' && (
+        <main className="dashboard">
+          <HardwareView device={device} />
+        </main>
+      )}
+      <main className="dashboard" hidden={mode !== 'sim'} style={{ '--bar-height': `${bar.height}px` } as CSSProperties}>
         <header className="run-head">
           <h2>{playback ? playback.run.fileName : capitalized(shown.name)}</h2>
           {playback ? (

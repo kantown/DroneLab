@@ -249,6 +249,8 @@ it('offers nothing that edits or drives the sim while a log plays, and all of it
   const editors = () => ['radio', 'checkbox', 'spinbutton', 'textbox'].flatMap((role) => screen.queryAllByRole(role));
   expect(editors()).toEqual([]);
   expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual([
+    'Simulation',
+    'Hardware',
     'Pause',
     'Step 2 ms',
     'Reset',

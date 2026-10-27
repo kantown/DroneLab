@@ -1,0 +1,361 @@
+/* Categorical slots 1 to 3 of the dataviz reference palette, as the attitude chart uses them. */
+:root {
+  --series-axis-x: #2a78d6;
+  --series-axis-y: #eb6834;
+  --series-axis-z: #1baf7a;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --series-axis-x: #3987e5;
+    --series-axis-y: #d95926;
+    --series-axis-z: #199e70;
+  }
+}
+
+.mode-switch {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--page);
+}
+
+.mode-switch button {
+  min-height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mode-switch button:hover {
+  color: var(--text-primary);
+}
+
+.mode-switch button[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--text-primary);
+  box-shadow:
+    0 0 0 1px var(--border),
+    0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.bar-button,
+.hardware button,
+.hardware select {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--axis);
+  border-radius: 8px;
+  background: var(--page);
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.hardware select {
+  padding: 0 8px;
+}
+
+.bar-button:hover:not(:disabled),
+.hardware button:hover:not(:disabled),
+.hardware select:hover:not(:disabled) {
+  border-color: var(--text-muted);
+}
+
+.bar-button:disabled,
+.hardware button:disabled,
+.hardware select:disabled {
+  border-color: var(--grid);
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+.mode-switch button:focus-visible,
+.bar-button:focus-visible,
+.stop-all:focus-visible,
+.hardware :focus-visible {
+  outline: 2px solid var(--text-secondary);
+  outline-offset: 2px;
+}
+
+.stop-all {
+  min-height: 36px;
+  margin-left: auto;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--critical);
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.stop-all:hover {
+  filter: brightness(1.08);
+}
+
+.hardware {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.hardware-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  align-items: flex-end;
+  justify-content: space-between;
+}
+
+.hardware-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.hardware-note {
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--critical);
+  border-radius: 8px;
+  color: var(--text-primary);
+}
+
+.hardware-empty h2 {
+  margin-bottom: 4px;
+}
+
+.hardware-empty .hardware-note {
+  margin-top: 12px;
+}
+
+.hardware-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-areas:
+    'device link loop'
+    'servo imu imu'
+    'gpio imu imu';
+  gap: 16px;
+  align-items: start;
+}
+
+.hardware-device {
+  grid-area: device;
+}
+
+.hardware-link {
+  grid-area: link;
+}
+
+.hardware-loop {
+  grid-area: loop;
+}
+
+.hardware-servo {
+  grid-area: servo;
+}
+
+.hardware-gpio {
+  grid-area: gpio;
+}
+
+.hardware-imu {
+  grid-area: imu;
+  align-self: stretch;
+}
+
+.hardware-card h3 {
+  margin: 0 0 12px;
+  font-size: 15px;
+}
+
+.hardware-card > .hardware-actions,
+.hardware-card > .segmented,
+.hardware-card > .pulse {
+  margin-top: 12px;
+}
+
+.hardware-card > h3 + .hardware-actions {
+  margin-top: 0;
+  margin-bottom: 12px;
+}
+
+.capabilities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 12px 0 0;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--border);
+  list-style: none;
+}
+
+.capabilities .has span {
+  color: var(--good);
+}
+
+.capabilities .lacks {
+  color: var(--text-muted);
+}
+
+.bench-state {
+  display: inline-block;
+  margin: 0 0 12px;
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--page);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.bench-state.armed {
+  border-color: var(--critical);
+  color: var(--critical);
+}
+
+.pulse {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 5.5em;
+  gap: 12px;
+  align-items: center;
+  color: var(--text-secondary);
+}
+
+.pulse input {
+  width: 100%;
+  accent-color: var(--text-primary);
+}
+
+.pulse output {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.segmented {
+  display: flex;
+  gap: 8px;
+}
+
+.hardware .segmented button[aria-pressed='true'] {
+  border-color: var(--text-primary);
+  font-weight: 600;
+}
+
+.imu-rate {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--text-secondary);
+}
+
+.imu-columns {
+  display: grid;
+  grid-template-columns: minmax(16em, 1fr) minmax(0, 2fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.imu-readout {
+  margin-top: 12px;
+  border-collapse: collapse;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.imu-readout th {
+  padding: 1px 24px 1px 0;
+  color: var(--text-secondary);
+  font-weight: 400;
+  text-align: left;
+}
+
+.imu-readout td {
+  padding: 1px 0;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.imu-readout .group-start > * {
+  padding-top: 10px;
+}
+
+.plot.hardware-plot {
+  min-height: 200px;
+}
+
+.key.series-axis-x {
+  background: var(--series-axis-x);
+}
+
+.key.series-axis-y {
+  background: var(--series-axis-y);
+}
+
+.key.series-axis-z {
+  background: var(--series-axis-z);
+}
+
+.line.series-axis-x {
+  stroke: var(--series-axis-x);
+}
+
+.line.series-axis-y {
+  stroke: var(--series-axis-y);
+}
+
+.line.series-axis-z {
+  stroke: var(--series-axis-z);
+}
+
+.dot.series-axis-x {
+  fill: var(--series-axis-x);
+}
+
+.dot.series-axis-y {
+  fill: var(--series-axis-y);
+}
+
+.dot.series-axis-z {
+  fill: var(--series-axis-z);
+}
+
+@media (max-width: 1100px) {
+  .hardware-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+      'device link'
+      'loop servo'
+      'gpio gpio'
+      'imu imu';
+  }
+}
+
+@media (max-width: 720px) {
+  .hardware-cards {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'device' 'link' 'loop' 'servo' 'gpio' 'imu';
+  }
+
+  .imu-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

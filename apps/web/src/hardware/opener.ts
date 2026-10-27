@@ -1,0 +1,28 @@
+import type { Transport } from '@dronelab/telemetry';
+
+// Where the Hardware view gets its link to a board, so that a test or the dev server can give it a
+// board of its own.
+export interface BoardOpener {
+  // Why this page cannot reach a board; undefined when it can.
+  unavailable: string | undefined;
+  // Undefined when no port was picked. Called from the click itself: the port picker needs the
+  // user's gesture.
+  open(): Promise<Transport | undefined>;
+}
+
+export const NEEDS_WEB_SERIAL =
+  'The Hardware view needs Web Serial, which this browser does not offer: open DroneLab in Chrome or Edge on a desktop, over https or on localhost.';
+
+export function webSerialOpener(nav: Navigator): BoardOpener {
+  // Web Serial is offered only in a secure context, so an insecure one lands here too.
+  if (!('serial' in nav)) return { unavailable: NEEDS_WEB_SERIAL, open: () => Promise.reject(new Error(NEEDS_WEB_SERIAL)) };
+  return { unavailable: undefined, open: () => Promise.reject(new Error('Web Serial is not wired in yet')) };
+}
+
+export function pageOpener(): BoardOpener {
+  // A FakeBoard in the page, for working on the view without a board; never in a build.
+  if (import.meta.env.DEV && new URLSearchParams(location.search).has('fake-board')) {
+    return { unavailable: undefined, open: () => import('./fakeBoard').then(({ openFakeBoard }) => openFakeBoard()) };
+  }
+  return webSerialOpener(navigator);
+}
