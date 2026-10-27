@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "flight_core/contract.h"
+
 /* The clock tree (RM0383, RCC): SYSCLK and AHB at 100 MHz, APB1 at 50 MHz, APB2 at 100 MHz. APB1's prescaler is not 1,
    so its timers run at twice APB1. */
 #define BOARD_SYSCLK_HZ 100000000u
@@ -43,6 +45,8 @@ void board_uart_init(void);
 size_t board_uart_read(uint8_t *out, size_t capacity);
 /* Queues the bytes whole for DMA, or drops them whole when they do not fit. */
 bool board_uart_send(const uint8_t *bytes, size_t length);
+/* Free bytes in the send ring, which only grow until the next send. */
+size_t board_uart_room(void);
 
 typedef struct {
     uint32_t rx_overruns;
@@ -53,16 +57,6 @@ typedef struct {
 
 BoardUartCounters board_uart_counters(void);
 
-typedef enum {
-    BOARD_RESET_OTHER,
-    BOARD_RESET_WATCHDOG,
-    BOARD_RESET_SOFTWARE,
-    /* RM0383, RCC_CSR: a power-on sets the power-on and brown-out flags together, so the two are one
-       cause. */
-    BOARD_RESET_POWER_ON_OR_BROWN_OUT,
-    BOARD_RESET_PIN,
-} BoardResetCause;
-
 typedef struct {
     uint32_t unique_id[3];
     /* DBGMCU->IDCODE: 0x431 in its low 12 bits on an F411. */
@@ -70,7 +64,7 @@ typedef struct {
     uint32_t flash_kb;
     /* Up by one on each reset while the board stays powered. */
     uint32_t boot_count;
-    BoardResetCause reset_cause;
+    ResetCause reset_cause;
     uint32_t session_id;
 } BoardIdentity;
 

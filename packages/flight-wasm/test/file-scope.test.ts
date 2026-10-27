@@ -9,6 +9,8 @@ import { librarySources } from './library-sources';
 
 const CORE = new URL('../../../firmware/flight-core/', import.meta.url);
 const library = await librarySources(CORE);
+const DIAG = new URL('../../../firmware/stm32/diag/', import.meta.url);
+const diag = await librarySources(DIAG);
 
 describe('flight-core library code', () => {
   it('is every file in include/ and src/, the generated contract and the frame codec among them', () => {
@@ -33,6 +35,16 @@ describe('flight-core library code', () => {
     } finally {
       await rm(copy, { recursive: true, force: true });
     }
+  });
+});
+
+describe('the STM32 diagnostics core', () => {
+  it('is every file in include/ and src/', () => {
+    expect(diag).toEqual(expect.arrayContaining(['include/diag/diag.h', 'include/diag/safety.h', 'src/diag.c', 'src/safety.c']));
+  });
+
+  it.each(diag)('%s holds no data outside a function frame (CLAUDE.md MUST 1)', async (path) => {
+    expect(fileScopeData(await readFile(new URL(path, DIAG), 'utf8'))).toEqual([]);
   });
 });
 

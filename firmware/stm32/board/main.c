@@ -1,13 +1,6 @@
-#include <string.h>
-
 #include "board.h"
-#include "flight_core/contract.h"
+#include "diag/diag.h"
 #include "flight_core/contract_schema.h"
-#include "flight_core/frame.h"
-
-#define CONTROL_DT_S 0.002f
-#define HEADER_INTERVAL_STEPS (10u * BOARD_LOOP_HZ)
-#define BLINK_STEPS (BOARD_LOOP_HZ / 2u)
 
 typedef struct {
     uint32_t core_id;
@@ -19,41 +12,12 @@ typedef struct {
 const volatile BoardIds board_ids = {FLIGHT_CORE_ID, FLIGHT_CORE_SOURCE_ID};
 
 static const uint8_t description[] = {CONTRACT_SCHEMA_BYTES};
-#define DESCRIPTION_CHUNKS ((sizeof description + FRAME_SCHEMA_CHUNK_MAX - 1u) / FRAME_SCHEMA_CHUNK_MAX)
 
-typedef struct {
-    LogStart start;
-    uint32_t sequence;
-    /* The header copy's next frame: 0 its LOG_START, then 1 + each description chunk's index; none
-       past the last. A copy goes one frame a step, since a whole one CRCs for longer than a step. */
-    uint32_t copy_next;
-} Stream;
-
-static uint8_t frame[FRAME_PARSER_CAPACITY];
-static uint8_t payload[FRAME_MAX_PAYLOAD];
+static DiagCore core;
 static uint8_t received[256];
+static uint8_t out[DIAG_STEP_BYTES_MAX];
 
-static void send(Stream *stream, uint32_t type, const uint8_t *bytes, size_t length) {
-    size_t n = frame_encode(frame, sizeof frame, type, stream->sequence, board_time_us(), bytes, length);
-    /* A frame dropped for want of room keeps its sequence number, so the host counts it lost. */
-    stream->sequence++;
-    if (n > 0u) (void)board_uart_send(frame, n);
-}
-
-static void send_copy_frame(Stream *stream) {
-    if (stream->copy_next == 0u) {
-        send(stream, MESSAGE_TYPE_LOG_START, (const uint8_t *)&stream->start, sizeof stream->start);
-    } else {
-        uint32_t offset = (stream->copy_next - 1u) * FRAME_SCHEMA_CHUNK_MAX;
-        uint32_t left = (uint32_t)sizeof description - offset;
-        uint32_t length = left < FRAME_SCHEMA_CHUNK_MAX ? left : FRAME_SCHEMA_CHUNK_MAX;
-        SchemaChunk chunk = {.offset = offset, .total_length = (uint32_t)sizeof description};
-        memcpy(payload, &chunk, sizeof chunk);
-        memcpy(payload + sizeof chunk, description + offset, length);
-        send(stream, MESSAGE_TYPE_SCHEMA, payload, sizeof chunk + length);
-    }
-    stream->copy_next++;
-}
+_Static_assert(BOARD_LOOP_HZ == DIAG_LOOP_HZ, "the loop runs at the rate DiagCore counts its steps in");
 
 int main(void) {
     board_servo_pin_low();
@@ -64,30 +28,47 @@ int main(void) {
     board_identity_read(&identity);
     board_uart_init();
 
-    Stream stream = {
-        .start =
+    DiagIdentity diag_identity = {
+        .description = description,
+        .description_length = (uint32_t)sizeof description,
+        .core_id = board_ids.core_id,
+        .source_id = board_ids.source_id,
+        .session_id = identity.session_id,
+        .info =
             {
-                .format_version = LOG_FORMAT_VERSION,
-                .contract_hash = CONTRACT_HASH,
-                .core_id = board_ids.core_id,
-                .source_id = board_ids.source_id,
-                .session_id = identity.session_id,
-                .platform = CORE_PLATFORM_STM32,
-                .source = LOG_SOURCE_BENCH,
-                .control_dt_s = CONTROL_DT_S,
+                .board = BOARD_NUCLEO_F411RE,
+                .mcu_id_code = identity.id_code,
+                .unique_id_0 = identity.unique_id[0],
+                .unique_id_1 = identity.unique_id[1],
+                .unique_id_2 = identity.unique_id[2],
+                .flash_size_kb = identity.flash_kb,
+                .clock_hz = BOARD_SYSCLK_HZ,
+                /* No servo, IMU or scan: PA6 stays a GPIO driven low, and nothing reads I2C1. */
+                .capabilities = DEVICE_CAPABILITY_LED | DEVICE_CAPABILITY_BUTTON,
+                .reset_cause = identity.reset_cause,
+                .boot_count = identity.boot_count,
+                .baud_rate = BOARD_BAUD,
             },
     };
+    diag_init(&core, &diag_identity);
 
     board_loop_start();
     board_watchdog_start();
-    for (uint32_t step = 0;; step++) {
-        (void)board_loop_wait();
-        /* Nothing from the host is acted on yet. */
-        while (board_uart_read(received, sizeof received) > 0u) {
-        }
-        if (step % HEADER_INTERVAL_STEPS == 0u) stream.copy_next = 0u;
-        if (stream.copy_next <= DESCRIPTION_CHUNKS) send_copy_frame(&stream);
-        board_led_set((step / BLINK_STEPS) % 2u == 0u);
+    for (;;) {
+        DiagStepIn in = {.ticks = board_loop_wait()};
+        in.start_cycles = board_cycles();
+        in.now_us = board_time_us();
+        size_t n;
+        while ((n = board_uart_read(received, sizeof received)) > 0u) diag_receive(&core, received, n, in.now_us);
+        in.button_down = board_button_down();
+        in.uart_overruns = board_uart_counters().rx_overruns;
+        in.tx_room = board_uart_room();
+
+        DiagStepOut step;
+        diag_step(&core, &in, out, sizeof out, &step);
+        if (step.length > 0u) (void)board_uart_send(out, step.length);
+        board_led_set(step.led_on);
         board_watchdog_feed();
+        diag_step_end(&core, board_cycles());
     }
 }
