@@ -21,8 +21,8 @@ target_include_directories(diag SYSTEM PRIVATE
 )
 target_compile_definitions(diag PRIVATE STM32F411xE
     FLIGHT_CORE_ID=${FLIGHT_CORE_ID}u FLIGHT_CORE_SOURCE_ID=${FLIGHT_CORE_SOURCE_ID}u)
-target_compile_options(diag PRIVATE -Wall -Wextra -Wpedantic -Werror -Wconversion -Wdouble-promotion -ffp-contract=off)
-target_link_libraries(diag PRIVATE flight_core)
+target_compile_options(diag PRIVATE ${FIRMWARE_WARNINGS} -ffp-contract=off)
+target_link_libraries(diag PRIVATE diag_core)
 target_link_options(diag PRIVATE "-T${CMAKE_CURRENT_SOURCE_DIR}/f411.ld" "-Wl,-Map=$<TARGET_FILE_DIR:diag>/diag.map")
 set_target_properties(diag PROPERTIES
     SUFFIX ".elf"
