@@ -1,14 +1,9 @@
 #include <string.h>
 
 #include "board.h"
-#include "contract_schema.h"
 #include "flight_core/contract.h"
+#include "flight_core/contract_schema.h"
 #include "flight_core/frame.h"
-
-/* The bench contract's value (docs/milestones/m6.md), until its schema generates it. */
-#ifndef LOG_SOURCE_BENCH
-#define LOG_SOURCE_BENCH 3u
-#endif
 
 #define CONTROL_DT_S 0.002f
 #define HEADER_INTERVAL_STEPS (10u * BOARD_LOOP_HZ)

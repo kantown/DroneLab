@@ -18,8 +18,6 @@ add_executable(diag startup.c clock.c timers.c uart.c system.c gpio.c main.c)
 target_include_directories(diag SYSTEM PRIVATE
     "${cmsis_core_SOURCE_DIR}/CMSIS/Core/Include"
     "${cmsis_device_f4_SOURCE_DIR}/Include"
-    # The contract description's bytes, generated beside the WASM glue.
-    "${CMAKE_SOURCE_DIR}/../flight-core/wasm"
 )
 target_compile_definitions(diag PRIVATE STM32F411xE
     FLIGHT_CORE_ID=${FLIGHT_CORE_ID}u FLIGHT_CORE_SOURCE_ID=${FLIGHT_CORE_SOURCE_ID}u)

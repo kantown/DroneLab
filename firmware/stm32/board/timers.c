@@ -63,5 +63,8 @@ uint32_t board_loop_wait(void) {
 
 void TIM5_IRQHandler(void) {
     TIM5->SR = ~TIM_SR_UIF;
+    /* The clear is a posted write across the APB1 bridge: returning before it lands leaves the
+       interrupt asserted, and the handler would run again and count one tick twice. */
+    __DSB();
     loop_ticks = loop_ticks + 1u;
 }
