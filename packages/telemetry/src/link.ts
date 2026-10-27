@@ -50,9 +50,11 @@ export class Link {
   // here it passed on before the discontinuity, and the listeners kept them: they come before its
   // time.
   private passedUntil = 0;
+  private readonly midSessionAt: number | undefined;
 
   constructor(source: ByteSource, options: LinkOptions = {}) {
     const { log } = options;
+    this.midSessionAt = log?.midSessionAt;
     const header = log?.start ?? options.header;
     this.stream = new LogStream({
       header,
@@ -81,7 +83,9 @@ export class Link {
 
   // Since the start, or the last discontinuity.
   get report(): LogReport {
-    return this.stream.report;
+    const report = this.stream.report;
+    if (this.midSessionAt !== undefined) report.midSessionAt = this.midSessionAt;
+    return report;
   }
 
   get header(): LogStart | undefined {

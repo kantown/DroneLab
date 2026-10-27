@@ -28,9 +28,27 @@ import {
   type Frame,
   type Message,
 } from '@dronelab/protocol';
+import { createRng } from '@dronelab/sim-sensors';
 import { describe, expect, it } from 'vitest';
 
-import { DeviceSession, FakeBoard, ManualClock, MockTransport, OWN_DESCRIPTION, readLog, type FakeBoardOptions } from '../src';
+import {
+  DeviceSession,
+  FakeBoard,
+  Link,
+  ManualClock,
+  MockTransport,
+  OWN_DESCRIPTION,
+  ReplayTransport,
+  SAVE_CAP_BYTES,
+  readLog,
+  type DeviceClock,
+  type FakeBoardOptions,
+  type LinkState,
+  type LogModel,
+  type LogReport,
+} from '../src';
+import { SessionBytes } from '../src/device/saved';
+import { concat } from './logs';
 
 interface Sent {
   atMs: number;
@@ -108,6 +126,20 @@ function restartedBench() {
   return session.sessions();
 }
 
+function readClean(bytes: Uint8Array): { model: LogModel; report: LogReport } {
+  const result = readLog(bytes);
+  if (!result.ok) throw new Error(result.reason);
+  return result;
+}
+
+// The session joined mid-stream, read and played back through a Link given its model.
+function joinedPlayback() {
+  const [joined] = restartedBench();
+  const { model, report } = readClean(joined!.bytes);
+  const replay = new ReplayTransport(model.chunks());
+  return { report, replay, link: new Link(replay, { log: model }) };
+}
+
 describe('DeviceSession against FakeBoard', () => {
   it('sends HEADER_REQUEST on start, then a heartbeat every 200 ms with its contract hash', () => {
     const { clock, session, sent } = bench();
@@ -141,6 +173,8 @@ describe('DeviceSession against FakeBoard', () => {
 
   it('reads the link lost after 1 s without a frame, and live again on the next', () => {
     const { clock, board, session } = bench();
+    const told: LinkState[] = [];
+    session.subscribe(() => told.push(session.linkState));
     session.start();
     clock.advance(500);
     expect(session.linkState).toBe('live');
@@ -149,9 +183,13 @@ describe('DeviceSession against FakeBoard', () => {
     expect(session.linkState).toBe('live');
     clock.advance(1);
     expect(session.linkState).toBe('lost');
+    // No bytes come to tell it, so the next heartbeat does.
+    clock.advance(200);
+    expect(told.at(-1)).toBe('lost');
     board.silence(false);
     clock.advance(100);
     expect(session.linkState).toBe('live');
+    expect(told.at(-1)).toBe('live');
   });
 
   it('shows a board restart as a restart, with its reset cause, and disarmed', () => {
@@ -159,13 +197,24 @@ describe('DeviceSession against FakeBoard', () => {
     session.start();
     clock.advance(10);
     session.arm();
+    session.imuRate(100);
+    session.scan();
     clock.advance(290);
     expect(session.armed).toBe(true);
+    expect(session.scanResult).toBeDefined();
+    expect(session.imu()).not.toHaveLength(0);
+    const bootCounts: (number | undefined)[] = [];
+    session.subscribe(() => bootCounts.push(session.info?.bootCount));
     board.restart(RESET_CAUSE_WATCHDOG);
     expect(session.restarts).toEqual([{ sessionId: session.header!.sessionId, atMs: 300, resetCause: RESET_CAUSE_WATCHDOG }]);
     expect(session.armed).toBe(false);
+    // The new boot's LOG_START comes before its DEVICE_INFO, and clears the old boot's.
+    expect(bootCounts[0]).toBeUndefined();
+    expect(session.info?.bootCount).toBe(2);
     clock.advance(100);
     expect(session.status).toMatchObject({ state: BENCH_STATE_DISARMED, disarmReason: DISARM_REASON_WATCHDOG_RESET });
+    expect(session.scanResult).toBeUndefined();
+    expect(session.imu()).toEqual([]);
   });
 
   it('turns read-only on a board of another contract, and still sends disarm', () => {
@@ -216,6 +265,39 @@ describe('DeviceSession against FakeBoard', () => {
     ]);
   });
 
+  it('stops on close: the transport closes, the heartbeat stops, and no command is sent', () => {
+    const clock = new ManualClock();
+    const [host, device] = MockTransport.pair();
+    new FakeBoard(device, { clock });
+    let ended = false;
+    device.listen({
+      onEnd: () => {
+        ended = true;
+      },
+    });
+    let timers = 0;
+    const counted: DeviceClock = {
+      now: () => clock.now(),
+      every: (periodMs, run) => {
+        timers++;
+        const stop = clock.every(periodMs, run);
+        return () => {
+          timers--;
+          stop();
+        };
+      },
+    };
+    const session = new DeviceSession(host, { clock: counted });
+    session.start();
+    clock.advance(10);
+    expect(timers).toBe(1);
+    session.close();
+    expect(ended).toBe(true);
+    expect(timers).toBe(0);
+    expect(session.linkState).toBe('closed');
+    expect([session.arm(), session.disarm(), session.servo(1_500), session.led(LED_MODE_ON), session.imuRate(100), session.scan()]).toEqual([false, false, false, false, false, false]);
+  });
+
   it('saves the session joined mid-stream and the one after a restart, each a log that reads clean', () => {
     const [joined, rebooted] = restartedBench();
     expect(joined!.sessionId).not.toBe(rebooted!.sessionId);
@@ -240,5 +322,49 @@ describe('DeviceSession against FakeBoard', () => {
     if (!result.ok) throw new Error(result.reason);
     expect(result.report).toMatchObject({ gaps: [{ sequence: 1, lost: 1 }], lostFrames: 1 });
     expect(result.report.midSessionAt).toBeUndefined();
+  });
+});
+
+describe('a saved bench session', () => {
+  it('plays back through a Link given its model as readLog reads it, from its first frame', () => {
+    const { report, replay, link } = joinedPlayback();
+    replay.seek(replay.endUs);
+    expect(link.report).toEqual(report);
+  });
+
+  it('plays on without a gap after a seek back to its start', () => {
+    const { replay, link } = joinedPlayback();
+    replay.seek(replay.endUs);
+    replay.seek(0);
+    replay.seek(replay.endUs);
+    expect(link.report).toMatchObject({ gaps: [], lostFrames: 0 });
+  });
+
+  it('comes out the same however the reads cut the stream', () => {
+    // From 1 s into the board's run, past its header copy at 10 s and a restart at 11 s.
+    const clock = new ManualClock();
+    const [host, device] = MockTransport.pair();
+    const board = new FakeBoard(device, { clock });
+    clock.advance(1_000);
+    const sends: Uint8Array[] = [];
+    host.listen({ onBytes: (bytes) => sends.push(bytes.slice()) });
+    clock.advance(10_000);
+    board.restart(RESET_CAUSE_PIN);
+    clock.advance(1_000);
+
+    const aligned = new SessionBytes(SAVE_CAP_BYTES);
+    for (const bytes of sends) aligned.push(bytes);
+    const stream = concat(...sends);
+    const rng = createRng(5);
+    const cut = new SessionBytes(SAVE_CAP_BYTES);
+    for (let at = 0; at < stream.length; ) {
+      const end = Math.min(stream.length, at + 1 + (rng.uint32() % 300));
+      cut.push(stream.subarray(at, end));
+      at = end;
+    }
+    const [joined, rebooted] = aligned.sessions();
+    expect(cut.sessions()).toEqual([joined, rebooted]);
+    expect(readClean(joined!.bytes).report).toEqual(clean(firstFrame(joined!.bytes).sequence));
+    expect(readClean(rebooted!.bytes).report).toEqual(clean());
   });
 });
