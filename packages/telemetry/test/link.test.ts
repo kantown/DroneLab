@@ -1,18 +1,32 @@
 import {
+  ARM_MODE_BENCH,
   FRAME_CRC_SIZE,
   FRAME_HEADER_SIZE,
   MESSAGES,
   MESSAGE_TYPE_ARM,
+  MESSAGE_TYPE_DEVICE_INFO,
+  MESSAGE_TYPE_DIAG_STATUS,
   MESSAGE_TYPE_DISARM,
+  MESSAGE_TYPE_ERROR,
   MESSAGE_TYPE_FLIGHT_OUTPUT,
+  MESSAGE_TYPE_HEADER_REQUEST,
+  MESSAGE_TYPE_HEARTBEAT,
+  MESSAGE_TYPE_I2C_SCAN,
+  MESSAGE_TYPE_I2C_SCAN_RESULT,
+  MESSAGE_TYPE_IMU_SAMPLE,
+  MESSAGE_TYPE_IMU_STREAM,
+  MESSAGE_TYPE_LED_SET,
+  MESSAGE_TYPE_LOG,
   MESSAGE_TYPE_LOG_START,
   MESSAGE_TYPE_MARKER,
   MESSAGE_TYPE_RESET,
   MESSAGE_TYPE_SENSOR_FRAME,
+  MESSAGE_TYPE_SERVO_SET,
   MESSAGE_TYPE_SIM_TRUTH,
   encodeFrame,
   encodeMessage,
   type Marker,
+  type Message,
 } from '@dronelab/protocol';
 import { createRng } from '@dronelab/sim-sensors';
 import { describe, expect, it } from 'vitest';
@@ -150,21 +164,46 @@ describe('Link over readLog chunks', () => {
     expect(link.report).toEqual(read(a).report);
   });
 
-  it('delivers ARM and DISARM to the TelemetryModel as markers, and no other reserved type', () => {
-    const bytes = simLog({ ticks: 3 });
-    const n = framesOf(bytes).length;
-    const reserved = MESSAGES.filter((row) => row.reserved).map((row) => row.type);
-    expect(reserved.length).toBeGreaterThan(2);
-    const timeUs = (type: number) => 6000 + 1000 * reserved.indexOf(type);
-    const { model, report } = read(concat(bytes, ...reserved.map((type, i) => rawFrame(type, n + i, timeUs(type), new Uint8Array()))));
-    expect(Object.values(report.reserved)).toEqual(reserved.map(() => 1));
+  it('delivers ARM and DISARM to the TelemetryModel as markers, and no reserved type', () => {
+    const bytes = writeLog([...simMessages({ ticks: 3 }), { message: { type: MESSAGE_TYPE_ARM, payload: { mode: ARM_MODE_BENCH } }, timeUs: 6000 }, { message: { type: MESSAGE_TYPE_DISARM }, timeUs: 7000 }]);
+    const { model, report } = read(concat(bytes, rawFrame(MESSAGE_TYPE_LOG, framesOf(bytes).length, 8000, new Uint8Array())));
+    expect(report.reserved).toEqual({ MESSAGE_TYPE_LOG: 1 });
     const { link, telemetry } = playThrough(model.chunks(), { log: model });
     expect(link.report.reserved).toEqual(report.reserved);
     expect(telemetry.markers).toEqual([
-      { timeUs: timeUs(MESSAGE_TYPE_ARM), kind: 'arm' },
-      { timeUs: timeUs(MESSAGE_TYPE_DISARM), kind: 'disarm' },
+      { timeUs: 6000, kind: 'arm' },
+      { timeUs: 7000, kind: 'disarm' },
     ]);
     expect(model.markers).toEqual(telemetry.markers);
+  });
+
+  it('decodes the bench messages', () => {
+    const types: number[] = [
+      MESSAGE_TYPE_HEARTBEAT,
+      MESSAGE_TYPE_ARM,
+      MESSAGE_TYPE_DISARM,
+      MESSAGE_TYPE_ERROR,
+      MESSAGE_TYPE_HEADER_REQUEST,
+      MESSAGE_TYPE_DEVICE_INFO,
+      MESSAGE_TYPE_DIAG_STATUS,
+      MESSAGE_TYPE_IMU_SAMPLE,
+      MESSAGE_TYPE_IMU_STREAM,
+      MESSAGE_TYPE_I2C_SCAN,
+      MESSAGE_TYPE_I2C_SCAN_RESULT,
+      MESSAGE_TYPE_SERVO_SET,
+      MESSAGE_TYPE_LED_SET,
+    ];
+    const sent = types.map((type, i): Message => {
+      const { payload } = MESSAGES.find((row) => row.type === type)!;
+      return (payload === null ? { type } : { type, payload: sample(payload, i + 1) }) as Message;
+    });
+    const { model, report } = read(writeLog(sent.map((message, i) => ({ message, timeUs: 1000 * i }))));
+    expect(report).toMatchObject({ wrongLength: 0, unknownType: 0, reserved: {} });
+    const decoded: Message[] = [];
+    const { replay, link } = player(model.chunks(), { log: model });
+    link.listen({ onMessage: (message) => void (types.includes(message.type) && decoded.push(message as Message)) });
+    replay.seek(replay.endUs);
+    expect(decoded).toEqual(sent);
   });
 });
 

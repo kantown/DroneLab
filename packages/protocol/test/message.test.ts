@@ -9,12 +9,8 @@ import {
   FRAME_MAX_PAYLOAD,
   FRAME_SCHEMA_CHUNK_MAX,
   FrameParser,
-  MESSAGE_TYPE_ARM,
   MESSAGE_TYPE_CONTROL_TARGET,
-  MESSAGE_TYPE_DISARM,
-  MESSAGE_TYPE_ERROR,
   MESSAGE_TYPE_FLIGHT_OUTPUT,
-  MESSAGE_TYPE_HEARTBEAT,
   MESSAGE_TYPE_LOG,
   MESSAGE_TYPE_MARKER,
   MESSAGE_TYPE_MISSION_LOAD,
@@ -33,7 +29,7 @@ import {
 import { crc32 } from '../src/frame';
 import { sample, sampleMessages, tickMessages } from './messages';
 
-const RESERVED = [MESSAGE_TYPE_HEARTBEAT, MESSAGE_TYPE_ARM, MESSAGE_TYPE_DISARM, MESSAGE_TYPE_PARAMETER_GET, MESSAGE_TYPE_PARAMETER_SET, MESSAGE_TYPE_LOG, MESSAGE_TYPE_ERROR];
+const RESERVED = [MESSAGE_TYPE_PARAMETER_GET, MESSAGE_TYPE_PARAMETER_SET, MESSAGE_TYPE_LOG];
 const UNKNOWN = [0, 12, 15, 22, 0xee, 255];
 const waypoints = (count: number) => Array.from({ length: count }, (_, i) => sample('Waypoint', i).value as unknown as Waypoint);
 const mission = (count: number): Message => ({ type: MESSAGE_TYPE_MISSION_LOAD, payload: { current: 1 }, items: waypoints(count) });

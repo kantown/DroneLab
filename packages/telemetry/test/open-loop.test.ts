@@ -460,27 +460,27 @@ describe('replayOpenLoop', () => {
   describe('under another contract', () => {
     const logOf = (contract: Contract, run: readonly Timed[]) => read(foreignLog(contract, run, { start: coreStart() }));
     const range = (from: number, count: number) => Array.from({ length: count }, (_, i) => from + i);
-    // HEARTBEAT, reserved here, with a payload whose struct takes the description a chunk past this one.
-    const heartbeat = changed((d) => {
-      d.structs.Heartbeat = laidOut(d, range(0, 16).map((i) => [`uptime_counter_${i}`, 'u32'] as const));
-      d.messages.MESSAGE_TYPE_HEARTBEAT = { id: d.messages.MESSAGE_TYPE_HEARTBEAT!.id, payload: 'Heartbeat', size: d.structs.Heartbeat.size };
+    // LOG, reserved here, with a payload whose struct takes the description a chunk past this one.
+    const logged = changed((d) => {
+      d.structs.LogLine = laidOut(d, range(0, 24).map((i) => [`uptime_counter_${i}`, 'u32'] as const));
+      d.messages.MESSAGE_TYPE_LOG = { id: d.messages.MESSAGE_TYPE_LOG!.id, payload: 'LogLine', size: d.structs.LogLine.size };
     });
     const chunks = (text: string) => Math.ceil(new TextEncoder().encode(text).length / FRAME_SCHEMA_CHUNK_MAX);
 
     it('replays one that differs only in a reserved message as an exact match, under this contract', async () => {
-      const model = logOf(heartbeat, base);
+      const model = logOf(logged, base);
       expect(model.contract.own).toBe(false);
-      expect(chunks(heartbeat.text)).toBe(chunks(CONTRACT_SCHEMA) + 1);
+      expect(chunks(logged.text)).toBe(chunks(CONTRACT_SCHEMA) + 1);
       const result = await replay(model);
       expect(result.verdict).toEqual({ kind: 'match', ticks: TICKS });
       expect(result.log!.start).toMatchObject({ contractHash: CONTRACT_HASH, formatVersion: LOG_FORMAT_VERSION });
     });
 
     describe('with header copies a chunk longer than this contract writes', () => {
-      const bytes = foreignLog(heartbeat, long, { start: coreStart() });
+      const bytes = foreignLog(logged, long, { start: coreStart() });
       const frames = framesOf(bytes);
       const mid = frames.findIndex((frame, i) => i > 0 && frame.type === MESSAGE_TYPE_LOG_START);
-      const copy = 1 + chunks(heartbeat.text);
+      const copy = 1 + chunks(logged.text);
 
       it.each([
         ["a mid-log copy's last chunk", () => [mid + copy - 1]],
@@ -678,10 +678,10 @@ describe('replayLayoutDifference', () => {
   });
 
   it.each([
-    ['a reserved message', (d: ContractDescription) => void (d.messages.MESSAGE_TYPE_HEARTBEAT = { id: 1, payload: 'Vec3', size: 12 })],
+    ['a reserved message', (d: ContractDescription) => void (d.messages.MESSAGE_TYPE_LOG = { id: d.messages.MESSAGE_TYPE_LOG!.id, payload: 'Vec3', size: 12 })],
     ['a message replay does not read', (d: ContractDescription) => void (d.messages.MESSAGE_TYPE_SIM_TRUTH!.size = 80)],
     ['a struct replay does not read', field('SimTruth', 'flags')],
-    ["the replayed messages' ids", (d: ContractDescription) => void (d.messages.MESSAGE_TYPE_SENSOR_FRAME!.id = 40)],
+    ["the replayed messages' ids", (d: ContractDescription) => void (d.messages.MESSAGE_TYPE_SENSOR_FRAME!.id = 41)],
     ['an enum replay does not read', (d: ContractDescription) => void (d.enums.MarkerKind!.MARKER_KIND_KICK = 9)],
   ])('passes a description that differs only in %s', (_, change) => {
     expect(differing(change)).toBeUndefined();

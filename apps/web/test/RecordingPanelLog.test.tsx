@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { MESSAGE_TYPE_ARM, MESSAGE_TYPE_DISARM } from '@dronelab/flight-wasm';
+import { MESSAGE_TYPE_LOG, MESSAGE_TYPE_PARAMETER_GET } from '@dronelab/flight-wasm';
 import { quadRollRecovery } from '@dronelab/scenarios';
 import { emptyReport, readLog, type LogReport } from '@dronelab/telemetry';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -113,11 +113,11 @@ it('loads a log whose first LOG_START is damaged, from a header copy, and report
 });
 
 it('lists the reserved frames a log holds', async () => {
-  const withArm: LogEntry[] = [...entries.slice(0, 10), { raw: MESSAGE_TYPE_ARM, timeUs: 6000 }, ...entries.slice(10, 50), { raw: MESSAGE_TYPE_DISARM, timeUs: entries[49]!.timeUs }, ...entries.slice(50)];
+  const withReserved: LogEntry[] = [...entries.slice(0, 10), { raw: MESSAGE_TYPE_LOG, timeUs: 6000 }, ...entries.slice(10, 50), { raw: MESSAGE_TYPE_PARAMETER_GET, timeUs: entries[49]!.timeUs }, ...entries.slice(50)];
   renderPanel();
-  pick(logFile(writeLog(withArm)));
+  pick(logFile(writeLog(withReserved)));
   await vi.waitFor(() => expect(status().textContent).toMatch(/^Playing the log/));
-  expect(screen.getByRole('listitem').textContent).toBe('reserved frames, counted and not decoded: ARM 1, DISARM 1');
+  expect(screen.getByRole('listitem').textContent).toBe('reserved frames, counted and not decoded: LOG 1, PARAMETER_GET 1');
 });
 
 it('closes a log with Close replay, and keeps the live run from export while it plays', async () => {

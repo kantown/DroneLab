@@ -583,8 +583,7 @@ static void test_the_message_check_follows_the_generated_table(void) {
     TEST_ASSERT_EQUAL(FRAME_MESSAGE_OK, frame_check_message(MESSAGE_TYPE_SCHEMA, sizeof(SchemaChunk) + FRAME_SCHEMA_CHUNK_MAX));
     TEST_ASSERT_EQUAL(FRAME_MESSAGE_WRONG_LENGTH, frame_check_message(MESSAGE_TYPE_SCHEMA, sizeof(SchemaChunk) + FRAME_SCHEMA_CHUNK_MAX + 1));
 
-    const uint32_t reserved[] = {MESSAGE_TYPE_HEARTBEAT, MESSAGE_TYPE_ARM,           MESSAGE_TYPE_DISARM, MESSAGE_TYPE_PARAMETER_GET,
-                                 MESSAGE_TYPE_PARAMETER_SET, MESSAGE_TYPE_LOG, MESSAGE_TYPE_ERROR};
+    const uint32_t reserved[] = {MESSAGE_TYPE_PARAMETER_GET, MESSAGE_TYPE_PARAMETER_SET, MESSAGE_TYPE_LOG};
     for (size_t i = 0; i < sizeof reserved / sizeof reserved[0]; i++) {
         TEST_ASSERT_EQUAL(FRAME_MESSAGE_RESERVED, frame_check_message(reserved[i], 0));
         TEST_ASSERT_EQUAL(FRAME_MESSAGE_RESERVED, frame_check_message(reserved[i], 3));
@@ -610,7 +609,7 @@ static void test_frame_encode_writes_nothing_for_a_frame_it_refuses(void) {
         {"a buffer one byte short", truth - 1, MESSAGE_TYPE_SIM_TRUTH, payload, sizeof(SimTruth)},
         {"an oversize payload", sizeof out, MESSAGE_TYPE_SCHEMA, payload, FRAME_MAX_PAYLOAD + 1},
         {"a wrong length", sizeof out, MESSAGE_TYPE_SENSOR_FRAME, payload, sizeof(TickInput) - 1},
-        {"a reserved type", sizeof out, MESSAGE_TYPE_ARM, payload, 0},
+        {"a reserved type", sizeof out, MESSAGE_TYPE_LOG, payload, 0},
         {"an unknown type", sizeof out, 0x0C, payload, 0},
         {"type 0", sizeof out, 0, payload, 0},
         {"a type over a byte", sizeof out, 0x100 | MESSAGE_TYPE_RESET, payload, 0},
