@@ -3,17 +3,20 @@ import { describe, expect, it } from 'vitest';
 
 import { smoke } from '../src/smoke';
 
-async function run(board: Omit<FakeBoardOptions, 'clock'> = {}) {
+// The board has run `bootLeadMs` when the host connects, which sets its status phase against the
+// host's heartbeat.
+async function run(board: Omit<FakeBoardOptions, 'clock'> = {}, bootLeadMs = 0) {
   const clock = new ManualClock();
   const [host, device] = MockTransport.pair();
   new FakeBoard(device, { clock, ...board });
+  clock.advance(bootLeadMs);
   const checks = await smoke(host, { clock, wait: async (ms) => clock.advance(ms), servo: true });
   return { checks, failed: checks.filter(({ ok }) => !ok) };
 }
 
 describe('smoke', () => {
-  it('passes against a FakeBoard', async () => {
-    const { checks, failed } = await run();
+  it.each([0, 98, 198, 1098])('passes against a FakeBoard that has run %i ms', async (bootLeadMs) => {
+    const { checks, failed } = await run({}, bootLeadMs);
     expect(failed).toEqual([]);
     expect(checks.map(({ name }) => name)).toEqual([
       'identity',

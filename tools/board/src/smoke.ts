@@ -1,4 +1,5 @@
 import {
+  BENCH_STATE_BENCH,
   BENCH_STATE_DISARMED,
   CONTRACT_HASH,
   CORE_PLATFORM_STM32,
@@ -26,7 +27,9 @@ const IMU_RATE_HZ = 500;
 const WINDOW_MS = 10_000;
 const ANSWER_MS = 3000;
 const POLL_MS = 20;
-const DISARM_LIMIT_MS = 600;
+// On the host's clock (m6.md, Safety): the 500 ms timeout, up to one status period, a step and the
+// link's latency.
+const DISARM_LIMIT_MS = 650;
 // Longer than the limit, so a late disarm is measured rather than missed.
 const DISARM_WAIT_MS = 1500;
 const ACCEL_TOLERANCE_G = 0.15;
@@ -117,12 +120,15 @@ export async function smoke(transport: Transport, options: SmokeOptions): Promis
   // Every field is there under this host's contract, the one the checks after identity run under.
   const status = () => session.status as DiagStatus | undefined;
   let statuses: DiagStatus[] = [];
+  let armedAtMs: number | undefined;
   let disarmedAtMs: number | undefined;
   session.subscribe(() => {
     const now = status();
     if (now === undefined || now === statuses.at(-1)) return;
     statuses.push(now);
-    if (muted && disarmedAtMs === undefined && now.state === BENCH_STATE_DISARMED) disarmedAtMs = clock.now();
+    if (disarmedAtMs !== undefined) return;
+    if (now.state === BENCH_STATE_BENCH) armedAtMs = clock.now();
+    else if (muted && now.state === BENCH_STATE_DISARMED) disarmedAtMs = clock.now();
   });
 
   try {
@@ -245,12 +251,15 @@ export async function smoke(transport: Transport, options: SmokeOptions): Promis
         `still armed ${DISARM_WAIT_MS} ms after the heartbeat stopped` + (obeys ? '; DISARM disarmed it' : ', and after DISARM too: power the board off'),
       );
     } else {
+      // The board disarmed between its last armed status and its first disarmed one.
       const afterMs = disarmedAtMs - stoppedMs;
+      const armedMs = armedAtMs === undefined ? 'none' : `${(armedAtMs - stoppedMs).toFixed(0)} ms`;
       const reason = status()!.disarmReason;
       check(
         'disarm on heartbeat loss',
         afterMs <= DISARM_LIMIT_MS && reason === DISARM_REASON_HEARTBEAT_LOST,
-        `disarmed ${afterMs.toFixed(0)} ms after the last heartbeat (${DISARM_LIMIT_MS} ms or less)` + (reason === DISARM_REASON_HEARTBEAT_LOST ? '' : `, but for reason ${reason}`),
+        `seen ${afterMs.toFixed(0)} ms after the last heartbeat (${DISARM_LIMIT_MS} ms or less), the last armed status at ${armedMs}` +
+          (reason === DISARM_REASON_HEARTBEAT_LOST ? '' : `, but for reason ${reason}`),
       );
     }
     return checks;
