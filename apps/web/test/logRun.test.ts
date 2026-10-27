@@ -1,4 +1,5 @@
 import {
+  ARM_MODE_BENCH,
   MARKER_KIND_BARO,
   MARKER_KIND_GPS,
   MARKER_KIND_IMU,
@@ -43,9 +44,9 @@ function entries({ truth = true } = {}): LogEntry[] {
   const inserts: [number, LogEntry[]][] = [
     [0, [missionLoad(0, [waypoint(1), waypoint(2)], 0)]],
     [20, [marker(20, MARKER_KIND_RELEASE)]],
-    [30, [marker(30, MARKER_KIND_KICK, 0.5), { raw: MESSAGE_TYPE_ARM, timeUs: START_US + 30 * 2000 }]],
+    [30, [marker(30, MARKER_KIND_KICK, 0.5), { message: { type: MESSAGE_TYPE_ARM, payload: { mode: ARM_MODE_BENCH } }, timeUs: START_US + 30 * 2000 }]],
     [50, [missionLoad(50, [waypoint(3)], 0), marker(50, MARKER_KIND_IMU), marker(50, MARKER_KIND_GPS)]],
-    [70, [marker(70, MARKER_KIND_BARO), marker(70, MARKER_KIND_MAG), { raw: MESSAGE_TYPE_DISARM, timeUs: START_US + 70 * 2000 }]],
+    [70, [marker(70, MARKER_KIND_BARO), marker(70, MARKER_KIND_MAG), { message: { type: MESSAGE_TYPE_DISARM }, timeUs: START_US + 70 * 2000 }]],
   ];
   for (const [tick, list] of inserts.reverse()) ticks.splice(at(tick), 0, ...list);
   return ticks;

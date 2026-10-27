@@ -332,7 +332,75 @@
     offsetof(Marker, kind), \
     offsetof(Marker, delta_body_rate_rad_s.x), \
     offsetof(Marker, delta_body_rate_rad_s.y), \
-    offsetof(Marker, delta_body_rate_rad_s.z)
+    offsetof(Marker, delta_body_rate_rad_s.z), \
+    sizeof(Heartbeat), \
+    offsetof(Heartbeat, contract_hash), \
+    sizeof(Arm), \
+    offsetof(Arm, mode), \
+    sizeof(ErrorReport), \
+    offsetof(ErrorReport, code), \
+    offsetof(ErrorReport, sequence), \
+    offsetof(ErrorReport, detail), \
+    sizeof(DeviceInfo), \
+    offsetof(DeviceInfo, board), \
+    offsetof(DeviceInfo, mcu_id_code), \
+    offsetof(DeviceInfo, unique_id_0), \
+    offsetof(DeviceInfo, unique_id_1), \
+    offsetof(DeviceInfo, unique_id_2), \
+    offsetof(DeviceInfo, flash_size_kb), \
+    offsetof(DeviceInfo, clock_hz), \
+    offsetof(DeviceInfo, firmware_id), \
+    offsetof(DeviceInfo, capabilities), \
+    offsetof(DeviceInfo, loop_rate_hz), \
+    offsetof(DeviceInfo, reset_cause), \
+    offsetof(DeviceInfo, boot_count), \
+    offsetof(DeviceInfo, servo_min_us), \
+    offsetof(DeviceInfo, servo_max_us), \
+    offsetof(DeviceInfo, baud_rate), \
+    sizeof(DiagStatus), \
+    offsetof(DiagStatus, state), \
+    offsetof(DiagStatus, disarm_reason), \
+    offsetof(DiagStatus, flags), \
+    offsetof(DiagStatus, uptime_ms), \
+    offsetof(DiagStatus, loop_steps), \
+    offsetof(DiagStatus, period_min_ns), \
+    offsetof(DiagStatus, period_max_ns), \
+    offsetof(DiagStatus, period_mean_ns), \
+    offsetof(DiagStatus, busy_max_ns), \
+    offsetof(DiagStatus, overruns), \
+    offsetof(DiagStatus, frames_received), \
+    offsetof(DiagStatus, bad_crc), \
+    offsetof(DiagStatus, skipped_bytes), \
+    offsetof(DiagStatus, uart_overruns), \
+    offsetof(DiagStatus, sequence_gaps), \
+    offsetof(DiagStatus, frames_dropped), \
+    offsetof(DiagStatus, button_presses), \
+    offsetof(DiagStatus, servo_pulse_us), \
+    offsetof(DiagStatus, i2c_errors), \
+    offsetof(DiagStatus, imu_rate_hz), \
+    sizeof(ImuSample), \
+    offsetof(ImuSample, step), \
+    offsetof(ImuSample, gyro_rad_s.x), \
+    offsetof(ImuSample, gyro_rad_s.y), \
+    offsetof(ImuSample, gyro_rad_s.z), \
+    offsetof(ImuSample, accel_m_s2.x), \
+    offsetof(ImuSample, accel_m_s2.y), \
+    offsetof(ImuSample, accel_m_s2.z), \
+    offsetof(ImuSample, temperature_c), \
+    offsetof(ImuSample, flags), \
+    sizeof(ImuStream), \
+    offsetof(ImuStream, rate_hz), \
+    sizeof(I2cScanResult), \
+    offsetof(I2cScanResult, answered_0), \
+    offsetof(I2cScanResult, answered_1), \
+    offsetof(I2cScanResult, answered_2), \
+    offsetof(I2cScanResult, answered_3), \
+    offsetof(I2cScanResult, who_am_i), \
+    sizeof(ServoSet), \
+    offsetof(ServoSet, channel), \
+    offsetof(ServoSet, pulse_us), \
+    sizeof(LedSet), \
+    offsetof(LedSet, mode)
 
 /* every flag, then every enum value, then every constant, in schema order:
    the order of valuesTable() in packages/protocol/src/contract.ts. */
@@ -348,6 +416,18 @@
     LOG_FLAG_ORIGIN, \
     LOG_FLAG_ZERO_SIGNS_LOST, \
     SIM_TRUTH_FLAG_HELD, \
+    DIAG_FLAG_HEARTBEAT_FRESH, \
+    DIAG_FLAG_CONTRACT_MATCH, \
+    DIAG_FLAG_IMU_ANSWERING, \
+    DIAG_FLAG_BUTTON_DOWN, \
+    DIAG_FLAG_LED_ON, \
+    IMU_SAMPLE_FLAG_SATURATED, \
+    IMU_SAMPLE_FLAG_READ_FAILED, \
+    DEVICE_CAPABILITY_LED, \
+    DEVICE_CAPABILITY_BUTTON, \
+    DEVICE_CAPABILITY_SERVO, \
+    DEVICE_CAPABILITY_IMU, \
+    DEVICE_CAPABILITY_I2C_SCAN, \
     FLIGHT_MODE_ANGLE, \
     FLIGHT_MODE_ALTITUDE, \
     FLIGHT_MODE_POSITION, \
@@ -369,6 +449,15 @@
     MESSAGE_TYPE_PARAMETER_SET, \
     MESSAGE_TYPE_LOG, \
     MESSAGE_TYPE_ERROR, \
+    MESSAGE_TYPE_HEADER_REQUEST, \
+    MESSAGE_TYPE_DEVICE_INFO, \
+    MESSAGE_TYPE_DIAG_STATUS, \
+    MESSAGE_TYPE_IMU_SAMPLE, \
+    MESSAGE_TYPE_IMU_STREAM, \
+    MESSAGE_TYPE_I2C_SCAN, \
+    MESSAGE_TYPE_I2C_SCAN_RESULT, \
+    MESSAGE_TYPE_SERVO_SET, \
+    MESSAGE_TYPE_LED_SET, \
     CORE_PLATFORM_UNKNOWN, \
     CORE_PLATFORM_NATIVE, \
     CORE_PLATFORM_WASM, \
@@ -376,12 +465,36 @@
     LOG_SOURCE_SIM, \
     LOG_SOURCE_HIL, \
     LOG_SOURCE_FLIGHT, \
+    LOG_SOURCE_BENCH, \
     MARKER_KIND_RELEASE, \
     MARKER_KIND_KICK, \
     MARKER_KIND_IMU, \
     MARKER_KIND_GPS, \
     MARKER_KIND_BARO, \
     MARKER_KIND_MAG, \
+    ARM_MODE_BENCH, \
+    ERROR_UNKNOWN_TYPE, \
+    ERROR_WRONG_LENGTH, \
+    ERROR_CONTRACT, \
+    ERROR_NOT_ARMED, \
+    ERROR_OUT_OF_RANGE, \
+    ERROR_NO_HEARTBEAT, \
+    BOARD_NUCLEO_F411RE, \
+    RESET_CAUSE_UNKNOWN, \
+    RESET_CAUSE_WATCHDOG, \
+    RESET_CAUSE_SOFTWARE, \
+    RESET_CAUSE_POWER, \
+    RESET_CAUSE_PIN, \
+    BENCH_STATE_DISARMED, \
+    BENCH_STATE_BENCH, \
+    DISARM_REASON_BOOT, \
+    DISARM_REASON_HOST, \
+    DISARM_REASON_HEARTBEAT_LOST, \
+    DISARM_REASON_BUTTON, \
+    DISARM_REASON_WATCHDOG_RESET, \
+    LED_MODE_OFF, \
+    LED_MODE_ON, \
+    LED_MODE_BLINK, \
     FLIGHT_MISSION_CAPACITY, \
     FRAME_SYNC_FIRST, \
     FRAME_SYNC_SECOND, \

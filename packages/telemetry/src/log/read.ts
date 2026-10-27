@@ -150,7 +150,8 @@ class Builder {
     frames.tick.push(f.tick ?? NONE);
     frames.ownType.push(f.ownType ?? NONE);
     const timeUs = f.timeUs ?? NONE;
-    if (f.status === 'reserved' && (f.ownType === MESSAGE_TYPE_ARM || f.ownType === MESSAGE_TYPE_DISARM)) this.markers.push({ timeUs, kind: f.ownType === MESSAGE_TYPE_ARM ? 'arm' : 'disarm' });
+    // An M5-contract log reserved ARM and DISARM; they are markers whether it decodes them or not.
+    if ((f.status === 'accepted' || f.status === 'reserved') && (f.ownType === MESSAGE_TYPE_ARM || f.ownType === MESSAGE_TYPE_DISARM)) this.markers.push({ timeUs, kind: f.ownType === MESSAGE_TYPE_ARM ? 'arm' : 'disarm' });
     if (f.status !== 'accepted') return;
     switch (f.ownType) {
       case MESSAGE_TYPE_SENSOR_FRAME:

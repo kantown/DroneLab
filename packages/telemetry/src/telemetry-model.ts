@@ -25,9 +25,8 @@ export class TelemetryModel {
   constructor(private readonly link: Link) {
     this.stop = link.listen({
       onMessage: (message, frame) => this.message(message, frame),
-      onReserved: (type, _name, frame) => {
-        if (type === MESSAGE_TYPE_ARM || type === MESSAGE_TYPE_DISARM) this.markerList.push({ timeUs: frame.timeUs, kind: type === MESSAGE_TYPE_ARM ? 'arm' : 'disarm' });
-      },
+      // An M5-contract log reserved ARM and DISARM.
+      onReserved: (type, _name, frame) => this.arming(type, frame.timeUs),
       onDiscontinuity: (timeUs) => this.truncate(timeUs),
       onRestart: () => this.truncate(-Infinity),
     });
@@ -60,6 +59,9 @@ export class TelemetryModel {
       case MESSAGE_TYPE_MARKER:
         this.markerList.push({ ...message.payload, timeUs });
         return;
+      case MESSAGE_TYPE_ARM:
+      case MESSAGE_TYPE_DISARM:
+        return this.arming(message.type, timeUs);
       case MESSAGE_TYPE_SENSOR_FRAME: {
         const { tick, dtS, sensors } = message.payload;
         Object.assign(this.view(tick!, timeUs), { dtS, sensors });
@@ -72,6 +74,10 @@ export class TelemetryModel {
         this.view(message.payload.tick!, timeUs).truth = message.payload;
         return;
     }
+  }
+
+  private arming(type: number, timeUs: number) {
+    if (type === MESSAGE_TYPE_ARM || type === MESSAGE_TYPE_DISARM) this.markerList.push({ timeUs, kind: type === MESSAGE_TYPE_ARM ? 'arm' : 'disarm' });
   }
 
   // The link has checked the ticks: a tick frame names the last tick or a later one.

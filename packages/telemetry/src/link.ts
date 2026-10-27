@@ -13,8 +13,8 @@ export interface LinkFrame {
 
 export interface LinkListener {
   onMessage?(message: LogMessage, frame: LinkFrame): void;
-  // Counted and passed up undecoded: M5 decodes no reserved type, and forwards none. Of this
-  // reader's type.
+  // Counted and passed up undecoded, and never forwarded: a type this reader or the log's contract
+  // reserves, such as ARM and DISARM in an M5 log. Of this reader's type.
   onReserved?(type: number, name: string, frame: LinkFrame): void;
   // Everything after timeUs is void.
   onDiscontinuity?(timeUs: number): void;

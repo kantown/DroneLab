@@ -38,6 +38,42 @@
 /* The vehicle was held at rest this tick, before its release. */
 #define SIM_TRUTH_FLAG_HELD (1u << 0)
 
+/* A HEARTBEAT came within the last 500 ms. */
+#define DIAG_FLAG_HEARTBEAT_FRESH (1u << 0)
+
+/* The last HEARTBEAT carried this board's contract hash, so it takes commands. */
+#define DIAG_FLAG_CONTRACT_MATCH (1u << 1)
+
+/* The MPU6050 answered its last read. */
+#define DIAG_FLAG_IMU_ANSWERING (1u << 2)
+
+/* B1 is held, after its debounce. */
+#define DIAG_FLAG_BUTTON_DOWN (1u << 3)
+
+/* LD2 is lit. */
+#define DIAG_FLAG_LED_ON (1u << 4)
+
+/* A raw axis read -32768 or 32767, the end of its range. */
+#define IMU_SAMPLE_FLAG_SATURATED (1u << 0)
+
+/* The read failed, so the axes and the temperature are 0. */
+#define IMU_SAMPLE_FLAG_READ_FAILED (1u << 1)
+
+/* LED_SET drives a user LED. */
+#define DEVICE_CAPABILITY_LED (1u << 0)
+
+/* The status carries a user button. */
+#define DEVICE_CAPABILITY_BUTTON (1u << 1)
+
+/* SERVO_SET drives a servo while the bench is armed. */
+#define DEVICE_CAPABILITY_SERVO (1u << 2)
+
+/* An MPU6050 is read, and IMU_STREAM streams it. */
+#define DEVICE_CAPABILITY_IMU (1u << 3)
+
+/* I2C_SCAN probes the I2C bus. */
+#define DEVICE_CAPABILITY_I2C_SCAN (1u << 4)
+
 /* What the target asks of the core. One it does not know fails safe. Without an altitude estimate, ALTITUDE, POSITION and MISSION fly level at the hover throttle. */
 typedef uint32_t FlightMode;
 /* Roll, pitch, yaw rate and throttle as the collective. */
@@ -51,7 +87,7 @@ typedef uint32_t FlightMode;
 
 /* A frame's type byte. 0 is never a message, so a zeroed type byte never reads as one. */
 typedef uint32_t MessageType;
-/* Reserved for M6. */
+/* The host's, every 200 ms: the board takes commands only while the last one carried its contract hash, and disarms 500 ms after the last. Frozen. */
 #define MESSAGE_TYPE_HEARTBEAT 1u
 /* A log's first frame, and the first of each header copy. Frozen. */
 #define MESSAGE_TYPE_LOG_START 2u
@@ -73,9 +109,9 @@ typedef uint32_t MessageType;
 #define MESSAGE_TYPE_SIM_TRUTH 10u
 /* A scenario event in a tick, for display only. */
 #define MESSAGE_TYPE_MARKER 11u
-/* Reserved. */
+/* Arms the bench, given a heartbeat no older than 500 ms that matched the contract. */
 #define MESSAGE_TYPE_ARM 16u
-/* Reserved. */
+/* Turns every output off, under any contract. Frozen. */
 #define MESSAGE_TYPE_DISARM 17u
 /* Reserved. */
 #define MESSAGE_TYPE_PARAMETER_GET 18u
@@ -83,8 +119,26 @@ typedef uint32_t MessageType;
 #define MESSAGE_TYPE_PARAMETER_SET 19u
 /* Reserved. */
 #define MESSAGE_TYPE_LOG 20u
-/* Reserved. */
+/* The board refused a frame. */
 #define MESSAGE_TYPE_ERROR 21u
+/* Asks for a header copy at once; answered under any contract. */
+#define MESSAGE_TYPE_HEADER_REQUEST 32u
+/* The board's identity, after each header copy's description. */
+#define MESSAGE_TYPE_DEVICE_INFO 33u
+/* The diagnostics firmware's state, at 10 Hz. */
+#define MESSAGE_TYPE_DIAG_STATUS 34u
+/* One MPU6050 read, at the stream's rate. */
+#define MESSAGE_TYPE_IMU_SAMPLE 35u
+/* Sets the IMU stream's rate. */
+#define MESSAGE_TYPE_IMU_STREAM 36u
+/* Probes the I2C bus's addresses. */
+#define MESSAGE_TYPE_I2C_SCAN 37u
+/* The addresses that answered a scan. */
+#define MESSAGE_TYPE_I2C_SCAN_RESULT 38u
+/* Sets a servo's pulse while the bench is armed. */
+#define MESSAGE_TYPE_SERVO_SET 39u
+/* Sets how a user LED shows. */
+#define MESSAGE_TYPE_LED_SET 40u
 
 /* What the core that wrote a log ran on. */
 typedef uint32_t CorePlatform;
@@ -97,6 +151,8 @@ typedef uint32_t LogSource;
 #define LOG_SOURCE_SIM 0u
 #define LOG_SOURCE_HIL 1u
 #define LOG_SOURCE_FLIGHT 2u
+/* A diagnostics firmware at the bench, not a flight. */
+#define LOG_SOURCE_BENCH 3u
 
 typedef uint32_t MarkerKind;
 /* The vehicle let go. */
@@ -111,6 +167,64 @@ typedef uint32_t MarkerKind;
 #define MARKER_KIND_BARO 4u
 /* The magnetometer's params changed. */
 #define MARKER_KIND_MAG 5u
+
+/* What ARM arms. 0 is never a mode. */
+typedef uint32_t ArmMode;
+/* The bench: SERVO_SET moves the servo. */
+#define ARM_MODE_BENCH 1u
+
+/* Why the board refused a frame. 0 is never a code. */
+typedef uint32_t ErrorCode;
+/* A type the board does not know; the detail is the type. */
+#define ERROR_UNKNOWN_TYPE 1u
+/* A known type at a length it does not take; the detail is the length. */
+#define ERROR_WRONG_LENGTH 2u
+/* A command while the last HEARTBEAT did not carry the board's contract hash; the detail is the board's hash. */
+#define ERROR_CONTRACT 3u
+/* A command that needs the bench armed. */
+#define ERROR_NOT_ARMED 4u
+/* A value outside what its field takes; the detail is the value. */
+#define ERROR_OUT_OF_RANGE 5u
+/* ARM without a HEARTBEAT in the last 500 ms. */
+#define ERROR_NO_HEARTBEAT 6u
+
+/* The board a firmware runs on. 0 is never one. */
+typedef uint32_t Board;
+#define BOARD_NUCLEO_F411RE 1u
+
+/* What reset the board last, one cause by precedence, since the flags overlap. */
+typedef uint32_t ResetCause;
+/* No flag the board reads was set. */
+#define RESET_CAUSE_UNKNOWN 0u
+#define RESET_CAUSE_WATCHDOG 1u
+#define RESET_CAUSE_SOFTWARE 2u
+/* Power-on or brown-out: with the brown-out level off, the F411's flags do not tell them apart. */
+#define RESET_CAUSE_POWER 3u
+/* The reset pin alone: the reset button or the ST-Link. */
+#define RESET_CAUSE_PIN 4u
+
+typedef uint32_t BenchState;
+/* Every output off. */
+#define BENCH_STATE_DISARMED 0u
+/* Armed for the bench: SERVO_SET moves the servo. */
+#define BENCH_STATE_BENCH 1u
+
+typedef uint32_t DisarmReason;
+#define DISARM_REASON_BOOT 0u
+/* A DISARM. */
+#define DISARM_REASON_HOST 1u
+/* No valid HEARTBEAT for 500 ms. */
+#define DISARM_REASON_HEARTBEAT_LOST 2u
+/* B1, the bench's kill switch. */
+#define DISARM_REASON_BUTTON 3u
+/* The boot after a watchdog reset. */
+#define DISARM_REASON_WATCHDOG_RESET 4u
+
+typedef uint32_t LedMode;
+#define LED_MODE_OFF 0u
+#define LED_MODE_ON 1u
+/* At 1 Hz, as from boot. */
+#define LED_MODE_BLINK 2u
 
 /* Waypoints a mission holds. */
 #define FLIGHT_MISSION_CAPACITY 32u
@@ -438,13 +552,136 @@ typedef struct {
 } Marker;
 _Static_assert(sizeof(Marker) == 20u, "Marker is not the contract's 20 bytes");
 
-/* FNV-1a 32 of the contract description, the bytes of firmware/flight-core/wasm/contract_schema.h. */
-#define CONTRACT_HASH 0x715fe056u
+/* Frozen: two contracts must always recognise each other. */
+typedef struct {
+    /* CONTRACT_HASH of the host. */
+    uint32_t contract_hash;
+} Heartbeat;
+_Static_assert(sizeof(Heartbeat) == 4u, "Heartbeat is not the contract's 4 bytes");
+
+typedef struct {
+    ArmMode mode;
+} Arm;
+_Static_assert(sizeof(Arm) == 4u, "Arm is not the contract's 4 bytes");
+
+typedef struct {
+    ErrorCode code;
+    /* The refused frame's. */
+    uint32_t sequence;
+    /* As the code says; 0 for none. */
+    uint32_t detail;
+} ErrorReport;
+_Static_assert(sizeof(ErrorReport) == 12u, "ErrorReport is not the contract's 12 bytes");
+
+typedef struct {
+    Board board;
+    /* DBGMCU IDCODE: the device id in bits 0 to 11 (0x431, the F411), the revision in bits 16 to 31. */
+    uint32_t mcu_id_code;
+    /* The 96-bit unique id, lowest word first. */
+    uint32_t unique_id_0;
+    uint32_t unique_id_1;
+    uint32_t unique_id_2;
+    uint32_t flash_size_kb;
+    /* The system clock. */
+    uint32_t clock_hz;
+    /* As core_id, over the firmware's own sources and build inputs; 0 unknown. */
+    uint32_t firmware_id;
+    uint32_t capabilities;
+    uint32_t loop_rate_hz;
+    ResetCause reset_cause;
+    /* Boots since power-on. */
+    uint32_t boot_count;
+    /* The shortest pulse SERVO_SET takes. */
+    uint32_t servo_min_us;
+    /* The longest pulse SERVO_SET takes. */
+    uint32_t servo_max_us;
+    uint32_t baud_rate;
+} DeviceInfo;
+_Static_assert(sizeof(DeviceInfo) == 60u, "DeviceInfo is not the contract's 60 bytes");
+
+/* Times and counts since boot, but the loop's period and busy time, which cover the steps since the last status. */
+typedef struct {
+    BenchState state;
+    /* The last disarm's. */
+    DisarmReason disarm_reason;
+    uint32_t flags;
+    uint32_t uptime_ms;
+    uint32_t loop_steps;
+    uint32_t period_min_ns;
+    uint32_t period_max_ns;
+    uint32_t period_mean_ns;
+    /* The longest step, from its start to its end. */
+    uint32_t busy_max_ns;
+    /* Loop ticks that came before the last step had finished. */
+    uint32_t overruns;
+    uint32_t frames_received;
+    uint32_t bad_crc;
+    /* Bytes the parser skipped looking for a frame. */
+    uint32_t skipped_bytes;
+    uint32_t uart_overruns;
+    /* Gaps in the host's sequence. */
+    uint32_t sequence_gaps;
+    /* Frames the board dropped for want of room to send them. */
+    uint32_t frames_dropped;
+    uint32_t button_presses;
+    /* 0 while the output is off. */
+    uint32_t servo_pulse_us;
+    uint32_t i2c_errors;
+    /* The IMU stream's; 0 stopped. */
+    uint32_t imu_rate_hz;
+} DiagStatus;
+_Static_assert(sizeof(DiagStatus) == 80u, "DiagStatus is not the contract's 80 bytes");
+
+/* The chip's axes, as printed on the GY-521: mapping them to body FRD is a mount setting (M7). */
+typedef struct {
+    /* The loop step it was read in. */
+    uint32_t step;
+    Vec3 gyro_rad_s;
+    /* Specific force. */
+    Vec3 accel_m_s2;
+    /* The chip's. */
+    float temperature_c;
+    uint32_t flags;
+} ImuSample;
+_Static_assert(sizeof(ImuSample) == 36u, "ImuSample is not the contract's 36 bytes");
+
+typedef struct {
+    /* 0, 50, 100, 250 or 500; 0 stops the stream. */
+    uint32_t rate_hz;
+} ImuStream;
+_Static_assert(sizeof(ImuStream) == 4u, "ImuStream is not the contract's 4 bytes");
+
+/* Each answered_k holds addresses 32k to 32k + 31, address 32k + n in bit n. */
+typedef struct {
+    uint32_t answered_0;
+    uint32_t answered_1;
+    uint32_t answered_2;
+    uint32_t answered_3;
+    /* Register 0x75 of the device at 0x68, 0x68 for an MPU6050; 0xFFFFFFFF when it did not answer. */
+    uint32_t who_am_i;
+} I2cScanResult;
+_Static_assert(sizeof(I2cScanResult) == 20u, "I2cScanResult is not the contract's 20 bytes");
+
+typedef struct {
+    /* 0, the one servo. */
+    uint32_t channel;
+    /* Within the DeviceInfo's servo limits. */
+    uint32_t pulse_us;
+} ServoSet;
+_Static_assert(sizeof(ServoSet) == 8u, "ServoSet is not the contract's 8 bytes");
+
+typedef struct {
+    LedMode mode;
+} LedSet;
+_Static_assert(sizeof(LedSet) == 4u, "LedSet is not the contract's 4 bytes");
+
+/* FNV-1a 32 of the contract description, the bytes of firmware/flight-core/include/flight_core/contract_schema.h. */
+#define CONTRACT_HASH 0x26ec5f52u
 
 /* The message table, in schema order: X(type, payload size, item size, most items, reserved), the
    item size 1 for bytes. */
 #define CONTRACT_MESSAGES(X) \
-    X(MESSAGE_TYPE_HEARTBEAT, 0u, 0u, 0u, 1u) \
+    X(MESSAGE_TYPE_HEARTBEAT, sizeof(Heartbeat), 0u, 0u, 0u) \
     X(MESSAGE_TYPE_LOG_START, sizeof(LogStart), 0u, 0u, 0u) \
     X(MESSAGE_TYPE_SCHEMA, sizeof(SchemaChunk), 1u, FRAME_SCHEMA_CHUNK_MAX, 0u) \
     X(MESSAGE_TYPE_PARAMS, sizeof(FlightParams), 0u, 0u, 0u) \
@@ -455,11 +692,20 @@ _Static_assert(sizeof(Marker) == 20u, "Marker is not the contract's 20 bytes");
     X(MESSAGE_TYPE_FLIGHT_OUTPUT, sizeof(TickOutput), 0u, 0u, 0u) \
     X(MESSAGE_TYPE_SIM_TRUTH, sizeof(SimTruth), 0u, 0u, 0u) \
     X(MESSAGE_TYPE_MARKER, sizeof(Marker), 0u, 0u, 0u) \
-    X(MESSAGE_TYPE_ARM, 0u, 0u, 0u, 1u) \
-    X(MESSAGE_TYPE_DISARM, 0u, 0u, 0u, 1u) \
+    X(MESSAGE_TYPE_ARM, sizeof(Arm), 0u, 0u, 0u) \
+    X(MESSAGE_TYPE_DISARM, 0u, 0u, 0u, 0u) \
     X(MESSAGE_TYPE_PARAMETER_GET, 0u, 0u, 0u, 1u) \
     X(MESSAGE_TYPE_PARAMETER_SET, 0u, 0u, 0u, 1u) \
     X(MESSAGE_TYPE_LOG, 0u, 0u, 0u, 1u) \
-    X(MESSAGE_TYPE_ERROR, 0u, 0u, 0u, 1u)
+    X(MESSAGE_TYPE_ERROR, sizeof(ErrorReport), 0u, 0u, 0u) \
+    X(MESSAGE_TYPE_HEADER_REQUEST, 0u, 0u, 0u, 0u) \
+    X(MESSAGE_TYPE_DEVICE_INFO, sizeof(DeviceInfo), 0u, 0u, 0u) \
+    X(MESSAGE_TYPE_DIAG_STATUS, sizeof(DiagStatus), 0u, 0u, 0u) \
+    X(MESSAGE_TYPE_IMU_SAMPLE, sizeof(ImuSample), 0u, 0u, 0u) \
+    X(MESSAGE_TYPE_IMU_STREAM, sizeof(ImuStream), 0u, 0u, 0u) \
+    X(MESSAGE_TYPE_I2C_SCAN, 0u, 0u, 0u, 0u) \
+    X(MESSAGE_TYPE_I2C_SCAN_RESULT, sizeof(I2cScanResult), 0u, 0u, 0u) \
+    X(MESSAGE_TYPE_SERVO_SET, sizeof(ServoSet), 0u, 0u, 0u) \
+    X(MESSAGE_TYPE_LED_SET, sizeof(LedSet), 0u, 0u, 0u)
 
 #endif

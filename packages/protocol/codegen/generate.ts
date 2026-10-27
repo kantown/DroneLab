@@ -69,7 +69,7 @@ export interface GeneratedFile {
 export const SCHEMA_PATH = 'packages/protocol/schema/flight.json';
 export const C_HEADER_PATH = 'firmware/flight-core/include/flight_core/contract.h';
 export const C_LAYOUT_PATH = 'firmware/flight-core/wasm/contract_layout.h';
-export const C_SCHEMA_PATH = 'firmware/flight-core/wasm/contract_schema.h';
+export const C_SCHEMA_PATH = 'firmware/flight-core/include/flight_core/contract_schema.h';
 export const TS_PATH = 'packages/protocol/src/contract.ts';
 
 const MESSAGE_TYPE_ENUM = 'MessageType';
@@ -81,7 +81,7 @@ const MAX_MESSAGE_ID = 255;
 // would read as a wrong value. So an f32 field carries its unit in its name, and so does a field of
 // one of these composites, whose components take the unit of the field that holds them.
 const UNIT_CARRIERS = new Set(['Vec3', 'Quat']);
-const UNIT_SUFFIXES = ['s', 'hz', 'm', 'm_s', 'm_s2', 'rad', 'rad_s', 'ut', 'pa', 'n'];
+const UNIT_SUFFIXES = ['s', 'hz', 'm', 'm_s', 'm_s2', 'rad', 'rad_s', 'ut', 'pa', 'n', 'c'];
 // Closed: a new field needs a unit suffix or a place here. These have their unit, or none, only in
 // their doc string.
 export const UNITLESS_FIELDS: ReadonlySet<string> = new Set([

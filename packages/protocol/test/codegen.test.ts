@@ -537,7 +537,7 @@ describe('unit suffixes', () => {
   const quat: StructSpec = { name: 'Quat', fields: ['w', 'x', 'y', 'z'].map((name) => ({ name, type: 'f32' })) };
   const withFields = (fields: StructSpec['fields'], name = 'Probe'): Schema => ({ flags: [], structs: [vec3, quat, { name, fields }] });
 
-  it.each(['s', 'hz', 'm', 'm_s', 'm_s2', 'rad', 'rad_s', 'ut', 'pa', 'n'])('takes an f32, Vec3 or Quat field ending in _%s', (unit) => {
+  it.each(['s', 'hz', 'm', 'm_s', 'm_s2', 'rad', 'rad_s', 'ut', 'pa', 'n', 'c'])('takes an f32, Vec3 or Quat field ending in _%s', (unit) => {
     expect(() => layout(withFields([{ name: `value_${unit}`, type: 'f32' }]))).not.toThrow();
     expect(() => layout(withFields([{ name: `value_${unit}`, type: 'Vec3' }]))).not.toThrow();
     expect(() => layout(withFields([{ name: `value_${unit}`, type: 'Quat' }]))).not.toThrow();
@@ -545,7 +545,7 @@ describe('unit suffixes', () => {
 
   it.each(['f32', 'Vec3', 'Quat'])('rejects a %s field without one that is not on the unit-less list', (type) => {
     expect(() => layout(withFields([{ name: 'value', type }]))).toThrow(
-      'Probe.value: needs a unit suffix (_s, _hz, _m, _m_s, _m_s2, _rad, _rad_s, _ut, _pa, _n) or a place on the unit-less list',
+      'Probe.value: needs a unit suffix (_s, _hz, _m, _m_s, _m_s2, _rad, _rad_s, _ut, _pa, _n, _c) or a place on the unit-less list',
     );
     expect(() => layout(withFields([{ name: 'values', type }]))).toThrow('Probe.values: needs a unit suffix');
   });
