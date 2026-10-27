@@ -21,6 +21,13 @@ static void test_log_start_comes_first_then_the_description_and_device_info(void
     uint8_t description[BENCH_DESCRIPTION_LENGTH];
     uint32_t types[BENCH_COPY_FRAMES];
     for (uint32_t i = 0; i < BENCH_COPY_FRAMES; i++) {
+        if (i == 1u) {
+            /* A step whose send ring is short writes nothing and spends no sequence number. */
+            bench.tx_room = 100u;
+            bench_step(&bench);
+            TEST_ASSERT_EQUAL_UINT32(0u, bench.frame_count);
+            bench.tx_room = DIAG_STEP_BYTES_MAX;
+        }
         bench_step(&bench);
         TEST_ASSERT_EQUAL_UINT32(1u, bench.frame_count);
         const BoardFrame *frame = &bench.frames[0];

@@ -79,6 +79,27 @@ static void test_heartbeat_loss_turns_the_output_off_that_step_and_a_resumed_one
     TEST_ASSERT_EQUAL_UINT32(0u, bench.out.servo_pulse_us);
 }
 
+static void test_a_lost_heartbeat_does_not_turn_fresh_again_when_the_clock_wraps(void) {
+    DiagSafety safety;
+    diag_safety_init(&safety, false);
+    const uint32_t heard_us = 1000u;
+    diag_safety_heartbeat(&safety, CONTRACT_HASH, heard_us);
+    TEST_ASSERT_EQUAL_UINT32(0u, diag_safety_arm(&safety, ARM_MODE_BENCH, heard_us).code);
+
+    /* The host goes quiet, and the loop runs on until the µs clock comes round past the heartbeat. */
+    uint32_t now_us = heard_us;
+    for (uint64_t elapsed = BENCH_STEP_US; elapsed <= (1ull << 32) + BENCH_STEP_US; elapsed += BENCH_STEP_US) {
+        now_us = heard_us + (uint32_t)elapsed;
+        diag_safety_step(&safety, now_us);
+    }
+    TEST_ASSERT_TRUE(now_us - heard_us <= DIAG_HEARTBEAT_TIMEOUT_US);
+    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_DISARMED, safety.state);
+    TEST_ASSERT_EQUAL_UINT32(DISARM_REASON_HEARTBEAT_LOST, safety.disarm_reason);
+    TEST_ASSERT_FALSE(diag_safety_heartbeat_fresh(&safety, now_us));
+    TEST_ASSERT_EQUAL_UINT32(ERROR_NO_HEARTBEAT, diag_safety_arm(&safety, ARM_MODE_BENCH, now_us).code);
+    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_DISARMED, safety.state);
+}
+
 static void test_disarm_and_the_button_work_from_any_contract_and_so_does_header_request(void) {
     arm_with_pulse(1200u);
     bench_heartbeat(&bench, CONTRACT_HASH ^ 1u);
@@ -150,6 +171,7 @@ int main(void) {
     RUN_TEST(test_boot_is_disarmed);
     RUN_TEST(test_arm_needs_a_fresh_matching_heartbeat);
     RUN_TEST(test_heartbeat_loss_turns_the_output_off_that_step_and_a_resumed_one_does_not_rearm);
+    RUN_TEST(test_a_lost_heartbeat_does_not_turn_fresh_again_when_the_clock_wraps);
     RUN_TEST(test_disarm_and_the_button_work_from_any_contract_and_so_does_header_request);
     RUN_TEST(test_a_pulse_out_of_range_or_while_disarmed_is_refused_and_leaves_the_output);
     return UNITY_END();
