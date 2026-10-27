@@ -18,7 +18,9 @@ import { formatSigned } from '../src/chart';
 import { ConnectButton, StopAll } from '../src/hardware/HardwareBar';
 import { HardwareView } from '../src/hardware/HardwareView';
 import { NEEDS_WEB_SERIAL, webSerialOpener, type BoardOpener } from '../src/hardware/opener';
+import { clampPulse } from '../src/hardware/readouts';
 import { useDevice } from '../src/hardware/useDevice';
+import { FakePort } from './serialPort';
 
 afterEach(() => {
   cleanup();
@@ -30,13 +32,14 @@ const atOnce = (run: () => void) => {
   return () => {};
 };
 
-function Bench({ opener, clock }: { opener: BoardOpener; clock: ManualClock }) {
+// A new `mount` mounts the view again, as switching to the sim and back does.
+function Bench({ opener, clock, mount = 0 }: { opener: BoardOpener; clock: ManualClock; mount?: number }) {
   const device = useDevice(opener, clock);
   return (
     <>
       <ConnectButton device={device} />
       <StopAll device={device} />
-      <HardwareView device={device} schedule={atOnce} />
+      <HardwareView key={mount} device={device} schedule={atOnce} />
     </>
   );
 }
@@ -59,6 +62,13 @@ function messagesInto(transport: Transport): Message[] {
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
 const slider = () => screen.getByRole<HTMLInputElement>('slider', { name: /Pulse/ });
 const commands = (sent: Message[]) => sent.filter(({ type }) => type !== MESSAGE_TYPE_HEARTBEAT && type !== MESSAGE_TYPE_HEADER_REQUEST);
+const pulses = (sent: Message[]) => sent.flatMap((message) => (message.type === MESSAGE_TYPE_SERVO_SET ? [message.payload.pulseUs] : []));
+const readout = (name: string) =>
+  within(screen.getByRole('table', { name: 'Last sample' }))
+    .getByRole('row', { name: new RegExp(`^${name} `) })
+    .querySelector('td')?.textContent;
+// Lets the promises in flight settle, as a browser would between events.
+const settle = (ms = 0) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
 
 // A board that has run for 3 s before the page connects to it.
 async function connect(options: Omit<FakeBoardOptions, 'clock'> = {}, before?: (board: FakeBoard) => void) {
@@ -69,13 +79,16 @@ async function connect(options: Omit<FakeBoardOptions, 'clock'> = {}, before?: (
   const received = messagesInto(host);
   clock.advance(3_000);
   before?.(board);
-  render(<Bench opener={{ unavailable: undefined, open: async () => host }} clock={clock} />);
+  const opener: BoardOpener = { unavailable: undefined, open: async () => host };
+  const { rerender } = render(<Bench opener={opener} clock={clock} />);
   await act(async () => {
     fireEvent.click(button('Connect'));
   });
   const advance = (ms: number) => act(() => clock.advance(ms));
   advance(100);
-  return { board, sent, received, advance };
+  let mounts = 0;
+  const remount = () => rerender(<Bench opener={opener} clock={clock} mount={++mounts} />);
+  return { board, sent, received, advance, remount };
 }
 
 describe('the Hardware view', () => {
@@ -99,6 +112,7 @@ describe('the Hardware view', () => {
   });
 
   it('keeps the servo pulse within 1000 to 2000 µs, and the control off while disarmed', async () => {
+    expect([400, 2600, 1e9, Number.NaN, 1234.4].map(clampPulse)).toEqual([1000, 2000, 2000, 1500, 1234]);
     const { sent, advance } = await connect();
     expect(slider().disabled).toBe(true);
     expect(button('Centre').disabled).toBe(true);
@@ -107,12 +121,10 @@ describe('the Hardware view', () => {
     fireEvent.click(button('Arm (bench)'));
     advance(200);
     expect(slider().disabled).toBe(false);
-    for (const value of ['2600', '1250', '400', '1e9', '-5']) fireEvent.change(slider(), { target: { value } });
+    fireEvent.change(slider(), { target: { value: '1250' } });
     fireEvent.click(button('Centre'));
     advance(200);
-    const pulses = commands(sent).flatMap((message) => (message.type === MESSAGE_TYPE_SERVO_SET ? [message.payload.pulseUs] : []));
-    expect(pulses.length).toBeGreaterThan(1);
-    expect(pulses.every((pulseUs) => pulseUs >= 1000 && pulseUs <= 2000)).toBe(true);
+    expect(pulses(sent)).toEqual([1250, 1500]);
     expect(screen.getByText('Output: 1500 µs.')).toBeTruthy();
 
     fireEvent.click(button('STOP ALL'));
@@ -162,13 +174,11 @@ describe('the Hardware view', () => {
     advance(500);
     const samples = received.flatMap((message) => (message.type === MESSAGE_TYPE_IMU_SAMPLE ? [message.payload] : []));
     const last = samples.at(-1)!;
-    const readout = within(screen.getByRole('table', { name: 'Last sample' }));
-    const row = (name: string) => readout.getByRole('row', { name: new RegExp(`^${name} `) }).querySelector('td')?.textContent;
     for (const axis of ['x', 'y', 'z'] as const) {
-      expect(row(`gyro ${axis.toUpperCase()}`)).toBe(`${formatSigned((last.gyroRadS[axis] * 180) / Math.PI, 2)} °/s`);
-      expect(row(`acc ${axis.toUpperCase()}`)).toBe(`${formatSigned(last.accelMS2[axis] / 9.80665, 2)} g`);
+      expect(readout(`gyro ${axis.toUpperCase()}`)).toBe(`${formatSigned((last.gyroRadS[axis] * 180) / Math.PI, 2)} °/s`);
+      expect(readout(`acc ${axis.toUpperCase()}`)).toBe(`${formatSigned(last.accelMS2[axis] / 9.80665, 2)} g`);
     }
-    expect(row('acc Z')).toBe('+1.00 g');
+    expect(readout('acc Z')).toBe('+1.00 g');
   });
 
   it('saves both sessions after a restart, each a log that reads without faults', async () => {
@@ -204,11 +214,76 @@ describe('the Hardware view', () => {
     expect(rebooted!.report).toEqual(clean);
   });
 
+  it('starts the servo and LED controls afresh after the board restarts', async () => {
+    const { board, sent, advance } = await connect();
+    fireEvent.click(button('Arm (bench)'));
+    advance(200);
+    fireEvent.change(slider(), { target: { value: '1800' } });
+    fireEvent.click(button('On'));
+    advance(200);
+
+    board.restart(RESET_CAUSE_PIN);
+    advance(200);
+    expect(button('On').getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(button('Arm (bench)'));
+    advance(200);
+    fireEvent.change(slider(), { target: { value: '1800' } });
+    advance(200);
+    expect(pulses(sent)).toEqual([1800, 1800]);
+    expect(screen.getByText('Output: 1800 µs.')).toBeTruthy();
+  });
+
+  it('keeps the time of the last frame when the view mounts again', async () => {
+    const { board, advance, remount } = await connect();
+    board.silence(true);
+    advance(1_500);
+    remount();
+    const link = within(screen.getByRole('region', { name: 'Link' }));
+    expect(link.getByText(/^\d+ ms ago$/).textContent).toBe('1500 ms ago');
+  });
+
+  it('shows a sample whose read failed as a dash, not as zero', async () => {
+    const { advance } = await connect({ imuDead: true });
+    fireEvent.change(screen.getByRole('combobox', { name: /Stream/ }), { target: { value: '100' } });
+    advance(500);
+    expect(screen.getByText('The last read failed.')).toBeTruthy();
+    expect(['gyro X', 'acc Z', 'temperature'].map(readout)).toEqual(['—', '—', '—']);
+  });
+
   it('says what it needs where the browser has no Web Serial', () => {
     expect(webSerialOpener({ serial: {} } as unknown as Navigator).unavailable).toBeUndefined();
     render(<Bench opener={webSerialOpener({} as Navigator)} clock={new ManualClock()} />);
     expect(screen.getByText(NEEDS_WEB_SERIAL)).toBeTruthy();
     expect(NEEDS_WEB_SERIAL).toMatch(/Chrome or Edge on a desktop/);
     expect(button('Connect').disabled).toBe(true);
+  });
+});
+
+describe('the Web Serial opener', () => {
+  it('takes a closed port picker as no port, with no error', async () => {
+    const nav = { serial: { requestPort: () => Promise.reject(new DOMException('No port selected by the user.', 'NotFoundError')) } };
+    render(<Bench opener={webSerialOpener(nav as unknown as Navigator)} clock={new ManualClock()} />);
+    await act(async () => {
+      fireEvent.click(button('Connect'));
+    });
+    await settle();
+    expect(screen.getByText('No board connected')).toBeTruthy();
+    expect(screen.queryByText(/No port selected/)).toBeNull();
+    expect(button('Connect').disabled).toBe(false);
+  });
+
+  it('opens the port again only once the last transport has released it', async () => {
+    const port = new FakePort();
+    const nav = { serial: { requestPort: async () => port } };
+    render(<Bench opener={webSerialOpener(nav as unknown as Navigator)} clock={new ManualClock()} />);
+    fireEvent.click(button('Connect'));
+    await settle();
+    // The header request and the first heartbeat are still being written when the port closes.
+    fireEvent.click(button('Disconnect'));
+    fireEvent.click(button('Connect'));
+    await settle(50);
+    expect(screen.queryByText(/already open/)).toBeNull();
+    expect(button('Disconnect')).toBeTruthy();
+    expect(port.isOpen).toBe(true);
   });
 });

@@ -183,6 +183,11 @@ export class DeviceSession {
     return this.clock.now() - this.lastFrameMs >= LINK_LOST_MS ? 'lost' : 'live';
   }
 
+  // On the session's clock; undefined until the board's first frame.
+  get lastFrameAtMs(): number | undefined {
+    return this.lastFrameMs;
+  }
+
   get header(): LogStart | undefined {
     return this.link.header;
   }

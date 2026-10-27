@@ -70,8 +70,13 @@ const IMU_RATES_HZ = [0, 50, 100, 250, 500];
 const MPU6050 = 0x68;
 const WHO_AM_I_NONE = 0xffffffff;
 const PULSE_STEP_US = 10;
+// The firmware's, m6.md Decisions, Safety.
+const HEARTBEAT_TIMEOUT_MS = 500;
 const CHART_S = 5;
 const NO_MARKERS: readonly Marker[] = [];
+
+// Its axes and temperature are 0, not a reading: shown as a dash, and a gap in the chart.
+const readFailed = (sample: TimedImuSample['sample']) => ((sample.flags ?? 0) & IMU_SAMPLE_FLAG_READ_FAILED) !== 0;
 
 export interface HardwareViewProps {
   device: Device;
@@ -87,7 +92,7 @@ export const HardwareView = memo(function HardwareView({ device, schedule }: Har
   if (!device.session) {
     return <Empty title="No board connected" text="Connect opens the port picker: pick the board's ST-Link port. Connecting never arms the board." error={device.error} />;
   }
-  return <BoardView session={device.session} clock={device.clock} schedule={schedule} error={device.error} />;
+  return <BoardView key={device.connection} session={device.session} clock={device.clock} schedule={schedule} error={device.error} />;
 });
 
 function Empty({ title, text, error }: { title: string; text: string; error?: string }) {
@@ -194,7 +199,7 @@ function BoardView({ session, clock, schedule, error }: { session: DeviceSession
             ['Frames', view.rates ? `${view.rates.inHz.toFixed(0)}/s in, ${view.rates.outHz.toFixed(0)}/s out` : `${session.framesReceived} in, ${session.framesSent} out`],
             ['Host saw', `${report.badCrc} bad CRC, ${report.lostFrames} lost, ${report.skippedBytes} bytes skipped`],
             ['Board saw', status ? `${count(status.badCrc)} bad CRC, ${count(status.sequenceGaps)} gaps, ${count(status.uartOverruns)} overruns, ${count(status.framesDropped)} dropped` : '—'],
-            ['Restarts', lastRestart ? `${session.restarts.length}, the last by ${lastRestart.resetCause === undefined ? 'an unknown cause' : RESET_CAUSES[lastRestart.resetCause]}` : 'none'],
+            ['Restarts', lastRestart ? `${session.restarts.length}, the last by ${lastRestart.resetCause === undefined ? 'an unknown cause' : (RESET_CAUSES[lastRestart.resetCause] ?? lastRestart.resetCause)}` : 'none'],
           ]}
         />
 
@@ -216,8 +221,9 @@ function BoardView({ session, clock, schedule, error }: { session: DeviceSession
           ]}
         />
 
-        <ServoCard session={session} blocked={blocked} />
-        <GpioCard session={session} blocked={blocked} />
+        {/* A board that restarts boots disarmed with its LED blinking, so what the controls last sent no longer holds. */}
+        <ServoCard key={`servo-${session.restarts.length}`} session={session} blocked={blocked} />
+        <GpioCard key={`gpio-${session.restarts.length}`} session={session} blocked={blocked} />
         <ImuCard session={session} blocked={blocked} />
       </div>
     </div>
@@ -250,7 +256,8 @@ function SaveSession({ session }: { session: DeviceSession }) {
 }
 
 function ServoCard({ session, blocked }: CardProps) {
-  const [pulse, setPulse] = useState(PULSE_CENTRE_US);
+  // From the pulse the board holds, when the card mounts again on a board already set.
+  const [pulse, setPulse] = useState(() => (session.armed && session.status?.servoPulseUs ? clampPulse(session.status.servoPulseUs) : PULSE_CENTRE_US));
   const armed = session.armed;
   const off = blocked ?? (armed ? undefined : 'disarmed');
   const set = (pulseUs: number) => {
@@ -293,10 +300,10 @@ function ServoCard({ session, blocked }: CardProps) {
         </button>
       </div>
       <p className="tool-hint">
-        {off === undefined
-          ? `Output: ${outputUs ? `${outputUs} µs` : 'off until a pulse is set'}.`
+        {blocked !== undefined
+          ? `The page's control is off: ${blocked}.${armed ? ` The board disarms itself once it has heard no heartbeat for ${HEARTBEAT_TIMEOUT_MS} ms.` : ''}`
           : armed
-            ? `The servo is off: ${off}.`
+            ? `Output: ${outputUs ? `${outputUs} µs` : 'off until a pulse is set'}.`
             : 'The servo is off while the bench is disarmed: arm it to move the servo.'}
       </p>
     </section>
@@ -336,8 +343,9 @@ function ImuCard({ session, blocked }: CardProps) {
   const status = session.status;
   const scan = session.scanResult;
   const found = scan && scannedAddresses([scan.answered0 ?? 0, scan.answered1 ?? 0, scan.answered2 ?? 0, scan.answered3 ?? 0]);
-  const gyro = gyroDegS(last?.gyroRadS);
-  const accel = accelG(last?.accelMS2);
+  const read = last && !readFailed(last) ? last : undefined;
+  const gyro = gyroDegS(read?.gyroRadS);
+  const accel = accelG(read?.accelMS2);
   const sampleFlags = last?.flags ?? 0;
 
   return (
@@ -396,7 +404,7 @@ function ImuCard({ session, blocked }: CardProps) {
               ))}
               <tr className="group-start">
                 <th scope="row">temperature</th>
-                <td>{last?.temperatureC === undefined ? '—' : `${last.temperatureC.toFixed(1)} °C`}</td>
+                <td>{read?.temperatureC === undefined ? '—' : `${read.temperatureC.toFixed(1)} °C`}</td>
               </tr>
             </tbody>
           </table>
@@ -432,7 +440,7 @@ function ImuPlot({ samples }: { samples: readonly TimedImuSample[] }) {
   const points = useMemo(() => {
     const endUs = samples.at(-1)?.timeUs ?? 0;
     const fromUs = endUs - CHART_S * 1e6;
-    return samples.filter((s) => s.timeUs >= fromUs).map((s) => ({ tS: (s.timeUs - fromUs) / 1e6, ...gyroDegS(s.sample.gyroRadS) }));
+    return samples.filter((s) => s.timeUs >= fromUs).map((s) => ({ tS: (s.timeUs - fromUs) / 1e6, ...gyroDegS(readFailed(s.sample) ? undefined : s.sample.gyroRadS) }));
   }, [samples]);
 
   return (

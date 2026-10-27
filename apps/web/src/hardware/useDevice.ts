@@ -7,6 +7,8 @@ export interface Device {
   unavailable: string | undefined;
   // Kept after it closes, so that its sessions can still be saved.
   session: DeviceSession | undefined;
+  // Counts the sessions opened, so that a view can start afresh with each.
+  connection: number;
   clock: DeviceClock;
   connecting: boolean;
   error: string | undefined;
@@ -16,7 +18,7 @@ export interface Device {
 
 // Changes only on connect and disconnect, so the page around the board does not render with it.
 export function useDevice(opener: BoardOpener, clock: DeviceClock = systemClock): Device {
-  const [session, setSession] = useState<DeviceSession>();
+  const [opened, setOpened] = useState<{ session: DeviceSession; connection: number }>();
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string>();
   const current = useRef<DeviceSession | undefined>(undefined);
@@ -35,7 +37,7 @@ export function useDevice(opener: BoardOpener, clock: DeviceClock = systemClock)
           const next = new DeviceSession(transport, { clock });
           next.start();
           current.current = next;
-          setSession(next);
+          setOpened((last) => ({ session: next, connection: (last?.connection ?? 0) + 1 }));
         },
         (reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)),
       )
@@ -45,7 +47,12 @@ export function useDevice(opener: BoardOpener, clock: DeviceClock = systemClock)
   const disconnect = useCallback(() => current.current?.close(), []);
 
   const unavailable = opener.unavailable;
-  return useMemo(() => ({ unavailable, session, clock, connecting, error, connect, disconnect }), [unavailable, session, clock, connecting, error, connect, disconnect]);
+  const session = opened?.session;
+  const connection = opened?.connection ?? 0;
+  return useMemo(
+    () => ({ unavailable, session, connection, clock, connecting, error, connect, disconnect }),
+    [unavailable, session, connection, clock, connecting, error, connect, disconnect],
+  );
 }
 
 // Open, whatever the link's state: a lost link may come back, and STOP ALL must still be there.
@@ -78,10 +85,10 @@ const RATE_WINDOW_MS = 1000;
 // 500 Hz would otherwise render it 500 times a second.
 export function useSessionView(session: DeviceSession, clock: DeviceClock, schedule: Schedule = nextFrame): SessionView {
   const [, render] = useReducer((n: number) => n + 1, 0);
-  const seen = useRef<{ lastFrameMs?: number; rates?: LinkRates }>({});
+  const rates = useRef<LinkRates | undefined>(undefined);
 
   useEffect(() => {
-    seen.current = {};
+    rates.current = undefined;
     let pending = false;
     let cancel: (() => void) | undefined;
     const changed = () => {
@@ -92,20 +99,13 @@ export function useSessionView(session: DeviceSession, clock: DeviceClock, sched
         render();
       });
     };
-    let received = session.framesReceived;
-    let last = { atMs: clock.now(), sent: session.framesSent, received };
+    let last = { atMs: clock.now(), sent: session.framesSent, received: session.framesReceived };
     const stops = [
-      session.subscribe(() => {
-        if (session.framesReceived !== received) {
-          received = session.framesReceived;
-          seen.current.lastFrameMs = clock.now();
-        }
-        changed();
-      }),
+      session.subscribe(changed),
       clock.every(RATE_WINDOW_MS, () => {
         const atMs = clock.now();
         const s = (atMs - last.atMs) / 1000;
-        seen.current.rates = { inHz: (session.framesReceived - last.received) / s, outHz: (session.framesSent - last.sent) / s };
+        rates.current = { inHz: (session.framesReceived - last.received) / s, outHz: (session.framesSent - last.sent) / s };
         last = { atMs, sent: session.framesSent, received: session.framesReceived };
         changed();
       }),
@@ -116,6 +116,6 @@ export function useSessionView(session: DeviceSession, clock: DeviceClock, sched
     };
   }, [session, clock, schedule]);
 
-  const { lastFrameMs, rates } = seen.current;
-  return { lastFrameAgeMs: lastFrameMs === undefined ? undefined : clock.now() - lastFrameMs, rates };
+  const lastFrameAtMs = session.lastFrameAtMs;
+  return { lastFrameAgeMs: lastFrameAtMs === undefined ? undefined : clock.now() - lastFrameAtMs, rates: rates.current };
 }
