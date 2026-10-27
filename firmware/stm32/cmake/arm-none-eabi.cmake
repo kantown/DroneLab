@@ -13,6 +13,7 @@ set(CMAKE_C_COMPILER "${ARM_NONE_EABI_GCC}")
 set(CMAKE_OBJCOPY "${ARM_NONE_EABI_BIN}/arm-none-eabi-objcopy" CACHE FILEPATH "")
 set(CMAKE_SIZE "${ARM_NONE_EABI_BIN}/arm-none-eabi-size" CACHE FILEPATH "")
 set(CMAKE_NM "${ARM_NONE_EABI_BIN}/arm-none-eabi-nm" CACHE FILEPATH "")
+set(CMAKE_OBJDUMP "${ARM_NONE_EABI_BIN}/arm-none-eabi-objdump" CACHE FILEPATH "")
 
 # A test executable cannot link without the board's startup and linker script.
 set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)

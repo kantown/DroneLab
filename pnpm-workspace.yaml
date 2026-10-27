@@ -1,3 +1,8 @@
 packages:
   - apps/*
   - packages/*
+  - tools/*
+
+# Its install script only looks for the prebuilt binary, which the package ships for macOS.
+allowBuilds:
+  '@serialport/bindings-cpp': false

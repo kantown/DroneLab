@@ -9,6 +9,7 @@ const root = fileURLToPath(new URL('../../..', import.meta.url));
 const eslint = new ESLint({ cwd: root });
 
 const TRANSPORT = 'packages/telemetry/src/transport/probe.ts';
+const RESTRICTED = ['no-restricted-imports', '@typescript-eslint/no-restricted-imports'];
 
 async function messages(path: string, code: string) {
   const [result] = await eslint.lintText(code, { filePath: join(root, path) });
@@ -17,7 +18,7 @@ async function messages(path: string, code: string) {
 
 async function restrictedImports(path: string, source: string) {
   const found = await messages(path, `import x from '${source}';\nexport default x;\n`);
-  return found.filter(({ ruleId }) => ruleId === 'no-restricted-imports');
+  return found.filter(({ ruleId }) => RESTRICTED.includes(ruleId ?? ''));
 }
 
 interface ImportOption {
@@ -79,7 +80,7 @@ describe('transport lint', () => {
     async (source) => {
       expect(await restrictedImports(TRANSPORT, source)).toEqual([
         {
-          ruleId: 'no-restricted-imports',
+          ruleId: '@typescript-eslint/no-restricted-imports',
           message: expect.stringContaining('Transports carry bytes and know nothing about frames (CLAUDE.md MUST 7).'),
         },
       ]);
@@ -110,6 +111,16 @@ describe('transport lint', () => {
     for (const sibling of ['./a..b', './b../types', './..b']) expect(await restrictedImports(TRANSPORT, sibling)).toEqual([]);
     expect(await restrictedImports(TRANSPORT, '@dronelab/sim-sensors')).toEqual([]);
   });
+
+  it.each([TRANSPORT, 'apps/web/src/transport/probe.ts', 'tools/board/src/transport/probe.ts'])(
+    'lets %s import the Transport type, and no value of telemetry or protocol',
+    async (path) => {
+      expect(await restrictedImports(path, '@dronelab/telemetry')).toHaveLength(1);
+      expect(await restrictedImports(path, '@dronelab/protocol')).toHaveLength(1);
+      expect(await messages(path, "import type { Frame } from '@dronelab/protocol';\nexport type F = Frame;\n")).toHaveLength(1);
+      expect(await messages(path, "import type { Transport } from '@dronelab/telemetry';\nexport type T = Transport;\n")).toEqual([]);
+    },
+  );
 
   it('keeps the other headless rules', async () => {
     expect(await messages(TRANSPORT, 'export const x = Math.random();')).toEqual([

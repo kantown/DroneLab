@@ -1,6 +1,9 @@
 # Checks the firmware image without a board: the core boots from the vector table at 0x08000000 (PM0214,
-# vector table), whose first two words are the initial stack pointer and the reset vector, and LOG_START
-# names flight-core by the ids core_id.txt hashes to. Run with -DNM, -DELF, -DBIN and -DCORE_ID_TEXT.
+# vector table), whose first two words are the initial stack pointer and the reset vector; LOG_START
+# names flight-core by the ids core_id.txt hashes to, and DEVICE_INFO the build by firmware_id.txt's; and
+# the servo's off (MUST 8) is main's first call, every step applies the core's pulse with nothing that can
+# branch past it, and the apply turns the output off through that same call (test_servo checks what the
+# call does). Run with -DNM, -DOBJDUMP, -DELF, -DBIN, -DCORE_ID_TEXT and -DFIRMWARE_ID_TEXT.
 
 set(FLASH_START 0x08000000)
 set(FLASH_END 0x08080000)
@@ -69,13 +72,69 @@ string(SHA256 core_digest "${text}")
 string(SHA256 source_digest "${lines}")
 string(SUBSTRING "${core_digest}" 0 8 core_id)
 string(SUBSTRING "${source_digest}" 0 8 source_id)
+file(READ "${FIRMWARE_ID_TEXT}" text)
+string(SHA256 firmware_digest "${text}")
+string(SUBSTRING "${firmware_digest}" 0 8 firmware_id)
 
 symbol(board_ids board_ids)
 math(EXPR ids_offset "${board_ids} - ${FLASH_START}")
 math(EXPR source_id_offset "${ids_offset} + 4")
+math(EXPR firmware_id_offset "${ids_offset} + 8")
 image_word(${ids_offset} image_core_id)
 image_word(${source_id_offset} image_source_id)
+image_word(${firmware_id_offset} image_firmware_id)
 expect_equal("LOG_START's core id" ${image_core_id} 0x${core_id})
 expect_equal("LOG_START's source id" ${image_source_id} 0x${source_id})
+expect_equal("DEVICE_INFO's firmware id" ${image_firmware_id} 0x${firmware_id})
 
-message(STATUS "vector table at ${vector_table}, reset vector ${reset_vector}, core id 0x${core_id}, source id 0x${source_id}")
+function(disassembly function out)
+    execute_process(COMMAND "${OBJDUMP}" -d --no-show-raw-insn "--disassemble=${function}" "${ELF}"
+        OUTPUT_VARIABLE code RESULT_VARIABLE status)
+    if(NOT status EQUAL 0)
+        message(FATAL_ERROR "${OBJDUMP} --disassemble=${function} ${ELF} failed")
+    endif()
+    set(${out} "${code}" PARENT_SCOPE)
+endfunction()
+
+# The functions `function` calls or branches to, in the order they appear in it.
+function(callees function out)
+    disassembly(${function} code)
+    # A branch within the function names its target as <function+offset>, which this leaves out.
+    string(REGEX MATCHALL "\tb[a-z.]*\t[0-9a-f]+ <[A-Za-z_][A-Za-z0-9_]*>" branches "${code}")
+    if(NOT branches)
+        message(FATAL_ERROR "no calls in ${function}: is it in ${ELF}?")
+    endif()
+    list(TRANSFORM branches REPLACE ".*<(.*)>" "\\1")
+    set(${out} ${branches} PARENT_SCOPE)
+endfunction()
+
+callees(main main_calls)
+list(GET main_calls 0 first)
+if(NOT first STREQUAL "board_servo_off")
+    message(FATAL_ERROR "main calls ${first} first, not board_servo_off: PA6 floats until it is driven low")
+endif()
+foreach(name board_clock_init board_servo_apply)
+    if(NOT name IN_LIST main_calls)
+        message(FATAL_ERROR "main does not call ${name}")
+    endif()
+endforeach()
+disassembly(main main_code)
+string(FIND "${main_code}" "<diag_step>\n" step_at)
+string(FIND "${main_code}" "<board_servo_apply>\n" apply_at)
+if(step_at LESS 0 OR apply_at LESS step_at)
+    message(FATAL_ERROR "main does not apply the servo after diag_step")
+endif()
+math(EXPR length "${apply_at} - ${step_at}")
+string(SUBSTRING "${main_code}" ${step_at} ${length} between)
+# A jump, a conditional branch, a compare-and-branch or an IT block; a call (bl) comes back.
+string(REGEX MATCH "\t(b(eq|ne|cs|cc|hs|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le|al)?(\\.[nw])?|bx|blx|cbn?z|it[te]*|tb[bh])\t"
+    branch "${between}")
+if(branch)
+    message(FATAL_ERROR "main can skip board_servo_apply in a step:\n${between}")
+endif()
+callees(board_servo_apply apply_calls)
+if(NOT "board_servo_off" IN_LIST apply_calls)
+    message(FATAL_ERROR "board_servo_apply does not turn the servo off through board_servo_off")
+endif()
+
+message(STATUS "vector table at ${vector_table}, reset vector ${reset_vector}, core id 0x${core_id}, source id 0x${source_id}, firmware id 0x${firmware_id}")
