@@ -35,7 +35,7 @@ export interface LinkOptions {
   // t, so a seek changes nothing it delivers.
   log?: LogModel;
   // Whether the bytes start at a log's start, where its first frame is sequence 0. By default when
-  // given a header or a log.
+  // given a header, or a log that does not start mid-session.
   fileStart?: boolean;
   // How long a frame waits for a header copy.
   holdUs?: number;
@@ -57,7 +57,7 @@ export class Link {
     this.stream = new LogStream({
       header,
       contract: log?.contract ?? options.contract,
-      start: (options.fileStart ?? header !== undefined) ? 'file' : 'baseline',
+      start: (options.fileStart ?? (log ? log.sequenceStart === 'file' : header !== undefined)) ? 'file' : 'baseline',
       holdUs: options.holdUs,
       onFrame: (frame) => this.deliver(frame),
       onRestart: (header) => this.each((listener) => listener.onRestart?.(header)),
