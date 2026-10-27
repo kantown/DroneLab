@@ -20,23 +20,40 @@ target_include_directories(diag SYSTEM PRIVATE
     "${cmsis_device_f4_SOURCE_DIR}/Include"
 )
 target_compile_options(diag PRIVATE ${FIRMWARE_WARNINGS} -ffp-contract=off)
+target_compile_definitions(diag PRIVATE STM32F411xE
+    FLIGHT_CORE_ID=${FLIGHT_CORE_ID}u FLIGHT_CORE_SOURCE_ID=${FLIGHT_CORE_SOURCE_ID}u)
 
-# DEVICE_INFO's firmware id: core_id.cmake over everything the image is built from, flight-core's sources with the
-# board's and the diag core's, and the flags. flight-core's own ids leave out a change to the board.
+# DEVICE_INFO's firmware id: core_id.cmake over everything the image is built from. The sources are flight-core's,
+# the diag core's and the board's, with every CMake file that builds them, which pins CMSIS and holds the linker
+# options. The flags are the global ones and those of each target linked in. flight-core's own ids leave out a
+# change to the board.
 set(FIRMWARE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
-file(GLOB_RECURSE FIRMWARE_SOURCES CONFIGURE_DEPENDS RELATIVE "${FIRMWARE_ROOT}"
-    "${FIRMWARE_ROOT}/stm32/board/*.c" "${FIRMWARE_ROOT}/stm32/board/*.h" "${FIRMWARE_ROOT}/stm32/board/*.ld"
+file(GLOB FIRMWARE_SOURCES CONFIGURE_DEPENDS RELATIVE "${FIRMWARE_ROOT}"
+    "${FIRMWARE_ROOT}/stm32/CMakeLists.txt" "${FIRMWARE_ROOT}/stm32/CMakePresets.json" "${FIRMWARE_ROOT}/stm32/cmake/*"
+    "${FIRMWARE_ROOT}/stm32/board/CMakeLists.txt" "${FIRMWARE_ROOT}/stm32/board/*.c" "${FIRMWARE_ROOT}/stm32/board/*.h"
+    "${FIRMWARE_ROOT}/stm32/board/*.ld" "${FIRMWARE_ROOT}/stm32/diag/CMakeLists.txt"
+    "${FIRMWARE_ROOT}/flight-core/CMakeLists.txt" "${FIRMWARE_ROOT}/flight-core/cmake/*")
+file(GLOB_RECURSE FIRMWARE_TREES CONFIGURE_DEPENDS RELATIVE "${FIRMWARE_ROOT}"
     "${FIRMWARE_ROOT}/stm32/diag/include/*.h" "${FIRMWARE_ROOT}/stm32/diag/src/*.c" "${FIRMWARE_ROOT}/stm32/diag/src/*.h"
     "${FIRMWARE_ROOT}/flight-core/include/*.c" "${FIRMWARE_ROOT}/flight-core/include/*.h"
     "${FIRMWARE_ROOT}/flight-core/src/*.c" "${FIRMWARE_ROOT}/flight-core/src/*.h")
+list(APPEND FIRMWARE_SOURCES ${FIRMWARE_TREES})
 list(FILTER FIRMWARE_SOURCES EXCLUDE REGEX "(^|/)\\.")
 list(TRANSFORM FIRMWARE_SOURCES PREPEND "${FIRMWARE_ROOT}/" OUTPUT_VARIABLE FIRMWARE_SOURCE_PATHS)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${FIRMWARE_SOURCE_PATHS})
 string(TOUPPER "${CMAKE_BUILD_TYPE}" FIRMWARE_BUILD_TYPE)
-get_target_property(FIRMWARE_OPTIONS diag COMPILE_OPTIONS)
-list(JOIN FIRMWARE_OPTIONS " " FIRMWARE_OPTIONS)
-string(STRIP "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${FIRMWARE_BUILD_TYPE}} ${FIRMWARE_OPTIONS} ${CMAKE_EXE_LINKER_FLAGS}"
-    FIRMWARE_FLAGS)
+set(FIRMWARE_FLAGS "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${FIRMWARE_BUILD_TYPE}} ${CMAKE_EXE_LINKER_FLAGS}")
+foreach(target diag diag_core flight_core)
+    string(APPEND FIRMWARE_FLAGS " ${target}:")
+    foreach(property COMPILE_OPTIONS COMPILE_DEFINITIONS INTERFACE_COMPILE_OPTIONS INTERFACE_COMPILE_DEFINITIONS)
+        get_target_property(values ${target} ${property})
+        if(values)
+            list(JOIN values " " values)
+            string(APPEND FIRMWARE_FLAGS " ${values}")
+        endif()
+    endforeach()
+endforeach()
+string(STRIP "${FIRMWARE_FLAGS}" FIRMWARE_FLAGS)
 string(REGEX REPLACE " +" " " FIRMWARE_FLAGS "${FIRMWARE_FLAGS}")
 flight_core_id(
     ROOT "${FIRMWARE_ROOT}"
@@ -50,8 +67,7 @@ flight_core_id(
 # Beside the image, for board:smoke to hold DEVICE_INFO against the last build.
 file(WRITE "${CMAKE_BINARY_DIR}/firmware_id.txt" "${FIRMWARE_ID_TEXT}")
 
-target_compile_definitions(diag PRIVATE STM32F411xE
-    FLIGHT_CORE_ID=${FLIGHT_CORE_ID}u FLIGHT_CORE_SOURCE_ID=${FLIGHT_CORE_SOURCE_ID}u FIRMWARE_ID=${FIRMWARE_ID}u)
+target_compile_definitions(diag PRIVATE FIRMWARE_ID=${FIRMWARE_ID}u)
 target_link_libraries(diag PRIVATE diag_core)
 target_link_options(diag PRIVATE "-T${CMAKE_CURRENT_SOURCE_DIR}/f411.ld" "-Wl,-Map=$<TARGET_FILE_DIR:diag>/diag.map")
 set_target_properties(diag PROPERTIES

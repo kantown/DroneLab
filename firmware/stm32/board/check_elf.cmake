@@ -1,8 +1,9 @@
 # Checks the firmware image without a board: the core boots from the vector table at 0x08000000 (PM0214,
 # vector table), whose first two words are the initial stack pointer and the reset vector; LOG_START
 # names flight-core by the ids core_id.txt hashes to, and DEVICE_INFO the build by firmware_id.txt's; and
-# the servo's off (MUST 8) is main's first call, and the step's one way to the servo turns it off through
-# that same call. Run with -DNM, -DOBJDUMP, -DELF, -DBIN, -DCORE_ID_TEXT and -DFIRMWARE_ID_TEXT.
+# the servo's off (MUST 8) is main's first call, every step applies the core's pulse with nothing that can
+# branch past it, and the apply turns the output off through that same call (test_servo checks what the
+# call does). Run with -DNM, -DOBJDUMP, -DELF, -DBIN, -DCORE_ID_TEXT and -DFIRMWARE_ID_TEXT.
 
 set(FLASH_START 0x08000000)
 set(FLASH_END 0x08080000)
@@ -86,13 +87,18 @@ expect_equal("LOG_START's core id" ${image_core_id} 0x${core_id})
 expect_equal("LOG_START's source id" ${image_source_id} 0x${source_id})
 expect_equal("DEVICE_INFO's firmware id" ${image_firmware_id} 0x${firmware_id})
 
-# The functions `function` calls or branches to, in the order they appear in it.
-function(callees function out)
+function(disassembly function out)
     execute_process(COMMAND "${OBJDUMP}" -d --no-show-raw-insn "--disassemble=${function}" "${ELF}"
         OUTPUT_VARIABLE code RESULT_VARIABLE status)
     if(NOT status EQUAL 0)
         message(FATAL_ERROR "${OBJDUMP} --disassemble=${function} ${ELF} failed")
     endif()
+    set(${out} "${code}" PARENT_SCOPE)
+endfunction()
+
+# The functions `function` calls or branches to, in the order they appear in it.
+function(callees function out)
+    disassembly(${function} code)
     # A branch within the function names its target as <function+offset>, which this leaves out.
     string(REGEX MATCHALL "\tb[a-z.]*\t[0-9a-f]+ <[A-Za-z_][A-Za-z0-9_]*>" branches "${code}")
     if(NOT branches)
@@ -112,6 +118,20 @@ foreach(name board_clock_init board_servo_apply)
         message(FATAL_ERROR "main does not call ${name}")
     endif()
 endforeach()
+disassembly(main main_code)
+string(FIND "${main_code}" "<diag_step>\n" step_at)
+string(FIND "${main_code}" "<board_servo_apply>\n" apply_at)
+if(step_at LESS 0 OR apply_at LESS step_at)
+    message(FATAL_ERROR "main does not apply the servo after diag_step")
+endif()
+math(EXPR length "${apply_at} - ${step_at}")
+string(SUBSTRING "${main_code}" ${step_at} ${length} between)
+# A jump, a conditional branch, a compare-and-branch or an IT block; a call (bl) comes back.
+string(REGEX MATCH "\t(b(eq|ne|cs|cc|hs|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le|al)?(\\.[nw])?|bx|blx|cbn?z|it[te]*|tb[bh])\t"
+    branch "${between}")
+if(branch)
+    message(FATAL_ERROR "main can skip board_servo_apply in a step:\n${between}")
+endif()
 callees(board_servo_apply apply_calls)
 if(NOT "board_servo_off" IN_LIST apply_calls)
     message(FATAL_ERROR "board_servo_apply does not turn the servo off through board_servo_off")
