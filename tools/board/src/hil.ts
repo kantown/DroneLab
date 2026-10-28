@@ -141,7 +141,7 @@ export interface HilRealTime {
   badCrc: number;
   sequenceGaps: number;
   inputAgeUs: { median: number; p99: number };
-  // By tick: the HIL_TICKs that came in it.
+  // By tick: the HIL_TICKs that came in it, each input_tick the run's tick of the frame it used.
   hilTicks: HilTick[][];
 }
 
@@ -391,17 +391,21 @@ async function run(
   // advancing with the newest HIL_TICK come by then (docs/milestones/m7.md, Real-time).
   async function paced(live: QuadSimHalves): Promise<string | undefined> {
     const tickMs = scenario.controlDtS * 1000;
+    // The board names the session's wire tick, which goes on counting from the runs before; the log
+    // names the run's.
+    let firstWireTick: number | undefined;
     for (;;) {
       const due = Math.floor((clock.now() - startedMs) / tickMs);
       while (!live.done && live.tick <= due) {
         const { sensors, target, dtS } = live.sense();
         try {
-          core.stream(sensors, target, dtS);
+          const wireTick = core.stream(sensors, target, dtS);
+          firstWireTick ??= wireTick;
         } catch (error) {
           return failedAt(live.tick, error);
         }
         const arrived = core.arrivals();
-        hilTicks.push(arrived.map(({ tick }) => tick));
+        hilTicks.push(arrived.map(({ tick }) => ({ ...tick, inputTick: tick.inputTick - firstWireTick! })));
         for (const { tick, roundTripMs } of arrived) {
           inputAgesUs.push(tick.inputAgeUs);
           if (roundTripMs !== undefined) roundTripsMs.push(roundTripMs);

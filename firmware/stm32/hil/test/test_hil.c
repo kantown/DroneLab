@@ -452,6 +452,31 @@ static void test_real_time_runs_no_update_without_an_input_nor_after_a_reset(voi
     TEST_ASSERT_EQUAL_UINT32(1u, rig.core.updates);
 }
 
+static void test_a_real_time_arm_drops_the_input_of_the_run_before(void) {
+    fly_real_time();
+    rig_sensors(&rig, 0u, DT_S, &turning);
+    real_time_step();
+    rig_send(&rig, MESSAGE_TYPE_DISARM, NULL, 0u);
+    arm_as(ARM_MODE_HIL_REAL_TIME, HIL_STATE_REAL_TIME);
+    rig_step(&rig);
+    TEST_ASSERT_NULL(rig_find(&rig, MESSAGE_TYPE_HIL_TICK));
+    TEST_ASSERT_EQUAL_UINT32(1u, rig.core.updates);
+}
+
+static void test_in_real_time_after_a_gap_inputs_are_refused_until_a_reset_in_sequence(void) {
+    fly_real_time();
+    rig_sensors(&rig, 0u, DT_S, &turning);
+    uint32_t lost = rig_lose(&rig);
+    uint32_t sequence = rig_sensors(&rig, 1u, DT_S, &turning);
+    assert_refused(sequence, ERROR_SEQUENCE_GAP, lost);
+    TEST_ASSERT_EQUAL_UINT32(0u, real_time_step().input_tick);
+
+    rig_reset(&rig);
+    rig_sensors(&rig, 5u, DT_S, &turning);
+    TEST_ASSERT_EQUAL_UINT32(0u, rig_error(&rig).code);
+    TEST_ASSERT_EQUAL_UINT32(5u, real_time_step().input_tick);
+}
+
 static void test_a_heartbeat_loss_stops_real_time_updates_in_the_step_it_is_found(void) {
     fly_real_time();
     uint32_t beat_us = rig.now_us;
@@ -485,6 +510,8 @@ int main(void) {
     RUN_TEST(test_a_real_time_step_updates_on_the_newest_input_with_its_age_and_the_measured_period);
     RUN_TEST(test_real_time_counts_stale_ticks_skipped_inputs_and_the_inputs_ages);
     RUN_TEST(test_real_time_runs_no_update_without_an_input_nor_after_a_reset);
+    RUN_TEST(test_a_real_time_arm_drops_the_input_of_the_run_before);
+    RUN_TEST(test_in_real_time_after_a_gap_inputs_are_refused_until_a_reset_in_sequence);
     RUN_TEST(test_a_heartbeat_loss_stops_real_time_updates_in_the_step_it_is_found);
     return UNITY_END();
 }

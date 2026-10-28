@@ -2,12 +2,12 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
 import { createFlightCore } from '@dronelab/flight-wasm';
-import { FLIGHT_FLAG_UNALIGNED, LOG_FLAG_REAL_TIME, type HilTick } from '@dronelab/protocol';
+import { FLIGHT_FLAG_UNALIGNED, FrameParser, LOG_FLAG_REAL_TIME, MESSAGE_TYPE_HIL_TICK, MESSAGE_TYPE_SENSOR_FRAME, decodeMessage, type HilTick } from '@dronelab/protocol';
 import { QUAD_SAMPLE_FIELDS, evaluateQuadRun, quadHover, type QuadSample } from '@dronelab/scenarios';
 import { emptyReport, FakeHilBoard, ManualClock, MockTransport, readLog, replayOpenLoop } from '@dronelab/telemetry';
 import { describe, expect, it } from 'vitest';
 
-import { hil, type HilScenario } from '../src/hil';
+import { hil, type HilRun, type HilScenario } from '../src/hil';
 
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
 const wasmCore = () => createFlightCore(wasm);
@@ -16,17 +16,19 @@ const HOVER: HilScenario = { scenario: quadHover, schedule: [], bounded: true };
 const CARRIED = ['motorFrontLeft', 'motorFrontRight', 'motorRearRight', 'motorRearLeft', 'flags'] as const;
 
 // Over a FakeHilBoard around the page's WASM build, on one test clock with the host's 1 ms timer.
-async function realTime(entry: HilScenario, rateError = 0) {
+async function realTime(entries: HilScenario[], rateError = 0) {
   const clock = new ManualClock();
   const [host, device] = MockTransport.pair();
   new FakeHilBoard(device, { clock, core: await wasmCore(), rateError });
-  const report = await hil(host, [entry], { clock, wait: async (ms) => clock.advance(ms), wasmCore, simId: 0x51d, realTime: true });
-  return report.runs[0]!;
+  const report = await hil(host, entries, { clock, wait: async (ms) => clock.advance(ms), wasmCore, simId: 0x51d, realTime: true });
+  return report.runs;
 }
 
-const hover = await realTime(HOVER);
+const [hover] = (await realTime([HOVER])) as [HilRun];
 // Settled from 2 s.
-const fast = await realTime({ ...HOVER, scenario: { ...quadHover, durationS: 4 } }, 0.01);
+const [fast] = (await realTime([{ ...HOVER, scenario: { ...quadHover, durationS: 4 } }], 0.01)) as [HilRun];
+const SHORT_HOVER: HilScenario = { ...HOVER, scenario: { ...quadHover, durationS: 1 } };
+const [, later] = (await realTime([SHORT_HOVER, SHORT_HOVER])) as [HilRun, HilRun];
 
 const carried = ({ output }: QuadSample) => CARRIED.map((field) => output[field]);
 
@@ -73,6 +75,21 @@ describe('a real-time HIL run against FakeHilBoard', () => {
     expect(inputAgeUs.median).toBeLessThanOrEqual(2000);
     expect(inputAgeUs.p99).toBe(inputAgeUs.median);
     expect(hover.timing!.roundTripMs).toEqual({ median: inputAgeUs.median / 1000, p99: inputAgeUs.p99 / 1000 });
+  });
+
+  it("names in a later run's log the frames of that run that its HIL_TICKs used", () => {
+    const sensorTicks = new Set<number>();
+    const inputTicks = new Set<number>();
+    const parser = new FrameParser();
+    parser.push(later.log!);
+    for (let result = parser.next(); result; result = parser.next()) {
+      if (result.kind !== 'frame') continue;
+      const message = decodeMessage(result.frame.type, result.frame.payload);
+      if (message.type === MESSAGE_TYPE_SENSOR_FRAME) sensorTicks.add(message.payload.tick);
+      if (message.type === MESSAGE_TYPE_HIL_TICK) inputTicks.add(message.payload.inputTick);
+    }
+    expect(inputTicks.size).toBeGreaterThan(0);
+    expect([...inputTicks].filter((tick) => !sensorTicks.has(tick))).toEqual([]);
   });
 
   it('logs the run flagged real-time, a log that reads without faults and that open-loop replay refuses, saying why', async () => {

@@ -225,9 +225,9 @@ export class HilCore {
   }
 
   // Real-time (docs/milestones/m7.md, Real-time): sends the tick's frame, which the board's loop
-  // takes up on its own clock. Throws what ended the stream: a refusal, a lost frame, a disarm, a
-  // restart, a closed link, or no HIL_TICK in 250 ms.
-  stream(sensors: SensorFrame, target: ControlTarget, dt: number): void {
+  // takes up on its own clock. Its wire tick, which HIL_TICK's input_tick names. Throws what ended
+  // the stream: a refusal, a lost frame, a disarm, a restart, a closed link, or no HIL_TICK in 250 ms.
+  stream(sensors: SensorFrame, target: ControlTarget, dt: number): number {
     if (this.pending) throw new Error('an update is in flight');
     if (this.restarted) throw new Error('the board restarted: the run must be reset');
     const nowMs = this.clock.now();
@@ -245,6 +245,7 @@ export class HilCore {
     this.unused.push({ tick, sentAtMs: nowMs });
     if (this.targetChanged(target)) this.call({ type: MESSAGE_TYPE_CONTROL_TARGET, payload: target });
     this.call({ type: MESSAGE_TYPE_SENSOR_FRAME, payload: { tick, dtS: dt, sensors } });
+    return tick;
   }
 
   // Real-time: the newest HIL_TICK, whose motors and flags the sim advances with.
