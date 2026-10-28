@@ -18,6 +18,7 @@ import {
   LOG_FLAG_ORIGIN,
   LOG_FLAG_ZERO_SIGNS_LOST,
   LOG_FORMAT_VERSION,
+  LOG_SOURCE_HIL,
   LOG_SOURCE_SIM,
   MARKER_KIND_BARO,
   MARKER_KIND_GPS,
@@ -332,8 +333,8 @@ describe('plumbing', () => {
       originAltitudeM: Math.fround(origin!.altitudeM),
       flags: LOG_FLAG_ORIGIN,
     });
-    const other = startOf(await liveLog(EDITED, { coreId: 7, sourceId: 2 ** 32 - 1, platform: CORE_PLATFORM_NATIVE }));
-    expect([other.coreId, other.sourceId, other.platform]).toEqual([7, 2 ** 32 - 1, CORE_PLATFORM_NATIVE]);
+    const other = startOf(await liveLog(EDITED, { coreId: 7, sourceId: 2 ** 32 - 1, platform: CORE_PLATFORM_NATIVE, source: LOG_SOURCE_HIL }));
+    expect([other.coreId, other.sourceId, other.platform, other.source]).toEqual([7, 2 ** 32 - 1, CORE_PLATFORM_NATIVE, LOG_SOURCE_HIL]);
     const session = async (simId: number) => startOf(await liveLog(EDITED, { simId })).sessionId;
     expect(await session(SIM_ID)).toBe(start.sessionId);
     expect(await session(SIM_ID + 1)).not.toBe(start.sessionId);

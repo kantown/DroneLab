@@ -24,6 +24,7 @@ import {
   SIM_TRUTH_FLAG_HELD,
   type CorePlatform,
   type FlightOutput,
+  type LogSource,
   type LogStart,
   type Message,
   type SensorFrame,
@@ -51,6 +52,8 @@ export type QuadLogInput = {
       platform: CorePlatform;
       // First 32 bits of the SHA-256 of the physics, sim-sensors and scenarios sources.
       simId: number;
+      // LOG_SOURCE_SIM unless given; a lockstep HIL run is the same record of the board's calls.
+      source?: LogSource;
     }
   | {
       fromRecording: true;
@@ -61,6 +64,7 @@ export type QuadLogInput = {
       coreId?: never;
       sourceId?: never;
       platform?: never;
+      source?: never;
     }
 );
 
@@ -68,10 +72,11 @@ interface LogCore {
   coreId: number;
   sourceId: number;
   platform: CorePlatform;
+  source: LogSource;
 }
 
 // An unknown core, on the only platform that records JSON.
-const RECORDED_CORE: LogCore = Object.freeze({ coreId: 0, sourceId: 0, platform: CORE_PLATFORM_WASM });
+const RECORDED_CORE: LogCore = Object.freeze({ coreId: 0, sourceId: 0, platform: CORE_PLATFORM_WASM, source: LOG_SOURCE_SIM });
 
 const SENSOR_MARKERS = { imu: MARKER_KIND_IMU, gps: MARKER_KIND_GPS, baro: MARKER_KIND_BARO, mag: MARKER_KIND_MAG } as const;
 
@@ -87,7 +92,12 @@ export function quadRunToLog(input: QuadLogInput): Uint8Array {
   }
   const core = input.fromRecording
     ? RECORDED_CORE
-    : { coreId: checkU32(input.coreId, 'coreId'), sourceId: checkU32(input.sourceId, 'sourceId'), platform: input.platform };
+    : {
+        coreId: checkU32(input.coreId, 'coreId'),
+        sourceId: checkU32(input.sourceId, 'sourceId'),
+        platform: input.platform,
+        source: input.source ?? LOG_SOURCE_SIM,
+      };
   const sessionId = input.fromRecording
     ? checkU32(input.recordingHash, 'recordingHash')
     : hashOf({ scenario, events, coreId: core.coreId, simId: checkU32(input.simId, 'simId') });
@@ -143,7 +153,7 @@ function logStart(scenario: QuadScenario, core: LogCore, sessionId: number, from
     sourceId: core.sourceId,
     sessionId,
     platform: core.platform,
-    source: LOG_SOURCE_SIM,
+    source: core.source,
     scenarioHash: quadScenarioHash(scenario),
     controlDtS: scenario.controlDtS,
     originLatitudeBam: origin ? toBinaryAngle(origin.latitudeRad) : 0,
