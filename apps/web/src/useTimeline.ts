@@ -24,10 +24,11 @@ export function useTimeline(
   live: LiveQuadSim | null,
   controlDtS: number,
   restartSchedule?: (live: LiveQuadSim) => readonly QuadEventAt[],
-): TimelineControls {
+): TimelineControls & { pause(): void } {
   const [wantPlay, setWantPlay] = useState(true);
   const [speed, setSpeed] = useState(1);
-  const done = live?.done ?? false;
+  // A halted run goes no further, as a finished one does.
+  const done = live !== null && (live.done || live.halted !== undefined);
   const stepSim = live?.step;
   const playing = wantPlay && live !== null && !done;
 
@@ -61,6 +62,9 @@ export function useTimeline(
     // Unlike togglePlay, also for a run about to be replaced, e.g. by an import.
     play() {
       setWantPlay(true);
+    },
+    pause() {
+      setWantPlay(false);
     },
     step() {
       setWantPlay(false);

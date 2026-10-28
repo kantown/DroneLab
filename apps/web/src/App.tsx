@@ -15,8 +15,8 @@ import {
   type QuadWaypoint,
   type Tilt,
 } from '@dronelab/scenarios';
-import { compareRuns, type LogModel, type ReplayResult } from '@dronelab/telemetry';
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { compareRuns, HilCore, type DeviceClock, type DeviceSession, type LogModel, type ReplayResult } from '@dronelab/telemetry';
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 
 import { AxisRunCharts, AxisRunSubtitle } from './AxisRunView';
 import { BUILT_IN, NO_EVENTS, SQUARE_MISSION, type Choice } from './builtIn';
@@ -26,6 +26,8 @@ import { ConnectButton, ModeSwitch, StopAll, type Mode } from './hardware/Hardwa
 import { HardwareView } from './hardware/HardwareView';
 import { pageOpener, type BoardOpener } from './hardware/opener';
 import { useDevice } from './hardware/useDevice';
+import { boardCore, hilRunCore, STOP_ALL_REASON, stm32Unavailable, type CoreChoice } from './hil';
+import { CoreSwitch, HilStrip } from './HilStrip';
 import { ImuPanel, keepTunedImu } from './ImuPanel';
 import { KickControl } from './KickControl';
 import { logRunOf, type LogRun } from './logRun';
@@ -35,7 +37,7 @@ import { nextTask, replayJob, rerunJob, verdictText, wholeParams, type Rerun, ty
 import { QuadCharts, type ChartCompare } from './QuadCharts';
 import { isAxisRecording } from './recordingFile';
 import { RecordingPanel } from './RecordingPanel';
-import { runLogInput } from './runLog';
+import { runLogInput, type RunCore } from './runLog';
 import { keepTunedSensors, SensorPanel } from './SensorPanel';
 import { SetpointPanel } from './SetpointPanel';
 import { Tabs } from './Tabs';
@@ -44,7 +46,7 @@ import { LogProgress, RunProgress, Timeline } from './Timeline';
 import { gainsApart, keepTunedGains, TuningPanel } from './TuningPanel';
 import { useLogPlayback } from './useLogPlayback';
 import { useOpenLoop } from './useOpenLoop';
-import { useQuadSim } from './useQuadSim';
+import { useQuadSim, type BoardCore, type SimCore } from './useQuadSim';
 import { useReplay } from './useReplay';
 import { useTimeline } from './useTimeline';
 import { ViewBoundary } from './ViewBoundary';
@@ -169,6 +171,27 @@ function useHeight() {
   return { height, measure };
 }
 
+// Why STM32 cannot be chosen, kept current as the board tells more of itself.
+function useStm32Missing(session: DeviceSession | undefined): string | undefined {
+  const subscribe = useCallback((changed: () => void) => session?.subscribe(changed) ?? (() => {}), [session]);
+  return useSyncExternalStore(subscribe, () => stm32Unavailable(session));
+}
+
+// The board's flight-core while STM32 is chosen; one HilCore per session, closed when left.
+function useBoardCore(session: DeviceSession | undefined, clock: DeviceClock, on: boolean) {
+  const [made, setMade] = useState<{ hil: HilCore; core: BoardCore; run: RunCore } | null>(null);
+  useEffect(() => {
+    if (!on || !session) return;
+    const hil = new HilCore(session, clock);
+    setMade({ hil, core: boardCore(session, hil), run: hilRunCore(hil) });
+    return () => {
+      hil.close();
+      setMade(null);
+    };
+  }, [on, session, clock]);
+  return made;
+}
+
 // A built-in scenario given without a schedule plays its own. A replay or re-run yields to the page
 // between chunks through `nextChunk`.
 export function App({
@@ -205,6 +228,11 @@ export function App({
   const [mode, setMode] = useState<Mode>('sim');
   const opener = useMemo(() => boardOpener ?? pageOpener(), [boardOpener]);
   const device = useDevice(opener);
+  // A new connection starts on WASM: the board it reaches may run other firmware.
+  const [chosenCore, setChosenCore] = useState<{ core: CoreChoice; connection: number }>({ core: 'wasm', connection: 0 });
+  const onBoard = chosenCore.core === 'stm32' && chosenCore.connection === device.connection;
+  const stm32Missing = useStm32Missing(device.session);
+  const board = useBoardCore(device.session, device.clock, onBoard);
   const givenChoice = useMemo(() => {
     const builtIn = BUILT_IN.find((choice) => choice.scenario === given);
     return builtIn && !givenSchedule ? builtIn : { scenario: given, schedule: givenSchedule ?? NO_EVENTS };
@@ -227,7 +255,10 @@ export function App({
   // A replay or re-run gets an instance of its own, never the live sim's.
   const newCore = useCallback(() => createFlightCore(wasm.current!), []);
 
-  const { live, error: simError } = useQuadSim(scenario, core, schedule);
+  const simCore: SimCore | null = onBoard ? (board?.core ?? null) : core;
+  // What a log of the run names as its core.
+  const runCore: RunCore | null = onBoard ? (board?.run ?? null) : core;
+  const { live, error: simError } = useQuadSim(scenario, simCore, schedule);
   const replayCheck = useReplay(live, replay);
   const playback = useLogPlayback(log);
   const covered = viewed !== null || log !== null;
@@ -274,11 +305,11 @@ export function App({
   const logA = useMemo(() => {
     if (viewed) return null;
     if (log) return () => log.model;
-    const input = finished && runLogInput(scenario, finished, null, core);
+    const input = finished && runLogInput(scenario, finished, null, runCore);
     if (!input) return null;
     let model: LogModel | undefined;
     return () => (model ??= runLogModel(input));
-  }, [viewed, log, finished, scenario, core]);
+  }, [viewed, log, finished, scenario, runCore]);
   const compared = chosenB && (chosenB.of === undefined || chosenB.of === logA) ? chosenB.b : null;
   const columnsA = useMemo(() => (compared && logA ? logA().columns : null), [compared, logA]);
   const comparison = useMemo(() => compared && columnsA && compareRuns(columnsA, compared.run.model.columns), [compared, columnsA]);
@@ -374,6 +405,14 @@ export function App({
     timeline.play();
   };
   const replaying = replay !== null;
+  // Choosing STM32 starts a run on the board that waits for Arm HIL; leaving it disarms the board.
+  const chooseCore = (picked: CoreChoice) => {
+    if (picked === chosenCore.core && chosenCore.connection === device.connection) return;
+    if (picked === 'wasm') device.session?.disarm();
+    else timeline.pause();
+    setChosenCore({ core: picked, connection: device.connection });
+  };
+  const shownCore: CoreChoice = onBoard ? 'stm32' : 'wasm';
 
   return (
     <>
@@ -382,6 +421,7 @@ export function App({
           <h1>DroneLab</h1>
           <ModeSwitch mode={mode} onChange={setMode} />
           {mode === 'hardware' && <ConnectButton device={device} />}
+          {mode === 'sim' && !covered && !replaying && <CoreSwitch core={shownCore} stm32Missing={stm32Missing} onChange={chooseCore} />}
           {mode === 'sim' && live && (
             <>
               <ScenarioPicker given={givenChoice} chosen={chosen} disabled={replaying || covered} onChoose={choose} />
@@ -404,7 +444,7 @@ export function App({
                 <Timeline
                   controls={timeline}
                   tick={viewed?.samples.length ?? live.tick}
-                  done={live.done}
+                  done={live.done || live.halted !== undefined}
                   controlDtS={shown.controlDtS}
                   durationS={shown.durationS}
                   disabled={viewed !== null}
@@ -421,8 +461,18 @@ export function App({
               )}
             </>
           )}
-          <StopAll device={device} />
+          <StopAll device={device} onStop={onBoard && live && !live.done ? () => live.halt(STOP_ALL_REASON) : undefined} />
         </div>
+        {mode === 'sim' && onBoard && device.session && (
+          <HilStrip
+            session={device.session}
+            clock={device.clock}
+            hil={board?.hil ?? null}
+            tick={live?.tick ?? 0}
+            controlDtS={scenario.controlDtS}
+            halted={live?.halted}
+          />
+        )}
       </header>
       {mode === 'hardware' && (
         <main className="dashboard">
@@ -445,6 +495,11 @@ export function App({
         </header>
 
         {error && <p className="verdict">{error}</p>}
+        {live?.halted && (
+          <p className="verdict" role="status">
+            The run stopped: {live.halted}. Reset starts a new run.
+          </p>
+        )}
         {!live && !error && <p className="subtitle">Loading flight core…</p>}
 
         {live && (
@@ -583,7 +638,7 @@ export function App({
               live={live}
               imported={viewed ?? replay}
               check={replayCheck}
-              core={core}
+              core={runCore}
               log={log}
               onImportLog={(imported) => {
                 setViewed(null);

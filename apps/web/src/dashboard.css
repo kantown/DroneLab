@@ -273,8 +273,9 @@ details.verdict-chip {
   white-space: nowrap;
 }
 
-/* The buttons down to their icons, which keep their names for a screen reader. */
-@media (min-width: 1001px) and (max-width: 1439px), (max-width: 720px) {
+/* The buttons down to their icons, which keep their names for a screen reader. Labelled only where
+   the timeline has a line of its own: beside the core and scenario they push the verdict off the line. */
+@media (min-width: 1001px), (max-width: 720px) {
   .app-bar .timeline-label {
     position: absolute;
     width: 1px;

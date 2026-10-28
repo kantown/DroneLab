@@ -1,11 +1,12 @@
-import { CORE_PLATFORM_NATIVE, CORE_PLATFORM_STM32, CORE_PLATFORM_UNKNOWN, CORE_PLATFORM_WASM, type CorePlatform, type FlightCore } from '@dronelab/flight-wasm';
+import { CORE_PLATFORM_NATIVE, CORE_PLATFORM_STM32, CORE_PLATFORM_UNKNOWN, CORE_PLATFORM_WASM, type CorePlatform, type FlightCore, type LogSource } from '@dronelab/flight-wasm';
 import type { QuadLogInput, QuadRecording, QuadScenario } from '@dronelab/scenarios';
 
 import { recordingFileHash } from './logFile';
 import { SIM_ID } from './simId';
 import type { LiveQuadSim } from './useQuadSim';
 
-export type RunCore = Pick<FlightCore, 'coreId' | 'sourceId' | 'platform'>;
+// A board's core runs the sim in the loop, and its log says so: LOG_SOURCE_HIL.
+export type RunCore = Pick<FlightCore, 'coreId' | 'sourceId' | 'platform'> & { source?: LogSource };
 
 const PLATFORMS = [CORE_PLATFORM_NATIVE, CORE_PLATFORM_WASM, CORE_PLATFORM_STM32] as const;
 const corePlatform = (platform: number): CorePlatform => PLATFORMS.find((known) => known === platform) ?? CORE_PLATFORM_UNKNOWN;
@@ -22,5 +23,7 @@ export function runLogInput(
     const recordingHash = recordingFileHash(recording);
     return recordingHash === undefined ? undefined : { ...recording, fromRecording: true, recordingHash };
   }
-  return core ? { scenario, events: live.events, samples: live.samples, coreId: core.coreId, sourceId: core.sourceId, platform: corePlatform(core.platform), simId: SIM_ID } : undefined;
+  if (!core) return undefined;
+  const { coreId, sourceId, platform, source } = core;
+  return { scenario, events: live.events, samples: live.samples, coreId, sourceId, platform: corePlatform(platform), simId: SIM_ID, ...(source !== undefined && { source }) };
 }
