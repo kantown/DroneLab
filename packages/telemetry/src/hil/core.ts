@@ -34,7 +34,6 @@ import type { CoreCallMessage, DeviceError, DeviceSession } from '../device/sess
 // No output for this long fails the update (docs/milestones/m7.md, No retries).
 export const OUTPUT_TIMEOUT_MS = 250;
 const ROUND_TRIPS_KEPT = 2500;
-const U32 = 2 ** 32;
 
 const ERRORS: Record<number, string> = {
   [ERROR_UNKNOWN_TYPE]: 'a type it does not know',
@@ -83,9 +82,8 @@ export class HilCore {
   // A refusal or a lost frame that came between updates, for the next one.
   private failure: Error | undefined;
   private lastTarget: Uint8Array | undefined;
-  // Never goes back, not even on reset(): the board's stream, read as a log, drops a tick lower than
-  // the last, and after a RESET the board takes any tick.
-  private tick = 0;
+  // The board rebooted with its params, mission and state wiped: the run cannot go on until reset().
+  private restarted = false;
   private lostFrames: number;
   private wasArmed = false;
 
@@ -107,10 +105,9 @@ export class HilCore {
         onError: (error) => {
           if (error.command && this.since.has(error.command)) this.fail(this.refused(error));
         },
-        // It boots with its target zeroed. Between updates nothing fails yet: the board boots
-        // disarmed, so the next update is refused unless the run is armed again.
         onRestart: () => {
           this.lastTarget = undefined;
+          this.restarted = true;
           if (this.pending) this.fail(new Error('the board restarted'));
         },
       }),
@@ -138,6 +135,7 @@ export class HilCore {
   // The board zeroes its target on RESET, so the next update sends it again.
   reset(): void {
     this.lastTarget = undefined;
+    this.restarted = false;
     this.call({ type: MESSAGE_TYPE_RESET });
   }
 
@@ -149,13 +147,14 @@ export class HilCore {
 
   update(sensors: SensorFrame, target: ControlTarget, dt: number): Promise<FlightOutput> {
     if (this.pending) return Promise.reject(new Error('an update is already in flight'));
+    if (this.restarted) return Promise.reject(new Error('the board restarted: the run must be reset'));
     const failure = this.failure ?? this.closedReason();
     this.failure = undefined;
     if (failure) {
       this.since.clear();
       return Promise.reject(failure);
     }
-    const tick = this.tick;
+    const tick = this.session.nextTick;
     const encoded = encodeMessage({ type: MESSAGE_TYPE_CONTROL_TARGET, payload: target });
     const sentTarget = this.lastTarget;
     const changed = sentTarget === undefined || sentTarget.length !== encoded.length || encoded.some((byte, i) => byte !== sentTarget[i]);
@@ -164,7 +163,6 @@ export class HilCore {
       const pending = { tick, sentAtMs: this.clock.now(), resolve, reject, stopTimer };
       this.pending = pending;
       this.wasArmed = this.session.armed;
-      this.tick = (tick + 1) % U32;
       if (changed) {
         this.lastTarget = encoded;
         this.call({ type: MESSAGE_TYPE_CONTROL_TARGET, payload: target });

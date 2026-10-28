@@ -154,6 +154,7 @@ export class DeviceSession {
   private readonly stops: (() => void)[] = [];
   private readonly startMs: number;
   private sequence = 0;
+  private nextWireTick = 0;
   private lastFrameMs: number | undefined;
   private started = false;
   private closed = false;
@@ -299,7 +300,17 @@ export class DeviceSession {
 
   // The frame's sequence, which an ERROR names, or undefined when it is not sent.
   call(message: CoreCallMessage): number | undefined {
-    return this.readOnly === undefined ? this.post(message) : undefined;
+    if (this.readOnly !== undefined) return undefined;
+    const sequence = this.post(message);
+    if (sequence !== undefined && message.type === MESSAGE_TYPE_SENSOR_FRAME) this.nextWireTick = Math.max(this.nextWireTick, message.payload.tick + 1);
+    return sequence;
+  }
+
+  // For the next SENSOR_FRAME, whoever sends it. A tick never goes back on a session: its stream,
+  // read as a log, drops an output whose tick is lower than the last, and after a RESET the board
+  // takes any tick.
+  get nextTick(): number {
+    return this.nextWireTick;
   }
 
   // What the session sent with this sequence, while it still has it.

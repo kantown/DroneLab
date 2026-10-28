@@ -5,7 +5,6 @@ import {
   CORE_PLATFORM_STM32,
   DEVICE_CAPABILITY_BUTTON,
   DEVICE_CAPABILITY_HIL,
-  DEVICE_CAPABILITY_LED,
   DISARM_REASON_BOOT,
   DISARM_REASON_BUTTON,
   DISARM_REASON_HEARTBEAT_LOST,
@@ -43,11 +42,13 @@ import {
   MESSAGE_TYPE_SENSOR_FRAME,
   RESET_CAUSE_POWER,
   RESET_CAUSE_WATCHDOG,
+  STRUCT_SIZE,
   checkMessage,
   decodeMessage,
   encodeFrame,
   encodeMessage,
   fnv1a32,
+  readFlightParams,
   type ControlTarget,
   type DeviceInfo,
   type DisarmReason,
@@ -75,6 +76,9 @@ const HEADER_STEPS = 5000;
 const HEARTBEAT_FRESH_MS = 500;
 const COMPUTE_NS = 150_000;
 const U32 = 2 ** 32;
+
+// The static FlightParams a board boots with, before any PARAMS.
+const BOOT_PARAMS: FlightParams = readFlightParams(new DataView(new ArrayBuffer(STRUCT_SIZE.FlightParams)), 0);
 
 const ZERO_TARGET: ControlTarget = {
   rollRad: 0,
@@ -192,7 +196,7 @@ export class FakeHilBoard {
     this.disarm(DISARM_REASON_BUTTON);
   }
 
-  // Boots again, as after a reset of `cause`: a new session, disarmed, the core and target fresh.
+  // Boots again, as after a reset of `cause`: a new session, disarmed, the core as at power-on.
   restart(cause: ResetCause): void {
     for (const stop of this.answers) stop();
     this.answers.clear();
@@ -203,6 +207,8 @@ export class FakeHilBoard {
     this.sequence = 0;
     this.armed = false;
     this.disarmReason = cause === RESET_CAUSE_WATCHDOG ? DISARM_REASON_WATCHDOG_RESET : DISARM_REASON_BOOT;
+    this.core.setParams(BOOT_PARAMS);
+    this.core.loadMission([], 0);
     this.core.reset();
     this.target = ZERO_TARGET;
     this.lastTick = undefined;
@@ -370,7 +376,7 @@ export class FakeHilBoard {
       flashSizeKb: 512,
       clockHz: 100_000_000,
       firmwareId: this.firmwareId,
-      capabilities: DEVICE_CAPABILITY_LED | DEVICE_CAPABILITY_BUTTON | DEVICE_CAPABILITY_HIL,
+      capabilities: DEVICE_CAPABILITY_BUTTON | DEVICE_CAPABILITY_HIL,
       loopRateHz: STEPS_PER_S,
       resetCause: this.resetCause,
       bootCount: this.bootCount,

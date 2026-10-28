@@ -86,20 +86,46 @@ describe('HilCore against FakeHilBoard', () => {
     expect(calls().at(-2)).toEqual({ type: MESSAGE_TYPE_CONTROL_TARGET, payload: turned });
   });
 
-  it('sends the target again after reset() and after a board restart, though it did not change', async () => {
+  it('sends the target again after reset(), and after a board restart goes on only once reset', async () => {
     const { clock, board, session, core, calls } = await hil();
     begin(core);
     await core.update(sensors(0), target(), DT_S);
     core.reset();
     await core.update(sensors(0), target(), DT_S);
-    const afterReset = calls().length;
+    expect(kinds(calls()).slice(5)).toEqual([MESSAGE_TYPE_RESET, MESSAGE_TYPE_CONTROL_TARGET, 'SENSOR_FRAME 1']);
 
+    // It booted with its params, mission and state wiped.
     board.restart(RESET_CAUSE_PIN);
     clock.advance(200);
     session.arm(ARM_MODE_HIL_LOCKSTEP);
-    await core.update(sensors(1), target(), DT_S);
-    expect(kinds(calls()).slice(5, afterReset)).toEqual([MESSAGE_TYPE_RESET, MESSAGE_TYPE_CONTROL_TARGET, 'SENSOR_FRAME 1']);
-    expect(kinds(calls()).slice(afterReset)).toEqual([MESSAGE_TYPE_CONTROL_TARGET, 'SENSOR_FRAME 2']);
+    await expect(core.update(sensors(1), target(), DT_S)).rejects.toThrow('the board restarted: the run must be reset');
+    const afterRestart = calls().length;
+    begin(core);
+    const [expected] = await reference(1);
+    await expect(core.update(sensors(0), target(), DT_S)).resolves.toEqual(expected);
+    expect(kinds(calls()).slice(afterRestart)).toEqual([
+      MESSAGE_TYPE_PARAMS,
+      MESSAGE_TYPE_RESET,
+      MESSAGE_TYPE_MISSION_LOAD,
+      MESSAGE_TYPE_CONTROL_TARGET,
+      'SENSOR_FRAME 2',
+    ]);
+  });
+
+  it('keeps the wire ticks going up for the next HilCore on the same session', async () => {
+    const { clock, session, core } = await hil();
+    begin(core);
+    for (let tick = 0; tick < 3; tick++) await core.update(sensors(tick), target(), DT_S);
+    core.close();
+
+    const next = new HilCore(session, clock);
+    begin(next);
+    const expected = await reference(2);
+    for (let tick = 0; tick < 2; tick++) {
+      const update = next.update(sensors(tick), target(), DT_S);
+      clock.advance(250);
+      await expect(update).resolves.toEqual(expected[tick]);
+    }
   });
 
   it('has its calls taken while disarmed, and an update refused until armed', async () => {
