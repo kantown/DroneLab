@@ -15,6 +15,7 @@ import {
   type NavigationParams,
   type PidParams,
   type PositionParams,
+  type SensorFrame,
   type Waypoint,
 } from '@dronelab/flight-wasm';
 import {
@@ -252,6 +253,24 @@ export interface QuadEventAt {
   event: QuadEvent;
 }
 
+// What the sim calls on any core besides the update.
+export type CoreControl = Pick<FlightCore, 'setParams' | 'reset' | 'loadMission'>;
+
+// A core whose output comes back later, as a board's does over a link (docs/milestones/m7.md).
+export interface AsyncFlightCore extends CoreControl {
+  update(sensors: SensorFrame, target: ControlTarget, dt: number): Promise<FlightOutput>;
+  readonly coreId: number;
+  readonly sourceId: number;
+  readonly platform: number;
+}
+
+// One tick's update, as the core is to be called with it.
+export interface CoreCall {
+  sensors: SensorFrame;
+  target: ControlTarget;
+  dtS: number;
+}
+
 export interface QuadSim {
   // Index of the next controller tick, at t = tick * controlDtS.
   readonly tick: number;
@@ -271,14 +290,33 @@ export interface QuadSim {
   // Everything applied so far, scheduled or live, in the order it was applied; replaying it as a
   // schedule reproduces the samples.
   readonly events: readonly QuadEventAt[];
+  // Reads the sensors for this tick once: called again before advance(), it gives the same call.
+  sense(): CoreCall;
+  // Takes the core's output for the call sense() gave and moves to the next tick.
+  advance(output: FlightOutput): QuadSample;
+  // advance() with the output of a synchronous core.
   step(): QuadSample;
+  // Between sense() and advance() it waits for the next tick, and is recorded there.
   apply(event: QuadEvent): void;
+}
+
+// The sim of a core that cannot answer at once: its ticks go through sense() and advance().
+export type QuadSimHalves = Omit<QuadSim, 'step'>;
+
+interface Sensed {
+  call: CoreCall;
+  held: boolean;
+  target: QuadTarget;
+  imu: ImuReading;
+  sensors: QuadSensors;
 }
 
 const ZERO: Vec3 = Object.freeze({ x: 0, y: 0, z: 0 });
 
 // The core's state belongs to the sim from here on: one live sim per core.
-export function createQuadSim(scenario: QuadScenario, core: FlightCore, schedule: readonly QuadEventAt[] = []): QuadSim {
+export function createQuadSim(scenario: QuadScenario, core: FlightCore, schedule?: readonly QuadEventAt[]): QuadSim;
+export function createQuadSim(scenario: QuadScenario, core: CoreControl, schedule?: readonly QuadEventAt[]): QuadSimHalves;
+export function createQuadSim(scenario: QuadScenario, core: CoreControl, schedule: readonly QuadEventAt[] = []): QuadSim {
   const { controlDtS, physicsDtS } = scenario;
   const physicsPerControl = wholeRatio(controlDtS, physicsDtS, 'scenario.controlDtS / scenario.physicsDtS');
   const lastTick = wholeRatio(scenario.durationS, controlDtS, 'scenario.durationS / scenario.controlDtS');
@@ -331,6 +369,8 @@ export function createQuadSim(scenario: QuadScenario, core: FlightCore, schedule
   const isHeld = () => releaseTick === undefined || tick < releaseTick;
   const samples: QuadSample[] = [];
   const events: QuadEventAt[] = [];
+  let sensed: Sensed | undefined;
+  const deferred: QuadEvent[] = [];
   const read = <P, R>(sensor: Sensor<P, R> | undefined, fresh: number) => {
     if (!sensor || tick % sensor.every !== 0) return 0;
     const reading = sensor.sense(state, sensor.params);
@@ -378,6 +418,51 @@ export function createQuadSim(scenario: QuadScenario, core: FlightCore, schedule
   };
   applyScheduled();
 
+  const sense = (): CoreCall => {
+    if (tick > lastTick) throw new Error(`the run ended at tick ${lastTick}`);
+    if (sensed) return sensed.call;
+    const held = isHeld();
+    // Held still, the vehicle's specific force is the hand's push against gravity.
+    const specific = held ? rotateInverse(state.attitude, { x: 0, y: 0, z: -STANDARD_GRAVITY_MS2 }) : specificForceMS2(state, vehicle);
+    const reading = imu.sense({ bodyRateRadS: state.bodyRateRadS, specificForceMS2: specific }, imuParams);
+    const fresh = read(mag, SENSOR_FRESH_MAG) | read(baro, SENSOR_FRESH_BARO) | read(gps, SENSOR_FRESH_GPS);
+    const magUt = mag?.latest.fieldUt ?? ZERO;
+    const pressurePa = baro?.latest.pressurePa ?? 0;
+    const fix = gps?.latest ?? NO_FIX;
+    const frame = { gyroRadS: reading.gyroRadS, accelMS2: reading.accelMS2, magUt, pressurePa, gps: fix, fresh };
+    const gpsFix = { latitudeRad: fromBinaryAngle(fix.latitudeBam), longitudeRad: fromBinaryAngle(fix.longitudeBam), velocityMS: fix.velocityMS };
+    sensed = {
+      call: { sensors: frame, target: coreTarget(target), dtS: controlDtS },
+      held,
+      target,
+      imu: reading,
+      sensors: { magUt, pressurePa, gps: gpsFix, fresh },
+    };
+    return sensed.call;
+  };
+
+  const advance = (raw: FlightOutput): QuadSample => {
+    if (!sensed) throw new Error(tick > lastTick ? `the run ended at tick ${lastTick}` : `advance() before sense() at tick ${tick}`);
+    const { held, target: tickTarget, imu: reading, sensors: readings } = sensed;
+    sensed = undefined;
+    const output = quadOutput(raw);
+    if (releaseTick === undefined && (output.flags & FLIGHT_FLAG_UNALIGNED) === 0) releaseTick = tick + releaseTicks;
+    const sample = { ...state, tS: tick * controlDtS, held, target: tickTarget, imu: reading, sensors: readings, output };
+    samples.push(sample);
+
+    if (tick < lastTick) {
+      // Zero-order hold: the motors keep this command until the next controller tick.
+      for (let i = 0; i < physicsPerControl; i++) {
+        const stepped = stepQuad(state, output, vehicle, physicsDtS);
+        state = held ? { ...state, thrustN: stepped.thrustN } : stepped;
+      }
+    }
+    tick++;
+    applyScheduled();
+    for (const event of deferred.splice(0)) apply(event);
+    return sample;
+  };
+
   return {
     get tick() {
       return tick;
@@ -412,39 +497,20 @@ export function createQuadSim(scenario: QuadScenario, core: FlightCore, schedule
     samples,
     events,
 
+    sense,
+    advance,
     step() {
-      if (tick > lastTick) throw new Error(`the run ended at tick ${lastTick}`);
-      const held = isHeld();
-      // Held still, the vehicle's specific force is the hand's push against gravity.
-      const specific = held ? rotateInverse(state.attitude, { x: 0, y: 0, z: -STANDARD_GRAVITY_MS2 }) : specificForceMS2(state, vehicle);
-      const reading = imu.sense({ bodyRateRadS: state.bodyRateRadS, specificForceMS2: specific }, imuParams);
-      const fresh = read(mag, SENSOR_FRESH_MAG) | read(baro, SENSOR_FRESH_BARO) | read(gps, SENSOR_FRESH_GPS);
-      const magUt = mag?.latest.fieldUt ?? ZERO;
-      const pressurePa = baro?.latest.pressurePa ?? 0;
-      const fix = gps?.latest ?? NO_FIX;
-      const frame = { gyroRadS: reading.gyroRadS, accelMS2: reading.accelMS2, magUt, pressurePa, gps: fix, fresh };
-      const output = quadOutput(core.update(frame, coreTarget(target), controlDtS));
-      if (releaseTick === undefined && (output.flags & FLIGHT_FLAG_UNALIGNED) === 0) releaseTick = tick + releaseTicks;
-      const gpsFix = { latitudeRad: fromBinaryAngle(fix.latitudeBam), longitudeRad: fromBinaryAngle(fix.longitudeBam), velocityMS: fix.velocityMS };
-      const sample = { ...state, tS: tick * controlDtS, held, target, imu: reading, sensors: { magUt, pressurePa, gps: gpsFix, fresh }, output };
-      samples.push(sample);
-
-      if (tick < lastTick) {
-        // Zero-order hold: the motors keep this command until the next controller tick.
-        for (let i = 0; i < physicsPerControl; i++) {
-          const stepped = stepQuad(state, output, vehicle, physicsDtS);
-          state = held ? { ...state, thrustN: stepped.thrustN } : stepped;
-        }
-      }
-      tick++;
-      applyScheduled();
-      return sample;
+      const call = sense();
+      return advance((core as FlightCore).update(call.sensors, call.target, call.dtS));
     },
 
     apply(event) {
       if (tick > lastTick) throw new Error(`the run ended at tick ${lastTick}`);
       checkEvent(event, 'event', sensors);
-      apply(frozenCopy(event));
+      if (!sensed) apply(frozenCopy(event));
+      else if (tick === lastTick) throw new Error(`the run ends with tick ${lastTick}, whose update is out`);
+      // The tick's update is out with its sensors and target: the event changes the next one.
+      else deferred.push(frozenCopy(event));
     },
   };
 }
@@ -507,6 +573,16 @@ function navigationSensors(scenario: QuadScenario): NavigationSensors {
 export function runQuadScenario(scenario: QuadScenario, core: FlightCore, schedule: readonly QuadEventAt[] = []): QuadSample[] {
   const sim = createQuadSim(scenario, core, schedule);
   while (!sim.done) sim.step();
+  return [...sim.samples];
+}
+
+// One update in flight at a time, so the run is the one runQuadScenario makes on the same outputs.
+export async function runQuadScenarioAsync(scenario: QuadScenario, core: AsyncFlightCore, schedule: readonly QuadEventAt[] = []): Promise<QuadSample[]> {
+  const sim = createQuadSim(scenario, core, schedule);
+  while (!sim.done) {
+    const { sensors, target, dtS } = sim.sense();
+    sim.advance(await core.update(sensors, target, dtS));
+  }
   return [...sim.samples];
 }
 
