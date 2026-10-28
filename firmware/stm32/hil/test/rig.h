@@ -198,4 +198,12 @@ static inline const TickOutput *rig_output(const Rig *rig, TickOutput *into) {
     return into;
 }
 
+/* The HIL_TICK the board wrote in the rig's last call; NULL when it wrote none. */
+static inline const HilTick *rig_tick(const Rig *rig, HilTick *into) {
+    const RigFrame *frame = rig_find(rig, MESSAGE_TYPE_HIL_TICK);
+    if (frame == NULL) return NULL;
+    memcpy(into, frame->payload, sizeof *into);
+    return into;
+}
+
 #endif

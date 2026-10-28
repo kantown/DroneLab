@@ -4,11 +4,11 @@
 
 _Static_assert(sizeof(TickOutput) <= HIL_PENDING_PAYLOAD_MAX, "FLIGHT_OUTPUT outgrew a pending frame");
 _Static_assert(sizeof(HilStatus) <= HIL_PENDING_PAYLOAD_MAX, "HIL_STATUS outgrew a pending frame");
+_Static_assert(sizeof(HilTick) <= HIL_PENDING_PAYLOAD_MAX, "HIL_TICK outgrew a pending frame");
 _Static_assert(HIL_PENDING_PAYLOAD_MAX <= UINT8_MAX, "a pending frame's length is one byte");
 _Static_assert(HIL_WRITE_BYTES_MAX >= FRAME_PARSER_CAPACITY, "a header copy's largest frame outgrew a write");
 
-/* Real-time is refused until a loop tick runs its updates. */
-#define HIL_ARM_MODES (1u << ARM_MODE_HIL_LOCKSTEP)
+#define HIL_ARM_MODES ((1u << ARM_MODE_HIL_LOCKSTEP) | (1u << ARM_MODE_HIL_REAL_TIME))
 
 static uint32_t description_chunks(const HilCore *core) {
     return (core->identity.description_length + FRAME_SCHEMA_CHUNK_MAX - 1u) / FRAME_SCHEMA_CHUNK_MAX;
@@ -16,6 +16,10 @@ static uint32_t description_chunks(const HilCore *core) {
 
 static void new_compute_window(HilCompute *compute) {
     *compute = (HilCompute){.min = UINT32_MAX};
+}
+
+static uint32_t to_ns(uint64_t cycles, uint32_t clock_hz) {
+    return (uint32_t)(cycles * 1000000000u / clock_hz);
 }
 
 void hil_init(HilCore *core, const HilIdentity *identity) {
@@ -44,7 +48,9 @@ void hil_init(HilCore *core, const HilIdentity *identity) {
 }
 
 HilState hil_state(const HilCore *core) {
-    return core->gate.mode == ARM_MODE_HIL_LOCKSTEP ? HIL_STATE_LOCKSTEP : HIL_STATE_DISARMED;
+    if (core->gate.mode == ARM_MODE_HIL_LOCKSTEP) return HIL_STATE_LOCKSTEP;
+    if (core->gate.mode == ARM_MODE_HIL_REAL_TIME) return HIL_STATE_REAL_TIME;
+    return HIL_STATE_DISARMED;
 }
 
 static void enqueue(HilCore *core, uint32_t type, const void *payload, size_t length) {
@@ -71,23 +77,11 @@ static bool is_call(uint32_t type) {
            type == MESSAGE_TYPE_SENSOR_FRAME;
 }
 
-static SafetyRefusal update(HilCore *core, const Frame *frame, uint32_t now_us) {
-    /* The heartbeat may have lapsed since the last step: no update runs on it. */
-    safety_step(&core->gate, now_us);
-    if (core->gate.mode != ARM_MODE_HIL_LOCKSTEP) return (SafetyRefusal){ERROR_NOT_ARMED, 0u};
-    if (core->gap) return (SafetyRefusal){ERROR_SEQUENCE_GAP, core->gap_first_missing};
-    TickInput input;
-    memcpy(&input, frame->payload, sizeof input);
-    if (!core->any_tick && input.tick != core->last_tick + 1u) {
-        return (SafetyRefusal){ERROR_TICK_ORDER, core->last_tick};
-    }
-
+/* flight_update on `input`, timed on the cycle counter. Its time, in cycles. */
+static uint32_t run(HilCore *core, const TickInput *input, float dt_s, FlightOutput *output) {
     HilCycles cycles = core->identity.cycles;
     uint32_t begin = cycles(core->identity.cycles_context);
-    TickOutput answer = {
-        .tick = input.tick,
-        .output = flight_update(&core->flight, &core->params, &input.sensors, &core->target, input.dt_s),
-    };
+    *output = flight_update(&core->flight, &core->params, &input->sensors, &core->target, dt_s);
     uint32_t spent = cycles(core->identity.cycles_context) - begin;
 
     HilCompute *compute = &core->compute;
@@ -96,7 +90,39 @@ static SafetyRefusal update(HilCore *core, const Frame *frame, uint32_t now_us) 
     compute->sum += spent;
     compute->count++;
     core->updates++;
-    core->last_tick = input.tick;
+    core->last_tick = input->tick;
+    return spent;
+}
+
+static SafetyRefusal hold(HilCore *core, const TickInput *input, uint32_t now_us) {
+    if (!core->any_tick && input->tick <= core->last_received_tick) {
+        return (SafetyRefusal){ERROR_TICK_ORDER, core->last_received_tick};
+    }
+    if (core->input_held && !core->input_used) core->skipped_inputs++;
+    core->input = *input;
+    core->input_held = true;
+    core->input_used = false;
+    core->input_at_us = now_us;
+    core->last_received_tick = input->tick;
+    core->any_tick = false;
+    return (SafetyRefusal){0u, 0u};
+}
+
+static SafetyRefusal update(HilCore *core, const Frame *frame, uint32_t now_us) {
+    /* The heartbeat may have lapsed since the last step: no update runs on it. */
+    safety_step(&core->gate, now_us);
+    bool lockstep = core->gate.mode == ARM_MODE_HIL_LOCKSTEP;
+    if (!lockstep && core->gate.mode != ARM_MODE_HIL_REAL_TIME) return (SafetyRefusal){ERROR_NOT_ARMED, 0u};
+    if (core->gap) return (SafetyRefusal){ERROR_SEQUENCE_GAP, core->gap_first_missing};
+    TickInput input;
+    memcpy(&input, frame->payload, sizeof input);
+    if (!lockstep) return hold(core, &input, now_us);
+    if (!core->any_tick && input.tick != core->last_tick + 1u) {
+        return (SafetyRefusal){ERROR_TICK_ORDER, core->last_tick};
+    }
+
+    TickOutput answer = {.tick = input.tick};
+    (void)run(core, &input, input.dt_s, &answer.output);
     core->any_tick = false;
     enqueue(core, MESSAGE_TYPE_FLIGHT_OUTPUT, &answer, sizeof answer);
     return (SafetyRefusal){0u, 0u};
@@ -108,7 +134,11 @@ static SafetyRefusal call(HilCore *core, const Frame *frame, bool in_sequence, u
     case MESSAGE_TYPE_ARM: {
         Arm arm;
         memcpy(&arm, frame->payload, sizeof arm);
-        return safety_arm(&core->gate, arm.mode, now_us);
+        bool was_armed = core->gate.mode != 0u;
+        SafetyRefusal refusal = safety_arm(&core->gate, arm.mode, now_us);
+        /* An input held from an earlier run is no input for this one. */
+        if (!was_armed) core->input_held = false;
+        return refusal;
     }
     case MESSAGE_TYPE_PARAMS:
         memcpy(&core->params, frame->payload, sizeof core->params);
@@ -117,6 +147,7 @@ static SafetyRefusal call(HilCore *core, const Frame *frame, bool in_sequence, u
         flight_reset(&core->flight);
         core->target = (ControlTarget){0};
         core->any_tick = true;
+        core->input_held = false;
         /* Out of sequence, the frame lost just before it may have been this run's PARAMS. */
         if (in_sequence) core->gap = false;
         return (SafetyRefusal){0u, 0u};
@@ -207,10 +238,6 @@ static void debounce(HilCore *core, bool down, uint32_t now_us) {
     }
 }
 
-static uint32_t to_ns(uint64_t cycles, uint32_t clock_hz) {
-    return (uint32_t)(cycles * 1000000000u / clock_hz);
-}
-
 static void queue_status(HilCore *core, uint32_t now_us) {
     DiagLoopReport loop = diag_loop_report(&core->loop);
     const FrameCounters *link = &core->parser.counters;
@@ -233,6 +260,8 @@ static void queue_status(HilCore *core, uint32_t now_us) {
         .period_mean_ns = loop.period_mean_ns,
         .busy_max_ns = loop.busy_max_ns,
         .overruns = loop.overruns,
+        .stale_ticks = core->stale_ticks,
+        .skipped_inputs = core->skipped_inputs,
         .frames_received = link->frames,
         .bad_crc = link->bad_crc,
         .skipped_bytes = link->skipped_bytes,
@@ -246,7 +275,12 @@ static void queue_status(HilCore *core, uint32_t now_us) {
         status.compute_mean_ns = to_ns(compute->sum / compute->count, clock_hz);
         status.compute_max_ns = to_ns(compute->max, clock_hz);
     }
+    if (core->ages.count > 0u) {
+        status.input_age_mean_us = (uint32_t)(core->ages.sum / core->ages.count);
+        status.input_age_max_us = core->ages.max;
+    }
     new_compute_window(&core->compute);
+    core->ages = (HilAges){0};
     enqueue(core, MESSAGE_TYPE_HIL_STATUS, &status, sizeof status);
 }
 
@@ -322,15 +356,47 @@ static bool led_on(const HilCore *core) {
     return (core->uptime_us / HIL_BLINK_HALF_US) % 2u == 0u;
 }
 
+/* Real-time: the step's update, on the newest input, whether or not an earlier step used it. */
+static void tick(HilCore *core, float dt_s, uint32_t now_us) {
+    if (core->gate.mode != ARM_MODE_HIL_REAL_TIME || !core->input_held) return;
+    if (core->input_used) core->stale_ticks++;
+    core->input_used = true;
+    uint32_t age = now_us - core->input_at_us;
+    if (age > core->ages.max) core->ages.max = age;
+    core->ages.sum += age;
+    core->ages.count++;
+
+    FlightOutput output;
+    uint32_t spent = run(core, &core->input, dt_s, &output);
+    HilTick report = {
+        .step = core->step,
+        .input_tick = core->input.tick,
+        .input_age_us = age,
+        .dt_s = dt_s,
+        .compute_ns = to_ns(spent, core->identity.info.clock_hz),
+        .motor_front_left = output.motor_front_left,
+        .motor_front_right = output.motor_front_right,
+        .motor_rear_right = output.motor_rear_right,
+        .motor_rear_left = output.motor_rear_left,
+        .flags = output.flags,
+    };
+    enqueue(core, MESSAGE_TYPE_HIL_TICK, &report, sizeof report);
+}
+
 void hil_step(HilCore *core, const HilStepIn *in, uint8_t *out, size_t capacity, HilStepOut *result) {
     if (core->clock_started) core->uptime_us += in->now_us - core->last_us;
     core->clock_started = true;
     core->last_us = in->now_us;
+    /* The period on the board's own clock, as a flight's dt would be; the first step has none. */
+    float dt_s = core->loop.started
+                     ? (float)(in->start_cycles - core->loop.last_start) / (float)core->identity.info.clock_hz
+                     : HIL_CONTROL_DT_S;
     diag_loop_begin(&core->loop, in->start_cycles, in->ticks);
     core->uart_overruns = in->uart_overruns;
 
     debounce(core, in->button_down, in->now_us);
     safety_step(&core->gate, in->now_us);
+    tick(core, dt_s, in->now_us);
     if (core->step % HIL_STATUS_EVERY_STEPS == 0u) queue_status(core, in->now_us);
 
     Writer writer = {.out = out, .room = capacity, .now_us = in->now_us};

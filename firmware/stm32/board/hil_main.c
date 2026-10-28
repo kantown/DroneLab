@@ -83,6 +83,7 @@ int main(void) {
     for (;;) {
         uint32_t ticks = board_loop_wait_or_receive();
         uint32_t start_cycles = board_cycles();
+        /* Before the step, so a real-time update takes the newest SENSOR_FRAME that has come. */
         receive();
         if (ticks == 0u) {
             hil_busy(&core, start_cycles, board_cycles());

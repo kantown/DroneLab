@@ -76,6 +76,13 @@ typedef struct {
     uint32_t count;
 } HilCompute;
 
+/* Real-time inputs' ages at the updates that used them, over a status window, in µs. */
+typedef struct {
+    uint32_t max;
+    uint64_t sum;
+    uint32_t count;
+} HilAges;
+
 /* The HIL firmware's state, which the glue owns: the controller the host's calls drive, the safety gate,
    and the board's stream out. */
 typedef struct {
@@ -94,6 +101,17 @@ typedef struct {
     uint32_t last_tick;
     uint32_t updates;
     HilCompute compute;
+
+    /* Real-time: the newest SENSOR_FRAME, which each loop step updates with; none after a RESET or an
+       ARM. */
+    bool input_held;
+    bool input_used;
+    TickInput input;
+    uint32_t input_at_us;
+    uint32_t last_received_tick;
+    uint32_t stale_ticks;
+    uint32_t skipped_inputs;
+    HilAges ages;
 
     bool host_seen;
     uint32_t host_sequence;
@@ -128,8 +146,9 @@ typedef struct {
 
 void hil_init(HilCore *core, const HilIdentity *identity);
 
-/* The host's bytes, as they came, at the board's `now_us`: each complete frame is acted on at once, and
-   a SENSOR_FRAME runs flight_update before this returns. */
+/* The host's bytes, as they came, at the board's `now_us`: each complete frame is acted on at once. In
+   lockstep a SENSOR_FRAME runs flight_update before this returns; in real-time it becomes the input
+   the next loop steps update with. */
 void hil_receive(HilCore *core, const uint8_t *bytes, size_t length, uint32_t now_us);
 
 /* The frames waiting, written whole into `out` within `capacity`, unless a header copy is on the wire;
@@ -137,8 +156,8 @@ void hil_receive(HilCore *core, const uint8_t *bytes, size_t length, uint32_t no
    step. */
 size_t hil_flush(HilCore *core, uint8_t *out, size_t capacity, uint32_t now_us);
 
-/* One loop step: the safety state, the LED, and the frames due, written whole into `out` within
-   `capacity`. */
+/* One loop step: the safety state, the real-time update, the LED, and the frames due, written whole
+   into `out` within `capacity`. */
 void hil_step(HilCore *core, const HilStepIn *in, uint8_t *out, size_t capacity, HilStepOut *result);
 
 /* The cycle counter at the step's end, for its busy time. */
