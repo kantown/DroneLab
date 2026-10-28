@@ -84,6 +84,8 @@ export class HilCore {
   private lastTarget: Uint8Array | undefined;
   // The board rebooted with its params, mission and state wiped: the run cannot go on until reset().
   private restarted = false;
+  // The board disarmed since the last reset(): its state no longer matches a continuation of the run.
+  private disarmed = false;
   private lostFrames: number;
   private wasArmed = false;
 
@@ -108,6 +110,7 @@ export class HilCore {
         onRestart: () => {
           this.lastTarget = undefined;
           this.restarted = true;
+          this.wasArmed = false;
           if (this.pending) this.fail(new Error('the board restarted'));
         },
       }),
@@ -136,6 +139,7 @@ export class HilCore {
   reset(): void {
     this.lastTarget = undefined;
     this.restarted = false;
+    this.disarmed = false;
     this.call({ type: MESSAGE_TYPE_RESET });
   }
 
@@ -148,6 +152,7 @@ export class HilCore {
   update(sensors: SensorFrame, target: ControlTarget, dt: number): Promise<FlightOutput> {
     if (this.pending) return Promise.reject(new Error('an update is already in flight'));
     if (this.restarted) return Promise.reject(new Error('the board restarted: the run must be reset'));
+    if (this.disarmed) return Promise.reject(new Error('the board disarmed: the run must be reset'));
     const failure = this.failure ?? this.closedReason();
     this.failure = undefined;
     if (failure) {
@@ -203,18 +208,21 @@ export class HilCore {
   }
 
   // Silence ends in the timeout; a lost frame, a closed link and a disarm end the update at once. A
-  // lost frame may have been an ERROR, so one between updates fails the next.
+  // lost frame may have been an ERROR for a call sent since the last output, so one then fails the
+  // next update; with nothing sent it cannot have been. A disarm between updates fails the next.
   private watch() {
     const lost = this.session.report.lostFrames;
     if (lost > this.lostFrames) {
       this.lostFrames = lost;
-      return this.fail(new Error('a frame from the board was lost'));
+      if (this.pending || this.since.size > 0) return this.fail(new Error('a frame from the board was lost'));
     }
-    if (!this.pending) return;
-    const closed = this.closedReason();
+    const closed = this.pending && this.closedReason();
     if (closed) return this.fail(closed);
     const status = this.session.hilStatus;
     if (this.wasArmed && status?.state === HIL_STATE_DISARMED) {
+      this.wasArmed = false;
+      this.disarmed = true;
+      if (!this.pending) return;
       const reason = status.disarmReason === undefined ? 'an unknown reason' : (DISARMS[status.disarmReason] ?? `reason ${status.disarmReason}`);
       return this.fail(new Error(`the board disarmed, by ${reason}`));
     }

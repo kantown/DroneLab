@@ -1,5 +1,6 @@
 import {
   DEVICE_CAPABILITY_BUTTON,
+  DEVICE_CAPABILITY_HIL,
   DEVICE_CAPABILITY_I2C_SCAN,
   DEVICE_CAPABILITY_IMU,
   DEVICE_CAPABILITY_LED,
@@ -8,6 +9,10 @@ import {
   DIAG_FLAG_HEARTBEAT_FRESH,
   DIAG_FLAG_IMU_ANSWERING,
   DIAG_FLAG_LED_ON,
+  HIL_FLAG_HEARTBEAT_FRESH,
+  HIL_FLAG_SEQUENCE_GAP,
+  HIL_STATE_LOCKSTEP,
+  HIL_STATE_REAL_TIME,
   IMU_SAMPLE_FLAG_READ_FAILED,
   IMU_SAMPLE_FLAG_SATURATED,
   LED_MODE_BLINK,
@@ -18,6 +23,7 @@ import {
 import { LINK_LOST_MS, type DeviceClock, type DeviceSession, type LinkState, type TimedImuSample } from '@dronelab/telemetry';
 import { memo, useMemo, useState, type ReactNode } from 'react';
 
+import { disarmedBy } from '../hil';
 import { downloadBytes, logFileName } from '../recordingFile';
 import { TimeChartView, useWidth, type Marker, type TimeSeries } from '../TimeChart';
 import {
@@ -58,6 +64,12 @@ const CAPABILITIES: readonly [number, string][] = [
   [DEVICE_CAPABILITY_SERVO, 'Servo PWM'],
   [DEVICE_CAPABILITY_IMU, 'IMU'],
   [DEVICE_CAPABILITY_I2C_SCAN, 'I²C scan'],
+];
+
+// The HIL firmware drives no PWM and reads no IMU (MUST 8): what it lacks is by design, not missing.
+const HIL_CAPABILITIES: readonly [number, string][] = [
+  [DEVICE_CAPABILITY_BUTTON, 'Button'],
+  [DEVICE_CAPABILITY_HIL, 'HIL'],
 ];
 
 const LED_MODES: readonly [LedMode, string][] = [
@@ -132,11 +144,14 @@ function BoardView({ session, clock, schedule, error }: { session: DeviceSession
   const view = useSessionView(session, clock, schedule);
   const link = session.linkState;
   const blocked = link === 'closed' ? 'the port is closed' : (session.readOnly ?? (link === 'lost' ? 'the link is lost' : undefined));
-  const { info, status, header } = session;
+  const { info, header } = session;
+  const hil = session.firmware === 'hil';
+  // Both firmwares report the loop and the link under the same names.
+  const status = session.status ?? session.hilStatus;
   const report = session.report;
   const lastRestart = session.restarts.at(-1);
   const nominalNs = info?.loopRateHz ? 1e9 / info.loopRateHz : undefined;
-  const flags = status?.flags ?? 0;
+  const heard = session.status ? (session.status.flags ?? 0) & DIAG_FLAG_HEARTBEAT_FRESH : (session.hilStatus?.flags ?? 0) & HIL_FLAG_HEARTBEAT_FRESH;
   const capabilities = info?.capabilities;
 
   return (
@@ -175,7 +190,7 @@ function BoardView({ session, clock, schedule, error }: { session: DeviceSession
         >
           {capabilities !== undefined && (
             <ul className="capabilities" aria-label="Capabilities">
-              {CAPABILITIES.map(([bit, label]) => {
+              {(hil ? HIL_CAPABILITIES : CAPABILITIES).map(([bit, label]) => {
                 const has = (capabilities & bit) !== 0;
                 return (
                   <li key={label} className={has ? 'has' : 'lacks'}>
@@ -195,7 +210,7 @@ function BoardView({ session, clock, schedule, error }: { session: DeviceSession
           facts={[
             ['State', LINK_STATES[link]],
             ['Last frame', view.lastFrameAgeMs === undefined ? 'none yet' : `${Math.round(view.lastFrameAgeMs)} ms ago`],
-            ['Heartbeat', status ? (flags & DIAG_FLAG_HEARTBEAT_FRESH ? 'heard by the board' : 'not heard by the board') : '—'],
+            ['Heartbeat', status ? (heard ? 'heard by the board' : 'not heard by the board') : '—'],
             ['Frames', view.rates ? `${view.rates.inHz.toFixed(0)}/s in, ${view.rates.outHz.toFixed(0)}/s out` : `${session.framesReceived} in, ${session.framesSent} out`],
             ['Host saw', `${report.badCrc} bad CRC, ${report.lostFrames} lost, ${report.skippedBytes} bytes skipped`],
             ['Board saw', status ? `${count(status.badCrc)} bad CRC, ${count(status.sequenceGaps)} gaps, ${count(status.uartOverruns)} overruns, ${count(status.framesDropped)} dropped` : '—'],
@@ -221,12 +236,54 @@ function BoardView({ session, clock, schedule, error }: { session: DeviceSession
           ]}
         />
 
-        {/* A board that restarts boots disarmed with its LED blinking, so what the controls last sent no longer holds. */}
-        <ServoCard key={`servo-${session.restarts.length}`} session={session} blocked={blocked} />
-        <GpioCard key={`gpio-${session.restarts.length}`} session={session} blocked={blocked} />
-        <ImuCard session={session} blocked={blocked} />
+        {hil ? (
+          <HilCard session={session} />
+        ) : (
+          <>
+            {/* A board that restarts boots disarmed with its LED blinking, so what the controls last sent no longer holds. */}
+            <ServoCard key={`servo-${session.restarts.length}`} session={session} blocked={blocked} />
+            <GpioCard key={`gpio-${session.restarts.length}`} session={session} blocked={blocked} />
+            <ImuCard session={session} blocked={blocked} />
+          </>
+        )}
       </div>
     </div>
+  );
+}
+
+// The flight-core on the board, from HIL_STATUS (docs/milestones/m7.md, Web). Arm HIL is in the
+// Simulation view, with the run it is for.
+function HilCard({ session }: { session: DeviceSession }) {
+  const status = session.hilStatus;
+  const state = status?.state;
+  const { computeMinNs: min, computeMeanNs: mean, computeMaxNs: max } = status ?? {};
+  return (
+    <Facts
+      title="HIL"
+      className="hardware-hil"
+      facts={[
+        [
+          'State',
+          status === undefined
+            ? '—'
+            : state === HIL_STATE_LOCKSTEP
+              ? 'armed, lockstep'
+              : state === HIL_STATE_REAL_TIME
+                ? 'armed, real-time'
+                : `disarmed, ${disarmedBy(status.disarmReason)}`,
+        ],
+        ['Sequence', status ? ((status.flags ?? 0) & HIL_FLAG_SEQUENCE_GAP ? 'a gap, refused until a RESET in sequence' : 'in order') : '—'],
+        ['Updates', status ? `${count(status.updates)}, the last tick ${count(status.lastTick)}` : '—'],
+        ['flight_update', status?.updates && min !== undefined && mean !== undefined && max !== undefined ? `${us(min)} to ${us(max)}, ${us(mean)} mean` : '—'],
+        [
+          'Real-time',
+          state === HIL_STATE_REAL_TIME
+            ? `${count(status?.staleTicks)} stale ticks, ${count(status?.skippedInputs)} skipped inputs, input age ${count(status?.inputAgeMeanUs)} µs mean, ${count(status?.inputAgeMaxUs)} µs longest`
+            : '—',
+        ],
+        ['Button', `${count(status?.buttonPresses)} presses`],
+      ]}
+    />
   );
 }
 
