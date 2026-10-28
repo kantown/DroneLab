@@ -3,6 +3,7 @@ import type { BaroParams, GpsParams, ImuParams, MagParams } from '@dronelab/sim-
 import {
   createQuadSim,
   type AsyncFlightCore,
+  type CoreControl,
   type QuadEvent,
   type QuadEventAt,
   type QuadSample,
@@ -66,6 +67,8 @@ const onBoard = (core: SimCore): core is BoardCore => 'board' in core;
 interface Run {
   sim: QuadSimHalves;
   board: BoardCore | undefined;
+  // Sends the calls the run made while an older run's update was out.
+  sendCalls(): void;
   // The ticks still asked for.
   owed: number;
   // Whether an update has gone out: a board that disarms after that cannot carry the run on.
@@ -76,6 +79,31 @@ interface Run {
 const NO_EVENTS: readonly QuadEventAt[] = [];
 
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+// A board's calls, held until open(). An ERROR for one sent while an update is out would fail that
+// update, whose output a new run drops, and the board would go on without it.
+function heldCalls(board: AsyncFlightCore) {
+  const held: (() => void)[] = [];
+  let open = false;
+  const send = (call: () => void) => (open ? call() : held.push(call));
+  const core: CoreControl = {
+    setParams: (params) => send(() => board.setParams(params)),
+    reset: () => send(() => board.reset()),
+    // The board's refusal fails the next update, as HilCore's does.
+    loadMission: (waypoints, current) => {
+      const items = [...waypoints];
+      send(() => board.loadMission(items, current));
+      return true;
+    },
+  };
+  return {
+    core,
+    open() {
+      open = true;
+      for (const call of held.splice(0)) call();
+    },
+  };
+}
 
 // A new scenario, schedule or core starts a new run, which plays the schedule.
 export function useQuadSim(scenario: QuadScenario, core: SimCore | null, schedule = NO_EVENTS): QuadSimHook {
@@ -157,19 +185,23 @@ export function useQuadSim(scenario: QuadScenario, core: SimCore | null, schedul
       const { sensors, target, dtS } = r.sim.sense();
       updateOut.current = true;
       r.sent = true;
+      const settled = () => {
+        updateOut.current = false;
+        run.current?.sendCalls();
+      };
       r.board.board.update(sensors, target, dtS).then(
         (output) => {
-          updateOut.current = false;
           if (run.current === r && r.halted === undefined) {
             r.sim.advance(output);
             r.owed--;
             publishSoon();
           }
+          settled();
           pump();
         },
         (reason: unknown) => {
-          updateOut.current = false;
           if (run.current === r) stop(r, reasonOf(reason));
+          settled();
           pump();
         },
       );
@@ -179,13 +211,14 @@ export function useQuadSim(scenario: QuadScenario, core: SimCore | null, schedul
 
   const reset = useCallback(
     (events = schedule) => {
-      run.current = core && {
-        sim: onBoard(core) ? createQuadSim(scenario, core.board, events) : createQuadSim(scenario, core, events),
-        board: onBoard(core) ? core : undefined,
-        owed: 0,
-        sent: false,
-        halted: undefined,
-      };
+      if (!core) run.current = null;
+      else if (!onBoard(core)) run.current = { sim: createQuadSim(scenario, core, events), board: undefined, sendCalls: () => {}, owed: 0, sent: false, halted: undefined };
+      else {
+        // The run's PARAMS, RESET and mission go once an older run's update is out of the way.
+        const calls = heldCalls(core.board);
+        run.current = { sim: createQuadSim(scenario, calls.core, events), board: core, sendCalls: calls.open, owed: 0, sent: false, halted: undefined };
+        if (!updateOut.current) calls.open();
+      }
       publish();
     },
     [scenario, core, schedule, publish],

@@ -47,8 +47,9 @@ function useTickRate(tick: number, clock: DeviceClock) {
   const seen = useRef<{ atMs: number; tick: number }[]>([]);
   const now = clock.now();
   const history = seen.current;
+  // A new run starts again from tick 0.
+  if (tick < (history.at(-1)?.tick ?? 0)) history.length = 0;
   if (history.at(-1)?.tick !== tick) history.push({ atMs: now, tick });
-  if (tick < (history[0]?.tick ?? 0)) history.splice(0, history.length - 1);
   while (history.length > 2 && now - history[1]!.atMs > WINDOW_MS) history.shift();
   const first = history[0]!;
   const spanS = (now - first.atMs) / 1000;

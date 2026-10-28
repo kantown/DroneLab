@@ -10,6 +10,7 @@ import {
   FrameParser,
   LOG_SOURCE_HIL,
   MESSAGE_TYPE_SENSOR_FRAME,
+  RESET_CAUSE_POWER,
 } from '@dronelab/flight-wasm';
 import { createQuadSim, quadRollRecovery } from '@dronelab/scenarios';
 import { DeviceSession, FakeHilBoard, HilCore, ManualClock, MockTransport } from '@dronelab/telemetry';
@@ -20,6 +21,7 @@ import { runLogModel } from '../src/compareRun';
 import { boardCore, hilRunCore, STOP_ALL_REASON } from '../src/hil';
 import { runLogInput } from '../src/runLog';
 import { useQuadSim } from '../src/useQuadSim';
+import { useTimeline } from '../src/useTimeline';
 
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
 const scenario = quadRollRecovery;
@@ -27,7 +29,7 @@ const scenario = quadRollRecovery;
 afterEach(cleanup);
 
 // The hook over a HIL board joined on a mock link, the board not armed; `frames` holds the
-// SENSOR_FRAME ticks as the board receives them.
+// SENSOR_FRAME ticks as the board receives them. The timeline plays from the start.
 async function boardRun(answerDelayMs = 0) {
   const clock = new ManualClock();
   const [host, device] = MockTransport.pair();
@@ -48,8 +50,14 @@ async function boardRun(answerDelayMs = 0) {
   session.start();
   const hil = new HilCore(session, clock);
   const core = boardCore(session, hil);
-  const view = renderHook(() => useQuadSim(scenario, core));
+  const view = renderHook(() => {
+    const { live } = useQuadSim(scenario, core);
+    return { live, timeline: useTimeline(live, scenario.controlDtS) };
+  });
   const live = () => view.result.current.live!;
+  const timeline = () => view.result.current.timeline;
+  // Before the board is armed, so no frame asks for ticks.
+  act(() => timeline().pause());
   // Then 100 ms on, so the session has the board's status saying so.
   const arm = async () => {
     session.arm(ARM_MODE_HIL_LOCKSTEP);
@@ -59,7 +67,7 @@ async function boardRun(answerDelayMs = 0) {
   const answer = async (count: number) => {
     for (let i = 0; i < count; i++) await act(async () => clock.advance(answerDelayMs));
   };
-  return { clock, board, session, hil, live, frames, arm, answer };
+  return { clock, board, session, hil, live, timeline, frames, arm, answer };
 }
 
 // The samples of the same scenario on a WASM core, ticks 0 to `ticks` - 1.
@@ -128,4 +136,64 @@ it('saves a log naming the STM32 core and hardware in the loop', async () => {
   await waitFor(() => expect(live().tick).toBe(3));
   const { start } = runLogModel(runLogInput(scenario, live(), null, hilRunCore(hil))!);
   expect(start).toMatchObject({ platform: CORE_PLATFORM_STM32, source: LOG_SOURCE_HIL, coreId: hil.coreId });
+});
+
+it('stops the run when the board disarmed between updates, though armed again', async () => {
+  const { clock, board, live, arm } = await boardRun();
+  await arm();
+  await act(async () => live().step(3));
+  await waitFor(() => expect(live().tick).toBe(3));
+  board.pressButton();
+  await act(async () => clock.advance(100));
+  await arm();
+  await act(async () => live().step(3));
+  expect(live().halted).toBe('the board disarmed: the run must be reset');
+});
+
+it("sends a reset run's calls once the update in flight is answered, so the board's refusal stops it", async () => {
+  const { board, live, arm, answer } = await boardRun(5);
+  await arm();
+  await act(async () => live().step(3));
+  board.refuseMissions(true);
+  act(() => live().reset());
+  await act(async () => live().step(3));
+  await answer(3);
+  expect(live().halted).toMatch(/^the board refused MISSION_LOAD \(sequence \d+\): out of range$/);
+});
+
+it('goes on after a frame from the board was lost while nothing was asked of it', async () => {
+  const { clock, board, live, arm } = await boardRun();
+  await arm();
+  await act(async () => live().step(3));
+  await waitFor(() => expect(live().tick).toBe(3));
+  board.dropNext('out');
+  await act(async () => clock.advance(200));
+  act(() => live().reset());
+  await act(async () => live().step(3));
+  expect(live().halted).toBeUndefined();
+  await waitFor(() => expect(live().tick).toBe(3));
+});
+
+it('names the build the board runs now, after it was flashed with another', async () => {
+  const { clock, board, hil } = await boardRun();
+  const run = hilRunCore(hil);
+  const reflashed = (hil.coreId + 1) >>> 0;
+  Object.assign(board, { coreId: reflashed });
+  board.restart(RESET_CAUSE_POWER);
+  clock.advance(100);
+  expect({ ...run }).toEqual({ coreId: reflashed, sourceId: hil.sourceId, platform: CORE_PLATFORM_STM32, source: LOG_SOURCE_HIL });
+});
+
+it('asks the board for no more ticks on Pause, also when running to the end, which shows as playing', async () => {
+  const { live, timeline, frames, arm, answer } = await boardRun(5);
+  await arm();
+  act(() => timeline().runToEnd());
+  expect(timeline().playing).toBe(true);
+  await answer(3);
+  const sent = frames.length;
+  act(() => timeline().togglePlay());
+  expect(timeline().playing).toBe(false);
+  await answer(5);
+  expect(frames).toHaveLength(sent);
+  await waitFor(() => expect(live().tick).toBe(sent));
 });

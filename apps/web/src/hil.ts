@@ -37,8 +37,20 @@ export function boardCore(session: DeviceSession, hil: HilCore): BoardCore {
   };
 }
 
-// The board's flight-core, from its LOG_START, running the sim in the loop.
-export const hilRunCore = (hil: HilCore): RunCore => ({ coreId: hil.coreId, sourceId: hil.sourceId, platform: hil.platform, source: LOG_SOURCE_HIL });
+// The board's flight-core, from its LOG_START, running the sim in the loop. Read when the log is
+// written: the board may have been flashed with another build since.
+export const hilRunCore = (hil: HilCore): RunCore => ({
+  get coreId() {
+    return hil.coreId;
+  },
+  get sourceId() {
+    return hil.sourceId;
+  },
+  get platform() {
+    return hil.platform;
+  },
+  source: LOG_SOURCE_HIL,
+});
 
 export interface RoundTrips {
   medianMs: number;
