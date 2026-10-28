@@ -45,6 +45,12 @@
       "set": "LogFlags",
       "doc": "Converted from a JSON recording, which writes -0 as 0: a replay check counts 0 and -0 as equal."
     },
+    {
+      "name": "LOG_FLAG_REAL_TIME",
+      "bit": 2,
+      "set": "LogFlags",
+      "doc": "A real-time HIL run: each HIL_TICK names the input the board used, and no FLIGHT_OUTPUT is logged, so it does not replay open-loop."
+    },
     { "name": "SIM_TRUTH_FLAG_HELD", "bit": 0, "set": "SimTruthFlags", "doc": "The vehicle was held at rest this tick, before its release." }
 ,
     { "name": "DIAG_FLAG_HEARTBEAT_FRESH", "bit": 0, "set": "DiagFlags", "doc": "A HEARTBEAT came within the last 500 ms." },
@@ -78,7 +84,26 @@
       "doc": "SERVO_SET drives a servo while the bench is armed."
     },
     { "name": "DEVICE_CAPABILITY_IMU", "bit": 3, "set": "DeviceCapabilities", "doc": "An MPU6050 is read, and IMU_STREAM streams it." },
-    { "name": "DEVICE_CAPABILITY_I2C_SCAN", "bit": 4, "set": "DeviceCapabilities", "doc": "I2C_SCAN probes the I2C bus." }
+    { "name": "DEVICE_CAPABILITY_I2C_SCAN", "bit": 4, "set": "DeviceCapabilities", "doc": "I2C_SCAN probes the I2C bus." },
+    {
+      "name": "DEVICE_CAPABILITY_HIL",
+      "bit": 5,
+      "set": "DeviceCapabilities",
+      "doc": "flight-core runs on the board: ARM takes the HIL modes, and PARAMS, RESET, MISSION_LOAD, CONTROL_TARGET and SENSOR_FRAME are calls to it."
+    },
+    { "name": "HIL_FLAG_HEARTBEAT_FRESH", "bit": 0, "set": "HilFlags", "doc": "A HEARTBEAT came within the last 500 ms." },
+    {
+      "name": "HIL_FLAG_CONTRACT_MATCH",
+      "bit": 1,
+      "set": "HilFlags",
+      "doc": "The last HEARTBEAT carried this board's contract hash, so it takes calls and commands."
+    },
+    {
+      "name": "HIL_FLAG_SEQUENCE_GAP",
+      "bit": 2,
+      "set": "HilFlags",
+      "doc": "A gap in the host's sequence that no RESET arriving in sequence has cleared yet: every SENSOR_FRAME is refused."
+    }
   ],
   "enums": [
     {
@@ -126,7 +151,7 @@
         { "name": "MESSAGE_TYPE_FLIGHT_OUTPUT", "value": 9, "doc": "What that update returned." },
         { "name": "MESSAGE_TYPE_SIM_TRUTH", "value": 10, "doc": "The sim's true state in a tick, for display and comparison." },
         { "name": "MESSAGE_TYPE_MARKER", "value": 11, "doc": "A scenario event in a tick, for display only." },
-        { "name": "MESSAGE_TYPE_ARM", "value": 16, "doc": "Arms the bench, given a heartbeat no older than 500 ms that matched the contract." },
+        { "name": "MESSAGE_TYPE_ARM", "value": 16, "doc": "Arms in its mode, given a heartbeat no older than 500 ms that matched the contract." },
         { "name": "MESSAGE_TYPE_DISARM", "value": 17, "doc": "Turns every output off, under any contract. Frozen." },
         { "name": "MESSAGE_TYPE_PARAMETER_GET", "value": 18, "doc": "Reserved." },
         { "name": "MESSAGE_TYPE_PARAMETER_SET", "value": 19, "doc": "Reserved." },
@@ -140,7 +165,9 @@
         { "name": "MESSAGE_TYPE_I2C_SCAN", "value": 37, "doc": "Probes the I2C bus's addresses." },
         { "name": "MESSAGE_TYPE_I2C_SCAN_RESULT", "value": 38, "doc": "The addresses that answered a scan." },
         { "name": "MESSAGE_TYPE_SERVO_SET", "value": 39, "doc": "Sets a servo's pulse while the bench is armed." },
-        { "name": "MESSAGE_TYPE_LED_SET", "value": 40, "doc": "Sets how a user LED shows." }
+        { "name": "MESSAGE_TYPE_LED_SET", "value": 40, "doc": "Sets how a user LED shows." },
+        { "name": "MESSAGE_TYPE_HIL_STATUS", "value": 48, "doc": "The HIL firmware's state, at 10 Hz." },
+        { "name": "MESSAGE_TYPE_HIL_TICK", "value": 49, "doc": "One update of the board's real-time loop." }
       ]
     },
     {
@@ -177,7 +204,15 @@
     {
       "name": "ArmMode",
       "doc": "What ARM arms. 0 is never a mode.",
-      "values": [{ "name": "ARM_MODE_BENCH", "value": 1, "doc": "The bench: SERVO_SET moves the servo." }]
+      "values": [
+        { "name": "ARM_MODE_BENCH", "value": 1, "doc": "The bench: SERVO_SET moves the servo." },
+        { "name": "ARM_MODE_HIL_LOCKSTEP", "value": 2, "doc": "HIL in lockstep: each SENSOR_FRAME runs one update, answered by its FLIGHT_OUTPUT." },
+        {
+          "name": "ARM_MODE_HIL_REAL_TIME",
+          "value": 3,
+          "doc": "HIL in real-time: the board's 500 Hz loop updates with the newest SENSOR_FRAME, and sends each update as HIL_TICK."
+        }
+      ]
     },
     {
       "name": "ErrorCode",
@@ -190,9 +225,19 @@
           "value": 3,
           "doc": "A command while the last HEARTBEAT did not carry the board's contract hash; the detail is the board's hash."
         },
-        { "name": "ERROR_NOT_ARMED", "value": 4, "doc": "A command that needs the bench armed." },
+        { "name": "ERROR_NOT_ARMED", "value": 4, "doc": "A command that needs the board armed." },
         { "name": "ERROR_OUT_OF_RANGE", "value": 5, "doc": "A value outside what its field takes; the detail is the value." },
-        { "name": "ERROR_NO_HEARTBEAT", "value": 6, "doc": "ARM without a HEARTBEAT in the last 500 ms." }
+        { "name": "ERROR_NO_HEARTBEAT", "value": 6, "doc": "ARM without a HEARTBEAT in the last 500 ms." },
+        {
+          "name": "ERROR_SEQUENCE_GAP",
+          "value": 7,
+          "doc": "A SENSOR_FRAME after a gap in the host's sequence that no RESET arriving in sequence has cleared; the detail is the first sequence missing."
+        },
+        {
+          "name": "ERROR_TICK_ORDER",
+          "value": 8,
+          "doc": "A SENSOR_FRAME whose tick is neither the last one run plus one nor the first after a RESET; the detail is the last tick run."
+        }
       ]
     },
     { "name": "Board", "doc": "The board a firmware runs on. 0 is never one.", "values": [{ "name": "BOARD_NUCLEO_F411RE", "value": 1 }] },
@@ -234,6 +279,14 @@
         { "name": "LED_MODE_OFF", "value": 0 },
         { "name": "LED_MODE_ON", "value": 1 },
         { "name": "LED_MODE_BLINK", "value": 2, "doc": "At 1 Hz, as from boot." }
+      ]
+    },
+    {
+      "name": "HilState",
+      "values": [
+        { "name": "HIL_STATE_DISARMED", "value": 0, "doc": "No update runs." },
+        { "name": "HIL_STATE_LOCKSTEP", "value": 1, "doc": "Armed in lockstep." },
+        { "name": "HIL_STATE_REAL_TIME", "value": 2, "doc": "Armed in real-time." }
       ]
     }
   ],
@@ -748,7 +801,54 @@
         { "name": "pulse_us", "type": "u32", "doc": "Within the DeviceInfo's servo limits." }
       ]
     },
-    { "name": "LedSet", "fields": [{ "name": "mode", "type": "LedMode" }] }
+    { "name": "LedSet", "fields": [{ "name": "mode", "type": "LedMode" }] },
+    {
+      "name": "HilStatus",
+      "doc": "Times and counts since boot, but the loop's period and busy time, flight_update's times and the inputs' ages, which cover the steps since the last status; a time with nothing to cover is 0.",
+      "fields": [
+        { "name": "state", "type": "HilState" },
+        { "name": "disarm_reason", "type": "DisarmReason", "doc": "The last disarm's." },
+        { "name": "flags", "type": "u32", "set": "HilFlags" },
+        { "name": "uptime_ms", "type": "u32" },
+        { "name": "updates", "type": "u32", "doc": "flight_update calls, in either mode." },
+        { "name": "last_tick", "type": "u32", "doc": "The tick of the last update's input." },
+        { "name": "compute_min_ns", "type": "u32", "doc": "flight_update's shortest time." },
+        { "name": "compute_mean_ns", "type": "u32" },
+        { "name": "compute_max_ns", "type": "u32" },
+        { "name": "loop_steps", "type": "u32", "doc": "The 500 Hz loop's, which runs in both modes and disarmed." },
+        { "name": "period_min_ns", "type": "u32" },
+        { "name": "period_max_ns", "type": "u32" },
+        { "name": "period_mean_ns", "type": "u32" },
+        { "name": "busy_max_ns", "type": "u32", "doc": "The longest step, from its start to its end." },
+        { "name": "overruns", "type": "u32", "doc": "Loop ticks that came before the last step had finished." },
+        { "name": "stale_ticks", "type": "u32", "doc": "Real-time ticks whose newest input an earlier tick had already used." },
+        { "name": "skipped_inputs", "type": "u32", "doc": "Real-time inputs a newer one replaced before any tick used them." },
+        { "name": "input_age_mean_us", "type": "u32", "doc": "From an input's parse to the real-time update that used it." },
+        { "name": "input_age_max_us", "type": "u32" },
+        { "name": "frames_received", "type": "u32" },
+        { "name": "bad_crc", "type": "u32" },
+        { "name": "skipped_bytes", "type": "u32", "doc": "Bytes the parser skipped looking for a frame." },
+        { "name": "uart_overruns", "type": "u32" },
+        { "name": "sequence_gaps", "type": "u32", "doc": "Gaps in the host's sequence." },
+        { "name": "frames_dropped", "type": "u32", "doc": "Frames the board dropped for want of room to send them." },
+        { "name": "button_presses", "type": "u32" }
+      ]
+    },
+    {
+      "name": "HilTick",
+      "fields": [
+        { "name": "step", "type": "u32", "doc": "The loop step it ran in." },
+        { "name": "input_tick", "type": "u32", "doc": "The tick of the SENSOR_FRAME it used." },
+        { "name": "input_age_us", "type": "u32", "doc": "From that frame's parse to this update." },
+        { "name": "dt_s", "type": "f32", "doc": "The dt the core was given: the loop's period on the board's cycle counter." },
+        { "name": "compute_ns", "type": "u32", "doc": "flight_update's time." },
+        { "name": "motor_front_left", "type": "f32" },
+        { "name": "motor_front_right", "type": "f32" },
+        { "name": "motor_rear_right", "type": "f32" },
+        { "name": "motor_rear_left", "type": "f32" },
+        { "name": "flags", "type": "u32", "set": "FlightFlags" }
+      ]
+    }
   ],
   "messages": [
     { "type": "MESSAGE_TYPE_HEARTBEAT", "payload": "Heartbeat" },
@@ -776,6 +876,8 @@
     { "type": "MESSAGE_TYPE_I2C_SCAN" },
     { "type": "MESSAGE_TYPE_I2C_SCAN_RESULT", "payload": "I2cScanResult" },
     { "type": "MESSAGE_TYPE_SERVO_SET", "payload": "ServoSet" },
-    { "type": "MESSAGE_TYPE_LED_SET", "payload": "LedSet" }
+    { "type": "MESSAGE_TYPE_LED_SET", "payload": "LedSet" },
+    { "type": "MESSAGE_TYPE_HIL_STATUS", "payload": "HilStatus" },
+    { "type": "MESSAGE_TYPE_HIL_TICK", "payload": "HilTick" }
   ]
 }

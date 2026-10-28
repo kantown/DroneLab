@@ -11,6 +11,8 @@ import {
   MESSAGE_TYPE_FLIGHT_OUTPUT,
   MESSAGE_TYPE_HEADER_REQUEST,
   MESSAGE_TYPE_HEARTBEAT,
+  MESSAGE_TYPE_HIL_STATUS,
+  MESSAGE_TYPE_HIL_TICK,
   MESSAGE_TYPE_I2C_SCAN,
   MESSAGE_TYPE_I2C_SCAN_RESULT,
   MESSAGE_TYPE_IMU_SAMPLE,
@@ -177,7 +179,7 @@ describe('Link over readLog chunks', () => {
     expect(model.markers).toEqual(telemetry.markers);
   });
 
-  it('decodes the bench messages', () => {
+  it('decodes the bench and HIL messages', () => {
     const types: number[] = [
       MESSAGE_TYPE_HEARTBEAT,
       MESSAGE_TYPE_ARM,
@@ -192,6 +194,8 @@ describe('Link over readLog chunks', () => {
       MESSAGE_TYPE_I2C_SCAN_RESULT,
       MESSAGE_TYPE_SERVO_SET,
       MESSAGE_TYPE_LED_SET,
+      MESSAGE_TYPE_HIL_STATUS,
+      MESSAGE_TYPE_HIL_TICK,
     ];
     const sent = types.map((type, i): Message => {
       const { payload } = MESSAGES.find((row) => row.type === type)!;
