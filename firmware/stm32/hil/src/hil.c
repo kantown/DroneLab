@@ -343,3 +343,7 @@ void hil_step(HilCore *core, const HilStepIn *in, uint8_t *out, size_t capacity,
 void hil_step_end(HilCore *core, uint32_t end_cycles) {
     diag_loop_end(&core->loop, end_cycles);
 }
+
+void hil_busy(HilCore *core, uint32_t start_cycles, uint32_t end_cycles) {
+    diag_loop_busy(&core->loop, start_cycles, end_cycles);
+}

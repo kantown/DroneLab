@@ -84,7 +84,10 @@ int main(void) {
         uint32_t ticks = board_loop_wait_or_receive();
         uint32_t start_cycles = board_cycles();
         receive();
-        if (ticks == 0u) continue;
+        if (ticks == 0u) {
+            hil_busy(&core, start_cycles, board_cycles());
+            continue;
+        }
 
         BoardUartCounters uart = board_uart_counters();
         HilStepIn in = {
