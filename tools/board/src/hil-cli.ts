@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs, styleText } from 'node:util';
 
 import { createFlightCore } from '@dronelab/flight-wasm';
-import { systemClock, type RunComparison } from '@dronelab/telemetry';
+import { ESTIMATE_ATTITUDE, ESTIMATE_POSITION, TRUTH_ATTITUDE, TRUTH_POSITION, systemClock, type RunComparison } from '@dronelab/telemetry';
 
 import { simId } from '../../../apps/web/plugins/simId';
 import { builtFirmwareId, findPort } from './board';
@@ -17,13 +17,34 @@ const SHOWN = 5;
 const mark = (ok: boolean) => (ok ? styleText('green', '✓') : styleText('red', '✗'));
 const line = (name: string, ok: boolean, detail: string) => console.log(`  ${mark(ok)} ${name.padEnd(12)} ${detail}`);
 
-// The fields that differ most, largest first; nothing when the runs are identical.
-function differences(comparison: RunComparison | undefined): string[] {
-  const differing = (comparison?.fields ?? []).filter(({ largest }) => largest !== undefined && largest.value !== 0);
-  return differing
-    .sort((a, b) => Math.abs(b.largest!.value) - Math.abs(a.largest!.value))
-    .slice(0, SHOWN)
-    .map(({ path, largest, rms }) => `${path}: ${largest!.value.toPrecision(3)} at ${largest!.tS.toFixed(3)} s, rms ${rms!.toPrecision(3)}`);
+// Truth before the estimate, in mm and degrees, also when they are 0.
+function derivedDifferences({ derived }: RunComparison): string[] {
+  return [TRUTH_POSITION, TRUTH_ATTITUDE, ESTIMATE_POSITION, ESTIMATE_ATTITUDE].flatMap((path) => {
+    const entry = derived.find((candidate) => candidate.path === path);
+    if (entry?.largest === undefined) return [];
+    const attitude = entry.kind === 'attitude';
+    const shown = (value: number) => (attitude ? `${((value * 180) / Math.PI).toFixed(4)}°` : `${(value * 1000).toFixed(3)} mm`);
+    const what = `${path.startsWith('truth.') ? 'truth' : 'estimated'} ${attitude ? 'attitude' : 'horizontal position'}`;
+    return [`${what}: ${shown(entry.largest.value)} at ${entry.largest.tS.toFixed(3)} s, rms ${shown(entry.rms!)}`];
+  });
+}
+
+// The motors, then the other outputs, then the rest, each in the order they diverged: their units
+// differ, so their sizes do not rank them.
+function fieldDifferences(comparison: RunComparison | undefined): string[] {
+  const differing = (comparison?.fields ?? []).filter(({ firstDivergence }) => firstDivergence !== undefined);
+  const motor = (path: string) => path.startsWith('output.motor_');
+  const groups = [
+    differing.filter(({ path }) => motor(path)),
+    differing.filter(({ path }) => path.startsWith('output.') && !motor(path)),
+    differing.filter(({ path }) => !path.startsWith('output.')),
+  ];
+  return groups.flatMap((group) =>
+    group
+      .sort((a, b) => a.firstDivergence!.tick - b.firstDivergence!.tick)
+      .slice(0, SHOWN)
+      .map(({ path, firstDivergence, largest, rms }) => `${path}: from ${firstDivergence!.tS.toFixed(3)} s, largest ${largest!.value.toPrecision(3)} at ${largest!.tS.toFixed(3)} s, rms ${rms!.toPrecision(3)}`),
+  );
 }
 
 // Cut to `durationS`, with the events past the end dropped.
@@ -75,11 +96,11 @@ export async function main(args: string[]): Promise<number> {
       console.log(`    timing: ${rate}round trip ${median.toFixed(2)} ms median, ${p99.toFixed(2)} ms p99${compute}`);
     }
     if (run.comparison) {
-      const differing = differences(run.comparison);
-      console.log(`    against WASM: ${differing.length ? '' : 'identical'}`);
-      for (const difference of differing) console.log(`      ${difference}`);
+      const fields = fieldDifferences(run.comparison);
+      console.log(`    against WASM: ${fields.length ? '' : 'no field differs'}`);
+      for (const difference of [...derivedDifferences(run.comparison), ...fields]) console.log(`      ${difference}`);
     }
-    for (const difference of differences(run.replayComparison)) console.log(`    replayed output, ${difference}`);
+    for (const difference of fieldDifferences(run.replayComparison)) console.log(`    replayed output, ${difference}`);
     if (values.save !== undefined && run.log) {
       const file = join(values.save, `${run.name.toLowerCase().replace(/\s+/g, '-')}.dlog`);
       writeFileSync(file, run.log);

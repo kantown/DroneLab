@@ -119,6 +119,9 @@ function verdictText(verdict: QuadVerdict): string {
   return verdict.passed ? 'pass' : `fail (${verdict.failures.join('; ')})`;
 }
 
+// Without when: on a board that is not bit for bit, a criterion may fail a little earlier or later.
+const failedCriteria = ({ failures }: QuadVerdict) => failures.map((failure) => failure.replace(/ violated at t=\S+ s$/, '')).join('\n');
+
 function modelOf(bytes: Uint8Array): LogModel {
   const read = readLog(bytes);
   if (!read.ok) throw new Error(`the run's own log does not read: ${read.reason}`);
@@ -184,7 +187,8 @@ async function run(
   const check = (checkName: string, ok: boolean, detail: string) => checks.push({ name: checkName, ok, detail });
   const context = { origin: scenario.origin, mission: scenario.mission, flight: scenario.flight, events: schedule };
 
-  // Before arming: a long WASM run blocks the event loop, and with it the heartbeat.
+  // Before arming, as it blocks the event loop and with it the heartbeat timer, which keeps an armed
+  // board armed. ARM needs a fresh heartbeat too, and arm() sends one.
   progress(`${name}: on WASM`);
   const wasmCore = await options.wasmCore();
   const reference = createQuadSim(scenario, wasmCore, schedule);
@@ -198,9 +202,11 @@ async function run(
   let statusSeen = session.hilStatus;
   const stopWatching = session.subscribe(() => {
     const status = session.hilStatus;
-    if (status === undefined || status === statusSeen || !session.armed) return;
+    if (status === undefined || status === statusSeen) return;
+    // A status's compute times cover the updates since the one before; with none they are 0.
+    const updated = (status.updates ?? 0) > (statusSeen?.updates ?? 0);
     statusSeen = status;
-    if (status.updates) computes.push({ meanNs: status.computeMeanNs ?? 0, maxNs: status.computeMaxNs ?? 0 });
+    if (updated) computes.push({ meanNs: status.computeMeanNs ?? 0, maxNs: status.computeMaxNs ?? 0 });
   });
   let sim: QuadSimHalves | undefined;
   let failure: string | undefined;
@@ -257,7 +263,8 @@ async function run(
   if (failure === undefined && log) {
     const hilVerdict = evaluateQuadRun(hilSamples, scenario.criteria, context);
     const wasmVerdict = evaluateQuadRun(wasm, scenario.criteria, context);
-    check('verdict', hilVerdict.passed && wasmVerdict.passed, `${verdictText(hilVerdict)}, on WASM ${verdictText(wasmVerdict)}`);
+    const same = failedCriteria(hilVerdict) === failedCriteria(wasmVerdict);
+    check('verdict', same, same ? `${verdictText(hilVerdict)}, as on WASM` : `${verdictText(hilVerdict)}, on WASM ${verdictText(wasmVerdict)}`);
 
     if (bounded) {
       let positionM = 0;

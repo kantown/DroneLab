@@ -3,8 +3,8 @@ import { createRequire } from 'node:module';
 
 import { createFlightCore } from '@dronelab/flight-wasm';
 import { CORE_PLATFORM_STM32, FrameParser, LOG_SOURCE_HIL, MESSAGE_TYPE_CONTROL_TARGET } from '@dronelab/protocol';
-import { QUAD_SAMPLE_FIELDS, quadAltitudeStep, quadAltitudeStepSchedule } from '@dronelab/scenarios';
-import { emptyReport, FakeHilBoard, ManualClock, MockTransport, readLog, type Transport } from '@dronelab/telemetry';
+import { QUAD_SAMPLE_FIELDS, quadAltitudeStep, quadAltitudeStepSchedule, quadHover } from '@dronelab/scenarios';
+import { emptyReport, FakeHilBoard, ManualClock, MockTransport, readLog, type DeviceClock, type Transport } from '@dronelab/telemetry';
 import { describe, expect, it } from 'vitest';
 
 import { hil, type HilScenario } from '../src/hil';
@@ -14,11 +14,23 @@ const wasmCore = () => createFlightCore(wasm);
 
 // Its setpoints change the target at 5 s and 7.5 s.
 const ALTITUDE_STEP: HilScenario = { scenario: quadAltitudeStep, schedule: quadAltitudeStepSchedule, bounded: true };
+// Settled from 2 s, so it fails on WASM as on the board.
+const SHORT_HOVER: HilScenario = { scenario: { ...quadHover, durationS: 1 }, schedule: [], bounded: true };
 
-// Over a FakeHilBoard around the page's WASM build. `lose` picks the host frames lost on the way,
-// by type and how many of that type came before.
-async function bench(lose: (type: number, before: number) => boolean = () => false) {
-  const clock = new ManualClock();
+interface Bench {
+  entry?: HilScenario;
+  // Picks the host frames lost on the way, by type and how many of that type came before.
+  lose?(type: number, before: number): boolean;
+  // How long each WASM core's making takes on the clock, with no timer firing, as on an event loop
+  // the reference run blocks.
+  stallMs?: number;
+}
+
+// Over a FakeHilBoard around the page's WASM build.
+async function bench({ entry = ALTITUDE_STEP, lose = () => false, stallMs = 0 }: Bench = {}) {
+  const manual = new ManualClock();
+  let stalledMs = 0;
+  const clock: DeviceClock = { now: () => manual.now() + stalledMs, every: (periodMs, run) => manual.every(periodMs, run) };
   const [host, device] = MockTransport.pair();
   new FakeHilBoard(device, { clock, core: await wasmCore() });
   const sent = new Map<number, number>();
@@ -35,14 +47,18 @@ async function bench(lose: (type: number, before: number) => boolean = () => fal
     },
     close: () => host.close(),
   };
-  return hil(lossy, [ALTITUDE_STEP], { clock, wait: async (ms) => clock.advance(ms), wasmCore, simId: 0x51d });
+  const stalled = () => {
+    stalledMs += stallMs;
+    return wasmCore();
+  };
+  return hil(lossy, [entry], { clock, wait: async (ms) => manual.advance(ms), wasmCore: stalled, simId: 0x51d });
 }
 
 const whole = await bench();
 const [completed] = whole.runs;
 // The setpoint at 5 s.
-const lost = await bench((type, before) => type === MESSAGE_TYPE_CONTROL_TARGET && before === 1);
-const [failed] = lost.runs;
+const [failed] = (await bench({ lose: (type, before) => type === MESSAGE_TYPE_CONTROL_TARGET && before === 1 })).runs;
+const [short] = (await bench({ entry: SHORT_HOVER, stallMs: 700 })).runs;
 
 describe('a lockstep HIL run against FakeHilBoard', () => {
   it('equals the WASM run bit for bit, under the scenario with its schedule', () => {
@@ -50,6 +66,7 @@ describe('a lockstep HIL run against FakeHilBoard', () => {
     expect(completed!.hil).toHaveLength(completed!.wasm.length);
     const differing = QUAD_SAMPLE_FIELDS.filter(([, get]) => completed!.hil.some((sample, tick) => !Object.is(get(sample), get(completed!.wasm[tick]!))));
     expect(differing.map(([path]) => path)).toEqual([]);
+    expect(short!.checks.find(({ name }) => name === 'verdict')).toEqual({ name: 'verdict', ok: true, detail: 'fail (no samples at or after t=2 s), as on WASM' });
   });
 
   it("logs the run as HIL under the board's ids, a log that reads without faults and replays through WASM as a match", async () => {
@@ -70,6 +87,10 @@ describe('a lockstep HIL run against FakeHilBoard', () => {
       detail: expect.stringMatching(/^failed at tick 2500 \(5\.000 s\): the board refused SENSOR_FRAME of tick 2500 \(sequence \d+\): it did not get CONTROL_TARGET \(sequence \d+\)$/),
     });
     expect(failed!.hil).toHaveLength(2500);
+  });
+
+  it('arms after a WASM run that held up the heartbeat past the 500 ms the board allows', () => {
+    expect(short!.checks[0]).toEqual({ name: 'run', ok: true, detail: '501 ticks' });
   });
 
   it('leaves the board disarmed when the run ends, also when it fails', () => {
