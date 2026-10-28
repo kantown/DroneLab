@@ -41,7 +41,7 @@ static void test_a_command_under_a_mismatched_contract_is_refused(void) {
     expect_error(bench_arm(&bench), ERROR_CONTRACT, CONTRACT_HASH);
     expect_error(bench_imu_stream(&bench, 100u), ERROR_CONTRACT, CONTRACT_HASH);
     expect_error(bench_send(&bench, MESSAGE_TYPE_I2C_SCAN, NULL, 0u), ERROR_CONTRACT, CONTRACT_HASH);
-    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_DISARMED, bench.core.safety.state);
+    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_DISARMED, diag_safety_state(&bench.core.safety));
     TEST_ASSERT_EQUAL_UINT32(0u, bench.core.imu_rate_hz);
     TEST_ASSERT_FALSE(bench.out.scan_requested);
 
