@@ -1,6 +1,7 @@
 #include "board.h"
 #include "diag/diag.h"
 #include "flight_core/contract_schema.h"
+#include "servo.h"
 
 typedef struct {
     uint32_t core_id;

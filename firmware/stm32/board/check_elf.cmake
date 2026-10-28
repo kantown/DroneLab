@@ -1,9 +1,10 @@
 # Checks the firmware image without a board: the core boots from the vector table at 0x08000000 (PM0214,
 # vector table), whose first two words are the initial stack pointer and the reset vector; LOG_START
-# names flight-core by the ids core_id.txt hashes to, and DEVICE_INFO the build by firmware_id.txt's; and
-# the servo's off (MUST 8) is main's first call, every step applies the core's pulse with nothing that can
-# branch past it, and the apply turns the output off through that same call (test_servo checks what the
-# call does). Run with -DNM, -DOBJDUMP, -DELF, -DBIN, -DCORE_ID_TEXT and -DFIRMWARE_ID_TEXT.
+# names flight-core by the ids core_id.txt hashes to, and DEVICE_INFO the build by FIRMWARE_ID_TEXT's.
+# Then MUST 8: with NO_PWM, the image links none of the servo's code; otherwise the servo's off is main's
+# first call, every step applies the core's pulse with nothing that can branch past it, and the apply
+# turns the output off through that same call (test_servo checks what the call does). Run with -DNM,
+# -DOBJDUMP, -DELF, -DBIN, -DCORE_ID_TEXT, -DFIRMWARE_ID_TEXT and -DNO_PWM.
 
 set(FLASH_START 0x08000000)
 set(FLASH_END 0x08080000)
@@ -86,6 +87,14 @@ image_word(${firmware_id_offset} image_firmware_id)
 expect_equal("LOG_START's core id" ${image_core_id} 0x${core_id})
 expect_equal("LOG_START's source id" ${image_source_id} 0x${source_id})
 expect_equal("DEVICE_INFO's firmware id" ${image_firmware_id} 0x${firmware_id})
+
+if(NO_PWM)
+    if(symbols MATCHES " [A-Za-z] (board_servo_[A-Za-z0-9_]*)")
+        message(FATAL_ERROR "${ELF} links ${CMAKE_MATCH_1}: an image that never drives PWM has no servo code")
+    endif()
+    message(STATUS "vector table at ${vector_table}, reset vector ${reset_vector}, core id 0x${core_id}, source id 0x${source_id}, firmware id 0x${firmware_id}, no servo code")
+    return()
+endif()
 
 function(disassembly function out)
     execute_process(COMMAND "${OBJDUMP}" -d --no-show-raw-insn "--disassemble=${function}" "${ELF}"

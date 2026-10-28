@@ -33,7 +33,11 @@ void diag_loop_begin(DiagLoop *loop, uint32_t start_cycles, uint32_t ticks) {
 }
 
 void diag_loop_end(DiagLoop *loop, uint32_t end_cycles) {
-    uint32_t busy = end_cycles - loop->step_start;
+    diag_loop_busy(loop, loop->step_start, end_cycles);
+}
+
+void diag_loop_busy(DiagLoop *loop, uint32_t start_cycles, uint32_t end_cycles) {
+    uint32_t busy = end_cycles - start_cycles;
     if (busy > loop->busy_max) loop->busy_max = busy;
 }
 

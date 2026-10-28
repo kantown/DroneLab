@@ -1,6 +1,7 @@
 #include <string.h>
 
 #include "board.h"
+#include "servo.h"
 #include "stm32f4xx.h"
 #include "unity.h"
 

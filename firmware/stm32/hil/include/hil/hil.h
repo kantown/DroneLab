@@ -144,6 +144,10 @@ void hil_step(HilCore *core, const HilStepIn *in, uint8_t *out, size_t capacity,
 /* The cycle counter at the step's end, for its busy time. */
 void hil_step_end(HilCore *core, uint32_t end_cycles);
 
+/* A wake that ran no step, for received bytes alone, from its start to its end in cycles: its busy time counts in
+   the loop's, since a lockstep flight_update mostly runs in one. */
+void hil_busy(HilCore *core, uint32_t start_cycles, uint32_t end_cycles);
+
 HilState hil_state(const HilCore *core);
 
 #endif

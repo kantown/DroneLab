@@ -18,10 +18,6 @@
 #define BOARD_LOOP_HZ 500u
 #define BOARD_BAUD 921600u
 
-/* The servo's pulses stopped, TIM3's channel disabled, and PA6 (D12) held low as a GPIO, so the servo goes limp.
-   The first thing main does, since the pin floats from reset until it is driven. */
-void board_servo_off(void);
-
 void board_clock_init(void);
 
 /* LD2 on PA5 and B1 on PC13. */
@@ -39,11 +35,16 @@ void board_loop_start(void);
 /* Sleeps until the loop's next tick and returns the ticks that came since the last call: 1 when the
    step before finished in time. */
 uint32_t board_loop_wait(void);
+/* As board_loop_wait, but a received byte wakes it too, and then it may return 0 ticks: for a loop that answers the
+   host as soon as a frame is in rather than on its next tick. */
+uint32_t board_loop_wait_or_receive(void);
 
 /* USART2 to the ST-Link's virtual COM port at BOARD_BAUD, 8N1. */
 void board_uart_init(void);
 /* The bytes received since the last call, up to `capacity`. */
 size_t board_uart_read(uint8_t *out, size_t capacity);
+/* Whether received bytes wait to be read. */
+bool board_uart_received(void);
 /* Queues the bytes whole for DMA, or drops them whole when they do not fit. */
 bool board_uart_send(const uint8_t *bytes, size_t length);
 /* Free bytes in the send ring, which only grow until the next send. */
@@ -71,12 +72,6 @@ typedef struct {
 
 /* Once, at boot: reads and clears the reset cause, counts the boot and draws the session id. */
 void board_identity_read(BoardIdentity *identity);
-
-/* TIM3 channel 1 on PA6 at 50 Hz, its channel left off. */
-void board_servo_init(void);
-/* The pulse for each period from now, clamped to the servo's range; 0 is board_servo_off. The one way the step
-   drives the servo. */
-void board_servo_apply(uint32_t pulse_us);
 
 /* I2C1 on PB8 (SCL, D15) and PB9 (SDA, D14) at 400 kHz, master, polled. Each wait is bounded. A timeout, a bus
    error, or a NACK where an acknowledge was due counts an error and recovers the bus before returning false. */
