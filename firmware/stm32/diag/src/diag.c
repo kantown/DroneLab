@@ -135,7 +135,7 @@ static void handle(DiagCore *core, const Frame *frame, uint32_t now_us) {
         core->copy_requested = true;
     } else if (!is_command(frame->type)) {
         refuse(core, frame->sequence, (DiagRefusal){ERROR_UNKNOWN_TYPE, frame->type});
-    } else if (!core->safety.contract_match) {
+    } else if (!core->safety.gate.contract_match) {
         refuse(core, frame->sequence, (DiagRefusal){ERROR_CONTRACT, CONTRACT_HASH});
     } else {
         refuse(core, frame->sequence, command(core, frame, now_us));
@@ -186,13 +186,13 @@ static void queue_status(DiagCore *core, uint32_t now_us) {
     const FrameCounters *link = &core->parser.counters;
     uint32_t flags = 0u;
     if (diag_safety_heartbeat_fresh(&core->safety, now_us)) flags |= DIAG_FLAG_HEARTBEAT_FRESH;
-    if (core->safety.contract_match) flags |= DIAG_FLAG_CONTRACT_MATCH;
+    if (core->safety.gate.contract_match) flags |= DIAG_FLAG_CONTRACT_MATCH;
     if (core->imu_answering) flags |= DIAG_FLAG_IMU_ANSWERING;
     if (core->button_down) flags |= DIAG_FLAG_BUTTON_DOWN;
     if (led_on(core)) flags |= DIAG_FLAG_LED_ON;
     DiagStatus status = {
-        .state = core->safety.state,
-        .disarm_reason = core->safety.disarm_reason,
+        .state = diag_safety_state(&core->safety),
+        .disarm_reason = core->safety.gate.disarm_reason,
         .flags = flags,
         .uptime_ms = (uint32_t)(core->uptime_us / 1000u),
         .loop_steps = loop.steps,
@@ -303,7 +303,7 @@ void diag_step(DiagCore *core, const DiagStepIn *in, uint8_t *out, size_t capaci
     write_due(core, &writer);
 
     *result = (DiagStepOut){
-        .servo_pulse_us = core->safety.state == BENCH_STATE_BENCH ? core->safety.pulse_us : 0u,
+        .servo_pulse_us = diag_safety_state(&core->safety) == BENCH_STATE_BENCH ? core->safety.pulse_us : 0u,
         .led_on = led_on(core),
         .scan_requested = core->scan_requested,
         .length = writer.length,

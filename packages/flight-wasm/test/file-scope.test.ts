@@ -9,8 +9,10 @@ import { librarySources } from './library-sources';
 
 const CORE = new URL('../../../firmware/flight-core/', import.meta.url);
 const library = await librarySources(CORE);
-const DIAG = new URL('../../../firmware/stm32/diag/', import.meta.url);
-const diag = await librarySources(DIAG);
+const STM32 = new URL('../../../firmware/stm32/', import.meta.url);
+const diag = await librarySources(new URL('diag/', STM32));
+const safety = await librarySources(new URL('safety/', STM32));
+const hil = await librarySources(new URL('hil/', STM32));
 
 describe('flight-core library code', () => {
   it('is every file in include/ and src/, the generated contract and the frame codec among them', () => {
@@ -38,13 +40,17 @@ describe('flight-core library code', () => {
   });
 });
 
-describe('the STM32 diagnostics core', () => {
+describe.each([
+  ['diagnostics core', 'diag/', diag, ['include/diag/diag.h', 'include/diag/safety.h', 'src/diag.c', 'src/safety.c']],
+  ['safety gate', 'safety/', safety, ['include/safety/safety.h', 'src/safety.c']],
+  ['HIL core', 'hil/', hil, ['include/hil/hil.h', 'src/hil.c']],
+])('the STM32 %s', (_name, dir, sources, expected) => {
   it('is every file in include/ and src/', () => {
-    expect(diag).toEqual(expect.arrayContaining(['include/diag/diag.h', 'include/diag/safety.h', 'src/diag.c', 'src/safety.c']));
+    expect(sources).toEqual(expect.arrayContaining(expected));
   });
 
-  it.each(diag)('%s holds no data outside a function frame (CLAUDE.md MUST 1)', async (path) => {
-    expect(fileScopeData(await readFile(new URL(path, DIAG), 'utf8'))).toEqual([]);
+  it.each(sources)('%s holds no data outside a function frame (CLAUDE.md MUST 1)', async (path) => {
+    expect(fileScopeData(await readFile(new URL(path, new URL(dir, STM32)), 'utf8'))).toEqual([]);
   });
 });
 

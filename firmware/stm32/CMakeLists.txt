@@ -12,7 +12,19 @@ add_subdirectory(../flight-core flight-core)
 
 enable_testing()
 
+if(NOT CMAKE_CROSSCOMPILING)
+    include(FetchContent)
+    FetchContent_Declare(unity
+        GIT_REPOSITORY https://github.com/ThrowTheSwitch/Unity.git
+        GIT_TAG v2.6.1
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(unity)
+endif()
+
+add_subdirectory(safety)
 add_subdirectory(diag)
+add_subdirectory(hil)
 if(CMAKE_CROSSCOMPILING)
     add_subdirectory(board)
 else()

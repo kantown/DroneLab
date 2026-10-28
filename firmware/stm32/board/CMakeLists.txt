@@ -24,17 +24,20 @@ target_compile_definitions(diag PRIVATE STM32F411xE
     FLIGHT_CORE_ID=${FLIGHT_CORE_ID}u FLIGHT_CORE_SOURCE_ID=${FLIGHT_CORE_SOURCE_ID}u)
 
 # DEVICE_INFO's firmware id: core_id.cmake over everything the image is built from. The sources are flight-core's,
-# the diag core's and the board's, with every CMake file that builds them, which pins CMSIS and holds the linker
-# options. The flags are the global ones and those of each target linked in. flight-core's own ids leave out a
-# change to the board.
+# the safety gate's, the diag core's and the board's, with every CMake file that builds them, which pins CMSIS and
+# holds the linker options. The flags are the global ones and those of each target linked in. flight-core's own ids
+# leave out a change to the board.
 set(FIRMWARE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 file(GLOB FIRMWARE_SOURCES CONFIGURE_DEPENDS RELATIVE "${FIRMWARE_ROOT}"
     "${FIRMWARE_ROOT}/stm32/CMakeLists.txt" "${FIRMWARE_ROOT}/stm32/CMakePresets.json" "${FIRMWARE_ROOT}/stm32/cmake/*"
     "${FIRMWARE_ROOT}/stm32/board/CMakeLists.txt" "${FIRMWARE_ROOT}/stm32/board/*.c" "${FIRMWARE_ROOT}/stm32/board/*.h"
     "${FIRMWARE_ROOT}/stm32/board/*.ld" "${FIRMWARE_ROOT}/stm32/diag/CMakeLists.txt"
+    "${FIRMWARE_ROOT}/stm32/safety/CMakeLists.txt"
     "${FIRMWARE_ROOT}/flight-core/CMakeLists.txt" "${FIRMWARE_ROOT}/flight-core/cmake/*")
 file(GLOB_RECURSE FIRMWARE_TREES CONFIGURE_DEPENDS RELATIVE "${FIRMWARE_ROOT}"
     "${FIRMWARE_ROOT}/stm32/diag/include/*.h" "${FIRMWARE_ROOT}/stm32/diag/src/*.c" "${FIRMWARE_ROOT}/stm32/diag/src/*.h"
+    "${FIRMWARE_ROOT}/stm32/safety/include/*.h" "${FIRMWARE_ROOT}/stm32/safety/src/*.c"
+    "${FIRMWARE_ROOT}/stm32/safety/src/*.h"
     "${FIRMWARE_ROOT}/flight-core/include/*.c" "${FIRMWARE_ROOT}/flight-core/include/*.h"
     "${FIRMWARE_ROOT}/flight-core/src/*.c" "${FIRMWARE_ROOT}/flight-core/src/*.h")
 list(APPEND FIRMWARE_SOURCES ${FIRMWARE_TREES})
@@ -43,7 +46,7 @@ list(TRANSFORM FIRMWARE_SOURCES PREPEND "${FIRMWARE_ROOT}/" OUTPUT_VARIABLE FIRM
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${FIRMWARE_SOURCE_PATHS})
 string(TOUPPER "${CMAKE_BUILD_TYPE}" FIRMWARE_BUILD_TYPE)
 set(FIRMWARE_FLAGS "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${FIRMWARE_BUILD_TYPE}} ${CMAKE_EXE_LINKER_FLAGS}")
-foreach(target diag diag_core flight_core)
+foreach(target diag diag_core safety_core flight_core)
     string(APPEND FIRMWARE_FLAGS " ${target}:")
     foreach(property COMPILE_OPTIONS COMPILE_DEFINITIONS INTERFACE_COMPILE_OPTIONS INTERFACE_COMPILE_DEFINITIONS)
         get_target_property(values ${target} ${property})

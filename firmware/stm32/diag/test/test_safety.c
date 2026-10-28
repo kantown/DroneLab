@@ -15,19 +15,19 @@ static void arm_with_pulse(uint32_t pulse_us) {
     bench_arm(&bench);
     bench_servo(&bench, 0u, pulse_us);
     bench_step(&bench);
-    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_BENCH, bench.core.safety.state);
+    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_BENCH, diag_safety_state(&bench.core.safety));
     TEST_ASSERT_EQUAL_UINT32(pulse_us, bench.out.servo_pulse_us);
 }
 
 static void test_boot_is_disarmed(void) {
-    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_DISARMED, bench.core.safety.state);
-    TEST_ASSERT_EQUAL_UINT32(DISARM_REASON_BOOT, bench.core.safety.disarm_reason);
+    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_DISARMED, diag_safety_state(&bench.core.safety));
+    TEST_ASSERT_EQUAL_UINT32(DISARM_REASON_BOOT, bench.core.safety.gate.disarm_reason);
     TEST_ASSERT_EQUAL_UINT32(0u, bench.out.servo_pulse_us);
 
     bench_init(&bench, RESET_CAUSE_WATCHDOG);
     bench_step(&bench);
-    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_DISARMED, bench.core.safety.state);
-    TEST_ASSERT_EQUAL_UINT32(DISARM_REASON_WATCHDOG_RESET, bench.core.safety.disarm_reason);
+    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_DISARMED, diag_safety_state(&bench.core.safety));
+    TEST_ASSERT_EQUAL_UINT32(DISARM_REASON_WATCHDOG_RESET, bench.core.safety.gate.disarm_reason);
     TEST_ASSERT_EQUAL_UINT32(0u, bench.out.servo_pulse_us);
 }
 
@@ -49,10 +49,10 @@ static void test_arm_needs_a_fresh_matching_heartbeat(void) {
     DiagRefusal mode = diag_safety_arm(&safety, 0u, 10000u);
     TEST_ASSERT_EQUAL_UINT32(ERROR_OUT_OF_RANGE, mode.code);
     TEST_ASSERT_EQUAL_UINT32(0u, mode.detail);
-    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_DISARMED, safety.state);
+    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_DISARMED, diag_safety_state(&safety));
 
     TEST_ASSERT_EQUAL_UINT32(0u, diag_safety_arm(&safety, ARM_MODE_BENCH, 10000u + DIAG_HEARTBEAT_TIMEOUT_US).code);
-    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_BENCH, safety.state);
+    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_BENCH, diag_safety_state(&safety));
     TEST_ASSERT_EQUAL_UINT32(0u, safety.pulse_us);
 }
 
@@ -68,14 +68,20 @@ static void test_heartbeat_loss_turns_the_output_off_that_step_and_a_resumed_one
     bench.now_us = matched_us + DIAG_HEARTBEAT_TIMEOUT_US + 1u;
     bench_step(&bench);
     TEST_ASSERT_EQUAL_UINT32(0u, bench.out.servo_pulse_us);
-    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_DISARMED, bench.core.safety.state);
-    TEST_ASSERT_EQUAL_UINT32(DISARM_REASON_HEARTBEAT_LOST, bench.core.safety.disarm_reason);
+    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_DISARMED, diag_safety_state(&bench.core.safety));
+    TEST_ASSERT_EQUAL_UINT32(DISARM_REASON_HEARTBEAT_LOST, bench.core.safety.gate.disarm_reason);
 
     bench_heartbeat(&bench, CONTRACT_HASH);
     bench_servo(&bench, 0u, 1500u);
     bench_step(&bench);
     TEST_ASSERT_EQUAL_UINT32(ERROR_NOT_ARMED, bench_error(&bench).code);
-    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_DISARMED, bench.core.safety.state);
+    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_DISARMED, diag_safety_state(&bench.core.safety));
+    TEST_ASSERT_EQUAL_UINT32(0u, bench.out.servo_pulse_us);
+
+    /* Armed again, it drives nothing until a pulse is set. */
+    bench_arm(&bench);
+    bench_step(&bench);
+    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_BENCH, diag_safety_state(&bench.core.safety));
     TEST_ASSERT_EQUAL_UINT32(0u, bench.out.servo_pulse_us);
 }
 
@@ -93,11 +99,11 @@ static void test_a_lost_heartbeat_does_not_turn_fresh_again_when_the_clock_wraps
         diag_safety_step(&safety, now_us);
     }
     TEST_ASSERT_TRUE(now_us - heard_us <= DIAG_HEARTBEAT_TIMEOUT_US);
-    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_DISARMED, safety.state);
-    TEST_ASSERT_EQUAL_UINT32(DISARM_REASON_HEARTBEAT_LOST, safety.disarm_reason);
+    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_DISARMED, diag_safety_state(&safety));
+    TEST_ASSERT_EQUAL_UINT32(DISARM_REASON_HEARTBEAT_LOST, safety.gate.disarm_reason);
     TEST_ASSERT_FALSE(diag_safety_heartbeat_fresh(&safety, now_us));
     TEST_ASSERT_EQUAL_UINT32(ERROR_NO_HEARTBEAT, diag_safety_arm(&safety, ARM_MODE_BENCH, now_us).code);
-    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_DISARMED, safety.state);
+    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_DISARMED, diag_safety_state(&safety));
 }
 
 static void test_disarm_and_the_button_work_from_any_contract_and_so_does_header_request(void) {
@@ -108,22 +114,22 @@ static void test_disarm_and_the_button_work_from_any_contract_and_so_does_header
         TEST_ASSERT_EQUAL_UINT32(1200u, bench.out.servo_pulse_us);
         bench_step(&bench);
     }
-    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_DISARMED, bench.core.safety.state);
-    TEST_ASSERT_EQUAL_UINT32(DISARM_REASON_BUTTON, bench.core.safety.disarm_reason);
+    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_DISARMED, diag_safety_state(&bench.core.safety));
+    TEST_ASSERT_EQUAL_UINT32(DISARM_REASON_BUTTON, bench.core.safety.gate.disarm_reason);
     TEST_ASSERT_EQUAL_UINT32(0u, bench.out.servo_pulse_us);
     bench.button_down = false;
 
     bench_send(&bench, MESSAGE_TYPE_DISARM, NULL, 0u);
     bench_step(&bench);
-    TEST_ASSERT_EQUAL_UINT32(DISARM_REASON_BUTTON, bench.core.safety.disarm_reason);
+    TEST_ASSERT_EQUAL_UINT32(DISARM_REASON_BUTTON, bench.core.safety.gate.disarm_reason);
     TEST_ASSERT_NULL(bench_find(&bench, MESSAGE_TYPE_ERROR));
 
     arm_with_pulse(1500u);
     bench_heartbeat(&bench, CONTRACT_HASH ^ 1u);
     bench_send(&bench, MESSAGE_TYPE_DISARM, NULL, 0u);
     bench_step(&bench);
-    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_DISARMED, bench.core.safety.state);
-    TEST_ASSERT_EQUAL_UINT32(DISARM_REASON_HOST, bench.core.safety.disarm_reason);
+    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_DISARMED, diag_safety_state(&bench.core.safety));
+    TEST_ASSERT_EQUAL_UINT32(DISARM_REASON_HOST, bench.core.safety.gate.disarm_reason);
     TEST_ASSERT_EQUAL_UINT32(0u, bench.out.servo_pulse_us);
     TEST_ASSERT_NULL(bench_find(&bench, MESSAGE_TYPE_ERROR));
 
@@ -131,7 +137,7 @@ static void test_disarm_and_the_button_work_from_any_contract_and_so_does_header
     bench_heartbeat(&bench, CONTRACT_HASH);
     bench_arm(&bench);
     bench_step(&bench);
-    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_BENCH, bench.core.safety.state);
+    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_BENCH, diag_safety_state(&bench.core.safety));
     TEST_ASSERT_EQUAL_UINT32(0u, bench.out.servo_pulse_us);
 
     bench_heartbeat(&bench, CONTRACT_HASH ^ 1u);
