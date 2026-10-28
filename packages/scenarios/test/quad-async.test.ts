@@ -6,6 +6,7 @@ import { readLog, replayOpenLoop } from '@dronelab/telemetry';
 import { describe, expect, it } from 'vitest';
 
 import { createQuadSim, quadHover, quadRunToLog, quadSquareMission, runQuadScenario, runQuadScenarioAsync, type AsyncFlightCore, type QuadEvent } from '../src/index';
+import { quadRecordingCore, quadScenario } from './quad-fixtures';
 import { editedRun, KICK_RAD_S, tickAt } from './quad-suite';
 
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
@@ -81,5 +82,27 @@ describe('the tick in two halves', () => {
     if (!log.ok) throw new Error(log.reason);
     const { verdict } = await replayOpenLoop(log.model, await createFlightCore(wasm)).run();
     expect(verdict).toEqual({ kind: 'match', ticks: sim.samples.length });
+  });
+
+  it("refuses an event made while the last tick's update is out: there is no next tick to take it", () => {
+    const sim = createQuadSim(quadScenario, quadRecordingCore().core);
+    while (sim.tick < 10) sim.step();
+    sim.sense();
+    expect(() => sim.apply({ kind: 'kick', deltaBodyRateRadS: KICK_RAD_S })).toThrow('the run ends with tick 10, whose update is out');
+  });
+
+  it("applies a live edit made mid-tick after the next tick's scheduled events, so the live edit wins", () => {
+    const retune = (angleKp: number): QuadEvent => ({ kind: 'params', flight: { ...quadScenario.flight, angleKp } });
+    const recording = quadRecordingCore();
+    const sim = createQuadSim(quadScenario, recording.core, [{ tick: 4, event: retune(2) }]);
+    while (sim.tick < 3) sim.step();
+    const call = sim.sense();
+    sim.apply(retune(3));
+    sim.advance(recording.core.update(call.sensors, call.target, call.dtS));
+    expect(recording.params()?.angleKp).toBe(3);
+    expect(sim.events.map(({ tick, event }) => [tick, event.kind === 'params' && event.flight.angleKp])).toEqual([
+      [4, 2],
+      [4, 3],
+    ]);
   });
 });
