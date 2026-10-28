@@ -8,7 +8,7 @@ import { ESTIMATE_ATTITUDE, ESTIMATE_POSITION, TRUTH_ATTITUDE, TRUTH_POSITION, s
 
 import { simId } from '../../../apps/web/plugins/simId';
 import { builtFirmwareId, findPort } from './board';
-import { HIL_SCENARIOS, HIL_SUITE, hil, type HilScenario } from './hil';
+import { HIL_REAL_TIME, HIL_SCENARIOS, HIL_SUITE, hil, type HilScenario } from './hil';
 import { LINK_BAUD, NodeSerialTransport } from './transport/nodeSerial';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
@@ -53,25 +53,31 @@ function cut({ scenario, schedule, bounded }: HilScenario, durationS: number): H
   return { scenario: { ...scenario, durationS }, schedule: schedule.filter(({ tick }) => tick <= lastTick), bounded };
 }
 
-// `pnpm board:hil [--port <path>] [<scenario>… | --all] [--duration <s>] [--save <dir>]`
+// `pnpm board:hil [--port <path>] [<scenario>… | --all] [--real-time] [--duration <s>] [--save <dir>]`
 export async function main(args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
-    options: { port: { type: 'string' }, all: { type: 'boolean' }, duration: { type: 'string' }, save: { type: 'string' } },
+    options: { port: { type: 'string' }, all: { type: 'boolean' }, 'real-time': { type: 'boolean' }, duration: { type: 'string' }, save: { type: 'string' } },
   });
-  const names = values.all ? HIL_SUITE : positionals;
-  if (names.length === 0) throw new Error(`name the scenarios to run, or pass --all for ${HIL_SUITE.join(', ')}`);
-  const known = new Map(HIL_SCENARIOS.map((entry) => [entry.scenario.name.toLowerCase(), entry]));
+  const realTime = values['real-time'] === true;
+  const suite = realTime ? HIL_REAL_TIME : HIL_SUITE;
+  const names = values.all ? suite : positionals;
+  if (names.length === 0) throw new Error(`name the scenarios to run, or pass --all for ${suite.join(', ')}`);
+  const runnable = HIL_SCENARIOS.filter(({ scenario }) => !realTime || HIL_REAL_TIME.includes(scenario.name));
+  const known = new Map(runnable.map((entry) => [entry.scenario.name.toLowerCase(), entry]));
   const unknown = names.filter((name) => !known.has(name.toLowerCase()));
-  if (unknown.length) throw new Error(`no scenario ${unknown.map((name) => `"${name}"`).join(', ')}: they are ${HIL_SCENARIOS.map(({ scenario }) => scenario.name).join(', ')}`);
+  if (unknown.length) {
+    const mode = realTime ? ' in real-time' : '';
+    throw new Error(`no scenario ${unknown.map((name) => `"${name}"`).join(', ')}${mode}: they are ${runnable.map(({ scenario }) => scenario.name).join(', ')}`);
+  }
   const durationS = values.duration === undefined ? undefined : Number(values.duration);
   if (durationS !== undefined && !(durationS > 0)) throw new Error(`--duration takes seconds, not "${values.duration}"`);
   const scenarios = names.map((name) => known.get(name.toLowerCase())!).map((entry) => (durationS === undefined ? entry : cut(entry, durationS)));
 
   const wasm = readFileSync(join(ROOT, 'packages/flight-wasm/wasm/flight_core.wasm'));
   const path = values.port ?? (await findPort());
-  console.log(`${path} at ${LINK_BAUD} baud, lockstep: ${scenarios.map(({ scenario }) => scenario.name).join(', ')}`);
+  console.log(`${path} at ${LINK_BAUD} baud, ${realTime ? 'real-time' : 'lockstep'}: ${scenarios.map(({ scenario }) => scenario.name).join(', ')}`);
   const transport = await NodeSerialTransport.open(path, LINK_BAUD);
   const report = await hil(transport, scenarios, {
     clock: systemClock,
@@ -79,6 +85,7 @@ export async function main(args: string[]): Promise<number> {
     wasmCore: () => createFlightCore(wasm),
     simId: simId(ROOT),
     firmwareId: builtFirmwareId('hil_firmware_id.txt'),
+    realTime,
     progress: (step) => console.log(styleText('dim', `… ${step}`)),
   });
 
@@ -93,7 +100,8 @@ export async function main(args: string[]): Promise<number> {
       const rate = timing.ticksPerS === undefined ? '' : `${timing.ticksPerS.toFixed(0)} ticks/s (${(timing.ticksPerS * scenario.controlDtS).toFixed(2)}× real time), `;
       const { median, p99 } = timing.roundTripMs;
       const compute = timing.computeUs ? `, flight_update ${timing.computeUs.mean.toFixed(0)} µs mean, ${timing.computeUs.max.toFixed(0)} µs longest on the board` : '';
-      console.log(`    timing: ${rate}round trip ${median.toFixed(2)} ms median, ${p99.toFixed(2)} ms p99${compute}`);
+      const age = run.realTime ? `, input age ${(run.realTime.inputAgeUs.median / 1000).toFixed(2)} ms median, ${(run.realTime.inputAgeUs.p99 / 1000).toFixed(2)} ms p99` : '';
+      console.log(`    timing: ${rate}round trip ${median.toFixed(2)} ms median, ${p99.toFixed(2)} ms p99${age}${compute}`);
     }
     if (run.comparison) {
       const fields = fieldDifferences(run.comparison);

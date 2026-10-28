@@ -18,6 +18,7 @@ static const FlightParams gains = {
 };
 static const ControlTarget hover = {.roll_rad = 0.1f, .throttle = 0.5f};
 static const SensorFrame turning = {.gyro_rad_s = {0.2f, -0.1f, 0.05f}, .accel_m_s2 = {0.0f, 0.0f, -G_M_S2}};
+static const SensorFrame level = {.accel_m_s2 = {0.0f, 0.0f, -G_M_S2}};
 
 /* The same calls on a native core, which the board's answers must equal. */
 typedef struct {
@@ -41,20 +42,41 @@ static FlightOutput native_update(void) {
     return flight_update(&native.state, &native.params, &turning, &native.target, DT_S);
 }
 
-static void arm(void) {
+static void arm_as(ArmMode mode, HilState state) {
     rig_heartbeat(&rig, CONTRACT_HASH);
-    rig_arm(&rig, ARM_MODE_HIL_LOCKSTEP);
+    rig_arm(&rig, mode);
     TEST_ASSERT_EQUAL_UINT32(0u, rig_error(&rig).code);
-    TEST_ASSERT_EQUAL_UINT32(HIL_STATE_LOCKSTEP, hil_state(&rig.core));
+    TEST_ASSERT_EQUAL_UINT32(state, hil_state(&rig.core));
 }
 
-/* Armed, with the gains taken on both cores. */
-static void fly(void) {
+static void arm(void) {
+    arm_as(ARM_MODE_HIL_LOCKSTEP, HIL_STATE_LOCKSTEP);
+}
+
+static void take_gains(void) {
     rig_heartbeat(&rig, CONTRACT_HASH);
     rig_params(&rig, &gains);
     TEST_ASSERT_EQUAL_UINT32(0u, rig_error(&rig).code);
     native.params = gains;
+}
+
+/* Armed, with the gains taken on both cores. */
+static void fly(void) {
+    take_gains();
     arm();
+}
+
+static void fly_real_time(void) {
+    take_gains();
+    arm_as(ARM_MODE_HIL_REAL_TIME, HIL_STATE_REAL_TIME);
+}
+
+/* The real-time update of the rig's next step, which must be there. */
+static HilTick real_time_step(void) {
+    HilTick tick;
+    rig_step(&rig);
+    TEST_ASSERT_NOT_NULL(rig_tick(&rig, &tick));
+    return tick;
 }
 
 /* The board's answer to a SENSOR_FRAME, which must be there. */
@@ -101,7 +123,7 @@ static void test_boot_is_disarmed(void) {
     TEST_ASSERT_EQUAL_UINT32(DISARM_REASON_WATCHDOG_RESET, rig.core.gate.disarm_reason);
 }
 
-static void test_arm_takes_only_lockstep_and_only_with_a_fresh_matching_heartbeat(void) {
+static void test_arm_takes_only_hil_modes_and_only_with_a_fresh_matching_heartbeat(void) {
     uint32_t sequence = rig_arm(&rig, ARM_MODE_HIL_LOCKSTEP);
     assert_refused(sequence, ERROR_CONTRACT, CONTRACT_HASH);
     rig_heartbeat(&rig, CONTRACT_HASH);
@@ -110,9 +132,8 @@ static void test_arm_takes_only_lockstep_and_only_with_a_fresh_matching_heartbea
     assert_refused(sequence, ERROR_NO_HEARTBEAT, 0u);
 
     rig_heartbeat(&rig, CONTRACT_HASH);
-    /* Real-time waits for a loop tick that runs it. */
-    const ArmMode refused[] = {ARM_MODE_BENCH, ARM_MODE_HIL_REAL_TIME, 0u};
-    for (uint32_t i = 0; i < 3u; i++) {
+    const ArmMode refused[] = {ARM_MODE_BENCH, 0u};
+    for (uint32_t i = 0; i < 2u; i++) {
         sequence = rig_arm(&rig, refused[i]);
         assert_refused(sequence, ERROR_OUT_OF_RANGE, refused[i]);
         TEST_ASSERT_EQUAL_UINT32(HIL_STATE_DISARMED, hil_state(&rig.core));
@@ -372,10 +393,107 @@ static void test_the_status_comes_at_10_hz_with_the_compute_times(void) {
     TEST_ASSERT_EQUAL_UINT32(0u, later.compute_max_ns);
 }
 
+static void test_a_real_time_step_updates_on_the_newest_input_with_its_age_and_the_measured_period(void) {
+    fly_real_time();
+    rig.update_cycles = 1000u;
+    rig_sensors(&rig, 3u, DT_S, &level);
+    rig.now_us += 500u;
+    rig_sensors(&rig, 4u, DT_S, &turning);
+    TEST_ASSERT_EQUAL_UINT32(0u, rig.frame_count);
+    rig.now_us += 700u;
+    /* The last step began a step and the 1.2 ms above ago. */
+    float dt_s = (float)((RIG_STEP_US + 1200u) * (RIG_CLOCK_HZ / 1000000u)) / (float)RIG_CLOCK_HZ;
+    uint32_t step = rig.core.step;
+
+    HilTick tick = real_time_step();
+    FlightOutput expected = flight_update(&native.state, &native.params, &turning, &native.target, dt_s);
+    TEST_ASSERT_EQUAL_UINT32(step, tick.step);
+    TEST_ASSERT_EQUAL_UINT32(4u, tick.input_tick);
+    TEST_ASSERT_EQUAL_UINT32(700u, tick.input_age_us);
+    TEST_ASSERT_EQUAL_MEMORY(&dt_s, &tick.dt_s, sizeof dt_s);
+    TEST_ASSERT_EQUAL_UINT32(10000u, tick.compute_ns);
+    TEST_ASSERT_EQUAL_MEMORY(&expected.motor_front_left, &tick.motor_front_left, 4u * sizeof(float));
+    TEST_ASSERT_EQUAL_UINT32(expected.flags, tick.flags);
+    TEST_ASSERT_NULL(rig_find(&rig, MESSAGE_TYPE_FLIGHT_OUTPUT));
+
+    uint32_t sequence = rig_sensors(&rig, 4u, DT_S, &turning);
+    assert_refused(sequence, ERROR_TICK_ORDER, 4u);
+}
+
+static void test_real_time_counts_stale_ticks_skipped_inputs_and_the_inputs_ages(void) {
+    fly_real_time();
+    rig_sensors(&rig, 0u, DT_S, &turning);
+    rig.now_us += 400u;
+    TEST_ASSERT_EQUAL_UINT32(0u, real_time_step().input_tick);
+    TEST_ASSERT_EQUAL_UINT32(0u, real_time_step().input_tick);
+    rig_sensors(&rig, 1u, DT_S, &turning);
+    rig.now_us += 100u;
+    rig_sensors(&rig, 2u, DT_S, &turning);
+    rig.now_us += 300u;
+    TEST_ASSERT_EQUAL_UINT32(2u, real_time_step().input_tick);
+    rig_send(&rig, MESSAGE_TYPE_DISARM, NULL, 0u);
+
+    HilStatus status = next_status();
+    TEST_ASSERT_EQUAL_UINT32(1u, status.stale_ticks);
+    TEST_ASSERT_EQUAL_UINT32(1u, status.skipped_inputs);
+    TEST_ASSERT_EQUAL_UINT32((400u + 400u + RIG_STEP_US + 300u) / 3u, status.input_age_mean_us);
+    TEST_ASSERT_EQUAL_UINT32(400u + RIG_STEP_US, status.input_age_max_us);
+}
+
+static void test_real_time_runs_no_update_without_an_input_nor_after_a_reset(void) {
+    fly_real_time();
+    rig_run(&rig, 3u);
+    TEST_ASSERT_EQUAL_UINT32(0u, rig.core.updates);
+    rig_sensors(&rig, 0u, DT_S, &turning);
+    real_time_step();
+    rig_reset(&rig);
+    rig_step(&rig);
+    TEST_ASSERT_NULL(rig_find(&rig, MESSAGE_TYPE_HIL_TICK));
+    TEST_ASSERT_EQUAL_UINT32(1u, rig.core.updates);
+}
+
+static void test_a_real_time_arm_drops_the_input_of_the_run_before(void) {
+    fly_real_time();
+    rig_sensors(&rig, 0u, DT_S, &turning);
+    real_time_step();
+    rig_send(&rig, MESSAGE_TYPE_DISARM, NULL, 0u);
+    arm_as(ARM_MODE_HIL_REAL_TIME, HIL_STATE_REAL_TIME);
+    rig_step(&rig);
+    TEST_ASSERT_NULL(rig_find(&rig, MESSAGE_TYPE_HIL_TICK));
+    TEST_ASSERT_EQUAL_UINT32(1u, rig.core.updates);
+}
+
+static void test_in_real_time_after_a_gap_inputs_are_refused_until_a_reset_in_sequence(void) {
+    fly_real_time();
+    rig_sensors(&rig, 0u, DT_S, &turning);
+    uint32_t lost = rig_lose(&rig);
+    uint32_t sequence = rig_sensors(&rig, 1u, DT_S, &turning);
+    assert_refused(sequence, ERROR_SEQUENCE_GAP, lost);
+    TEST_ASSERT_EQUAL_UINT32(0u, real_time_step().input_tick);
+
+    rig_reset(&rig);
+    rig_sensors(&rig, 5u, DT_S, &turning);
+    TEST_ASSERT_EQUAL_UINT32(0u, rig_error(&rig).code);
+    TEST_ASSERT_EQUAL_UINT32(5u, real_time_step().input_tick);
+}
+
+static void test_a_heartbeat_loss_stops_real_time_updates_in_the_step_it_is_found(void) {
+    fly_real_time();
+    uint32_t beat_us = rig.now_us;
+    rig_sensors(&rig, 0u, DT_S, &turning);
+    real_time_step();
+    rig.now_us = beat_us + SAFETY_HEARTBEAT_TIMEOUT_US + 1u;
+    rig_step(&rig);
+    TEST_ASSERT_NULL(rig_find(&rig, MESSAGE_TYPE_HIL_TICK));
+    TEST_ASSERT_EQUAL_UINT32(HIL_STATE_DISARMED, hil_state(&rig.core));
+    TEST_ASSERT_EQUAL_UINT32(DISARM_REASON_HEARTBEAT_LOST, rig.core.gate.disarm_reason);
+    TEST_ASSERT_EQUAL_UINT32(1u, rig.core.updates);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_boot_is_disarmed);
-    RUN_TEST(test_arm_takes_only_lockstep_and_only_with_a_fresh_matching_heartbeat);
+    RUN_TEST(test_arm_takes_only_hil_modes_and_only_with_a_fresh_matching_heartbeat);
     RUN_TEST(test_heartbeat_loss_disarms_refuses_later_updates_and_does_not_rearm);
     RUN_TEST(test_disarm_and_the_button_disarm_under_any_contract);
     RUN_TEST(test_the_calls_reach_the_core_in_order_and_are_taken_while_disarmed);
@@ -389,5 +507,11 @@ int main(void) {
     RUN_TEST(test_armed_a_header_copy_comes_only_on_header_request);
     RUN_TEST(test_an_output_waits_for_a_header_copy_on_the_wire);
     RUN_TEST(test_the_status_comes_at_10_hz_with_the_compute_times);
+    RUN_TEST(test_a_real_time_step_updates_on_the_newest_input_with_its_age_and_the_measured_period);
+    RUN_TEST(test_real_time_counts_stale_ticks_skipped_inputs_and_the_inputs_ages);
+    RUN_TEST(test_real_time_runs_no_update_without_an_input_nor_after_a_reset);
+    RUN_TEST(test_a_real_time_arm_drops_the_input_of_the_run_before);
+    RUN_TEST(test_in_real_time_after_a_gap_inputs_are_refused_until_a_reset_in_sequence);
+    RUN_TEST(test_a_heartbeat_loss_stops_real_time_updates_in_the_step_it_is_found);
     return UNITY_END();
 }

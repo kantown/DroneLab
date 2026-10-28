@@ -1,5 +1,6 @@
 import {
   ARM_MODE_HIL_LOCKSTEP,
+  ARM_MODE_HIL_REAL_TIME,
   BOARD_NUCLEO_F411RE,
   CONTRACT_MESSAGE_TABLE,
   CORE_PLATFORM_STM32,
@@ -25,6 +26,7 @@ import {
   HIL_FLAG_SEQUENCE_GAP,
   HIL_STATE_DISARMED,
   HIL_STATE_LOCKSTEP,
+  HIL_STATE_REAL_TIME,
   LOG_FORMAT_VERSION,
   LOG_SOURCE_HIL,
   MESSAGE_TYPE_ARM,
@@ -36,6 +38,7 @@ import {
   MESSAGE_TYPE_HEADER_REQUEST,
   MESSAGE_TYPE_HEARTBEAT,
   MESSAGE_TYPE_HIL_STATUS,
+  MESSAGE_TYPE_HIL_TICK,
   MESSAGE_TYPE_MISSION_LOAD,
   MESSAGE_TYPE_PARAMS,
   MESSAGE_TYPE_RESET,
@@ -49,6 +52,7 @@ import {
   encodeMessage,
   fnv1a32,
   readFlightParams,
+  type ArmMode,
   type ControlTarget,
   type DeviceInfo,
   type DisarmReason,
@@ -70,6 +74,7 @@ import type { Transport } from '../transport';
 import type { DeviceClock } from './clock';
 
 const STEP_MS = 2;
+const STEP_S = Math.fround(STEP_MS / 1000);
 const STEPS_PER_S = 1000 / STEP_MS;
 const STATUS_STEPS = 50;
 const HEADER_STEPS = 5000;
@@ -108,13 +113,23 @@ export interface FakeHilBoardOptions {
   // Gives the board its unique id and ids, and each boot its session id.
   seed?: number;
   answerDelayMs?: number;
+  // How much faster the board's clock runs than the host's: 0.01 steps its loop 1 % more often.
+  rateError?: number;
+}
+
+// Real-time: the newest SENSOR_FRAME, which the loop's steps update with.
+interface Input {
+  tick: number;
+  sensors: SensorFrame;
+  atMs: number;
+  used: boolean;
 }
 
 type Direction = 'in' | 'out';
 
-// The HIL firmware in lockstep as the host sees it through the protocol (docs/milestones/m7.md,
-// Host side), on the caller's clock. It powers on when made. The firmware's own rules are tested in
-// C; this answers as it does, around a synchronous core.
+// The HIL firmware in lockstep and real-time as the host sees it through the protocol
+// (docs/milestones/m7.md, Host side), on the caller's clock. It powers on when made. The firmware's
+// own rules are tested in C; this answers as it does, around a synchronous core.
 export class FakeHilBoard {
   // From a host frame's arrival to the board's answer to it; 0 answers inside the host's send.
   answerDelayMs: number;
@@ -139,12 +154,20 @@ export class FakeHilBoard {
   private resetCause: ResetCause = RESET_CAUSE_POWER;
   private steps = 0;
   private sequence = 0;
-  private armed = false;
+  // 0 when disarmed.
+  private mode: ArmMode | 0 = 0;
   private disarmReason: DisarmReason = DISARM_REASON_BOOT;
   private target: ControlTarget = ZERO_TARGET;
   // Undefined after boot and RESET, when any tick may come next.
   private lastTick: number | undefined;
   private updates = 0;
+  // Real-time; the last tick received is undefined after boot and RESET too.
+  private input: Input | undefined;
+  private lastReceived: number | undefined;
+  private staleTicks = 0;
+  private skippedInputs = 0;
+  // Over a status window, in µs.
+  private ages: number[] = [];
   private heartbeatMs: number | undefined;
   private heartbeatMatch = false;
   private hostSequence: number | undefined;
@@ -169,7 +192,7 @@ export class FakeHilBoard {
     this.firmwareId = this.rng.uint32();
     this.stops.push(
       transport.listen({ onBytes: (bytes) => this.bytes(bytes), onEnd: () => this.close() }),
-      this.clock.every(STEP_MS, () => this.step()),
+      this.clock.every(STEP_MS / (1 + (options.rateError ?? 0)), () => this.step()),
     );
     this.restart(RESET_CAUSE_POWER);
   }
@@ -205,7 +228,7 @@ export class FakeHilBoard {
     this.resetCause = cause;
     this.steps = 0;
     this.sequence = 0;
-    this.armed = false;
+    this.mode = 0;
     this.disarmReason = cause === RESET_CAUSE_WATCHDOG ? DISARM_REASON_WATCHDOG_RESET : DISARM_REASON_BOOT;
     this.core.setParams(BOOT_PARAMS);
     this.core.loadMission([], 0);
@@ -213,6 +236,11 @@ export class FakeHilBoard {
     this.target = ZERO_TARGET;
     this.lastTick = undefined;
     this.updates = 0;
+    this.input = undefined;
+    this.lastReceived = undefined;
+    this.staleTicks = 0;
+    this.skippedInputs = 0;
+    this.ages = [];
     this.heartbeatMs = undefined;
     this.heartbeatMatch = false;
     this.hostSequence = undefined;
@@ -266,10 +294,29 @@ export class FakeHilBoard {
 
   private step() {
     this.steps++;
-    if (this.armed && !this.heartbeatFresh) this.disarm(DISARM_REASON_HEARTBEAT_LOST);
+    if (this.mode !== 0 && !this.heartbeatFresh) this.disarm(DISARM_REASON_HEARTBEAT_LOST);
+    if (this.mode === ARM_MODE_HIL_REAL_TIME) this.tick();
     if (this.steps % STATUS_STEPS === 0) this.send({ type: MESSAGE_TYPE_HIL_STATUS, payload: this.status() });
     // A copy would hold a lockstep tick for 110 ms, so while armed one comes only when asked for.
-    if (this.steps % HEADER_STEPS === 0 && !this.armed) this.header();
+    if (this.steps % HEADER_STEPS === 0 && this.mode === 0) this.header();
+  }
+
+  // The board's dt is its own clock's period, which it reads as a whole step however fast it runs.
+  private tick() {
+    const input = this.input;
+    if (!input) return;
+    if (input.used) this.staleTicks++;
+    input.used = true;
+    const inputAgeUs = Math.round((this.clock.now() - input.atMs) * 1000);
+    this.ages.push(inputAgeUs);
+    const output = this.core.update(input.sensors, this.target, STEP_S);
+    this.lastTick = input.tick;
+    this.updates++;
+    const { motorFrontLeft, motorFrontRight, motorRearRight, motorRearLeft, flags } = output;
+    this.send({
+      type: MESSAGE_TYPE_HIL_TICK,
+      payload: { step: this.steps - 1, inputTick: input.tick, inputAgeUs, dtS: STEP_S, computeNs: COMPUTE_NS, motorFrontLeft, motorFrontRight, motorRearRight, motorRearLeft, flags },
+    });
   }
 
   private receive(frame: Frame) {
@@ -296,11 +343,15 @@ export class FakeHilBoard {
     }
     if (!this.heartbeatMatch) return this.refuse(frame, ERROR_CONTRACT, this.start.contractHash);
     switch (message.type) {
-      case MESSAGE_TYPE_ARM:
-        if (message.payload.mode !== ARM_MODE_HIL_LOCKSTEP) return this.refuse(frame, ERROR_OUT_OF_RANGE, message.payload.mode);
+      case MESSAGE_TYPE_ARM: {
+        const { mode } = message.payload;
+        const taken = mode === ARM_MODE_HIL_LOCKSTEP || mode === ARM_MODE_HIL_REAL_TIME;
+        if (!taken || (this.mode !== 0 && this.mode !== mode)) return this.refuse(frame, ERROR_OUT_OF_RANGE, mode);
+        if (this.mode === 0) this.input = undefined;
         if (!this.heartbeatFresh) return this.refuse(frame, ERROR_NO_HEARTBEAT, 0);
-        this.armed = true;
+        this.mode = mode;
         return;
+      }
       case MESSAGE_TYPE_PARAMS:
         return this.core.setParams(message.payload);
       case MESSAGE_TYPE_RESET:
@@ -309,6 +360,8 @@ export class FakeHilBoard {
         this.core.reset();
         this.target = ZERO_TARGET;
         this.lastTick = undefined;
+        this.input = undefined;
+        this.lastReceived = undefined;
         return;
       case MESSAGE_TYPE_MISSION_LOAD:
         if (this.refusingMissions || !this.core.loadMission(message.items, message.payload.current)) return this.refuse(frame, ERROR_OUT_OF_RANGE, message.items.length);
@@ -318,8 +371,15 @@ export class FakeHilBoard {
         return;
       case MESSAGE_TYPE_SENSOR_FRAME: {
         const { tick, dtS, sensors } = message.payload;
-        if (!this.armed) return this.refuse(frame, ERROR_NOT_ARMED, 0);
+        if (this.mode === 0) return this.refuse(frame, ERROR_NOT_ARMED, 0);
         if (this.gapFrom !== undefined) return this.refuse(frame, ERROR_SEQUENCE_GAP, this.gapFrom);
+        if (this.mode === ARM_MODE_HIL_REAL_TIME) {
+          if (this.lastReceived !== undefined && tick <= this.lastReceived) return this.refuse(frame, ERROR_TICK_ORDER, this.lastReceived);
+          if (this.input && !this.input.used) this.skippedInputs++;
+          this.input = { tick, sensors, atMs: this.clock.now(), used: false };
+          this.lastReceived = tick;
+          return;
+        }
         if (this.lastTick !== undefined && tick !== (this.lastTick + 1) % U32) return this.refuse(frame, ERROR_TICK_ORDER, this.lastTick);
         const output = this.core.update(sensors, this.target, dtS);
         this.lastTick = tick;
@@ -347,8 +407,8 @@ export class FakeHilBoard {
   }
 
   private disarm(reason: DisarmReason) {
-    if (!this.armed) return;
-    this.armed = false;
+    if (this.mode === 0) return;
+    this.mode = 0;
     this.disarmReason = reason;
   }
 
@@ -390,8 +450,9 @@ export class FakeHilBoard {
     const flags =
       (this.heartbeatFresh ? HIL_FLAG_HEARTBEAT_FRESH : 0) | (this.heartbeatMatch ? HIL_FLAG_CONTRACT_MATCH : 0) | (this.gapFrom !== undefined ? HIL_FLAG_SEQUENCE_GAP : 0);
     const compute = this.updates > 0 ? COMPUTE_NS : 0;
+    const ages = this.ages.splice(0);
     return {
-      state: this.armed ? HIL_STATE_LOCKSTEP : HIL_STATE_DISARMED,
+      state: this.mode === ARM_MODE_HIL_LOCKSTEP ? HIL_STATE_LOCKSTEP : this.mode === ARM_MODE_HIL_REAL_TIME ? HIL_STATE_REAL_TIME : HIL_STATE_DISARMED,
       disarmReason: this.disarmReason,
       flags,
       uptimeMs: Math.round(this.clock.now() - this.bootMs),
@@ -406,10 +467,10 @@ export class FakeHilBoard {
       periodMeanNs: 2_000_000,
       busyMaxNs: 200_000,
       overruns: 0,
-      staleTicks: 0,
-      skippedInputs: 0,
-      inputAgeMeanUs: 0,
-      inputAgeMaxUs: 0,
+      staleTicks: this.staleTicks,
+      skippedInputs: this.skippedInputs,
+      inputAgeMeanUs: ages.length ? Math.floor(ages.reduce((sum, age) => sum + age, 0) / ages.length) : 0,
+      inputAgeMaxUs: ages.length ? Math.max(...ages) : 0,
       framesReceived: this.framesReceived,
       badCrc: this.badCrc,
       skippedBytes: this.skippedBytes,

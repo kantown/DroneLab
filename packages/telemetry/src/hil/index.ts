@@ -1,1 +1,1 @@
-export { HilCore, OUTPUT_TIMEOUT_MS } from './core';
+export { HilCore, OUTPUT_TIMEOUT_MS, realTimeOutput, type HilTickArrival } from './core';

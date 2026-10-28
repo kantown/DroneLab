@@ -4,6 +4,7 @@ import {
   encodeMessage,
   fnv1a32,
   LOG_FLAG_ORIGIN,
+  LOG_FLAG_REAL_TIME,
   LOG_FLAG_ZERO_SIGNS_LOST,
   LOG_FORMAT_VERSION,
   LOG_SOURCE_SIM,
@@ -15,6 +16,7 @@ import {
   MARKER_KIND_RELEASE,
   MESSAGE_TYPE_CONTROL_TARGET,
   MESSAGE_TYPE_FLIGHT_OUTPUT,
+  MESSAGE_TYPE_HIL_TICK,
   MESSAGE_TYPE_MARKER,
   MESSAGE_TYPE_MISSION_LOAD,
   MESSAGE_TYPE_PARAMS,
@@ -24,6 +26,7 @@ import {
   SIM_TRUTH_FLAG_HELD,
   type CorePlatform,
   type FlightOutput,
+  type HilTick,
   type LogSource,
   type LogStart,
   type Message,
@@ -54,6 +57,9 @@ export type QuadLogInput = {
       simId: number;
       // LOG_SOURCE_SIM unless given; a lockstep HIL run is the same record of the board's calls.
       source?: LogSource;
+      // A real-time HIL run's, by tick: the HIL_TICKs that came in each. Its log has them in place of
+      // FLIGHT_OUTPUT, whose other fields the samples do not know.
+      hilTicks?: readonly (readonly HilTick[])[];
     }
   | {
       fromRecording: true;
@@ -65,6 +71,7 @@ export type QuadLogInput = {
       sourceId?: never;
       platform?: never;
       source?: never;
+      hilTicks?: never;
     }
 );
 
@@ -103,7 +110,9 @@ export function quadRunToLog(input: QuadLogInput): Uint8Array {
     : hashOf({ scenario, events, coreId: core.coreId, simId: checkU32(input.simId, 'simId') });
   checkEvents(events, samples.length);
 
-  const writer = new LogWriter(logStart(scenario, core, sessionId, input.fromRecording === true));
+  const { hilTicks } = input;
+  if (hilTicks && hilTicks.length !== samples.length) throw new Error(`hilTicks must have one entry per sample, ${samples.length}, got ${hilTicks.length}`);
+  const writer = new LogWriter(logStart(scenario, core, sessionId, input.fromRecording === true, hilTicks !== undefined));
   const write = (message: Message, tick: number) => writer.append(message, Math.round(tick * scenario.controlDtS * 1e6));
   write({ type: MESSAGE_TYPE_PARAMS, payload: scenario.flight }, 0);
   write({ type: MESSAGE_TYPE_RESET }, 0);
@@ -129,7 +138,8 @@ export function quadRunToLog(input: QuadLogInput): Uint8Array {
     if (!target?.every((byte, i) => byte === bytes[i])) write(control, tick);
     target = bytes;
     write({ type: MESSAGE_TYPE_SENSOR_FRAME, payload: { tick, dtS: scenario.controlDtS, sensors: sensorFrame(sample) } }, tick);
-    write({ type: MESSAGE_TYPE_FLIGHT_OUTPUT, payload: { tick, output: flightOutput(sample) } }, tick);
+    if (hilTicks) for (const payload of hilTicks[tick]!) write({ type: MESSAGE_TYPE_HIL_TICK, payload }, tick);
+    else write({ type: MESSAGE_TYPE_FLIGHT_OUTPUT, payload: { tick, output: flightOutput(sample) } }, tick);
     write({ type: MESSAGE_TYPE_SIM_TRUTH, payload: simTruth(sample, tick) }, tick);
   });
   writeEvents(samples.length);
@@ -142,10 +152,11 @@ export function quadScenarioHash(scenario: QuadScenario): number {
   return hashOf(scenario);
 }
 
-function logStart(scenario: QuadScenario, core: LogCore, sessionId: number, fromRecording: boolean): LogStart {
+function logStart(scenario: QuadScenario, core: LogCore, sessionId: number, fromRecording: boolean, realTime: boolean): LogStart {
   const { origin } = scenario;
   let flags = origin ? LOG_FLAG_ORIGIN : 0;
   if (fromRecording) flags |= LOG_FLAG_ZERO_SIGNS_LOST;
+  if (realTime) flags |= LOG_FLAG_REAL_TIME;
   return {
     formatVersion: LOG_FORMAT_VERSION,
     contractHash: CONTRACT_HASH,

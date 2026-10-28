@@ -13,16 +13,20 @@ import {
   ERROR_TICK_ORDER,
   ERROR_UNKNOWN_TYPE,
   ERROR_WRONG_LENGTH,
+  FLIGHT_FLAG_UNALIGNED,
   HIL_STATE_DISARMED,
   MESSAGE_TYPE_CONTROL_TARGET,
   MESSAGE_TYPE_MISSION_LOAD,
   MESSAGE_TYPE_PARAMS,
   MESSAGE_TYPE_RESET,
   MESSAGE_TYPE_SENSOR_FRAME,
+  STRUCT_SIZE,
   encodeMessage,
+  readFlightOutput,
   type ControlTarget,
   type FlightOutput,
   type FlightParams,
+  type HilTick,
   type Message,
   type SensorFrame,
   type Waypoint,
@@ -59,6 +63,31 @@ function named(message: Message | undefined, sequence: number): string {
   return message.type === MESSAGE_TYPE_SENSOR_FRAME ? `${name} of tick ${message.payload.tick} (sequence ${sequence})` : `${name} (sequence ${sequence})`;
 }
 
+const unknown = <T>(value: T): T =>
+  (typeof value === 'number' ? NaN : Object.fromEntries(Object.entries(value as object).map(([key, field]) => [key, unknown(field)]))) as T;
+const UNKNOWN_OUTPUT: FlightOutput = unknown(readFlightOutput(new DataView(new ArrayBuffer(STRUCT_SIZE.FlightOutput)), 0));
+
+// What a real-time sim advances with (docs/milestones/m7.md, The output the sim gets): the newest
+// HIL_TICK's motors and flags, and NaN, unknown, in every other field. Before the first the motors
+// are 0 and the core unaligned, so the sim holds the vehicle as it does until any core aligns.
+export function realTimeOutput(tick: HilTick | undefined): FlightOutput {
+  return {
+    ...UNKNOWN_OUTPUT,
+    motorFrontLeft: tick?.motorFrontLeft ?? 0,
+    motorFrontRight: tick?.motorFrontRight ?? 0,
+    motorRearRight: tick?.motorRearRight ?? 0,
+    motorRearLeft: tick?.motorRearLeft ?? 0,
+    flags: tick?.flags ?? FLIGHT_FLAG_UNALIGNED,
+  };
+}
+
+// A HIL_TICK as it came in real-time, with the round trip of its frame's tick on the first one that
+// used it.
+export interface HilTickArrival {
+  tick: HilTick;
+  roundTripMs?: number;
+}
+
 interface Pending {
   tick: number;
   sentAtMs: number;
@@ -67,16 +96,18 @@ interface Pending {
   stopTimer(): void;
 }
 
-// flight-core on a HIL board in lockstep, as the sim's AsyncFlightCore (docs/milestones/m7.md, Host
-// side). It speaks through a DeviceSession and never sees the transport (MUST 7). The board must be
-// armed in lockstep by whoever runs it; this only makes the calls.
+// flight-core on a HIL board, as the sim's AsyncFlightCore in lockstep and as a stream of frames in
+// real-time (docs/milestones/m7.md, Host side). It speaks through a DeviceSession and never sees the
+// transport (MUST 7). The board must be armed in the mode by whoever runs it; this only makes the
+// calls.
 export class HilCore {
   // Of the ticks answered, oldest first.
   readonly roundTripsMs: number[] = [];
 
   private readonly stops: (() => void)[] = [];
-  // The frames sent since the last update's output, by identity: an ERROR for one can come back
-  // inside the send that carried it, before its sequence is known here.
+  // The frames sent since the last update's output, or in real-time since the stream began, by
+  // identity: an ERROR for one can come back inside the send that carried it, before its sequence is
+  // known here.
   private readonly since = new Set<Message>();
   private pending: Pending | undefined;
   // A refusal or a lost frame that came between updates, for the next one.
@@ -88,6 +119,13 @@ export class HilCore {
   private disarmed = false;
   private lostFrames: number;
   private wasArmed = false;
+  // Real-time: since the first frame streamed, the ticks sent that no HIL_TICK has used yet, oldest
+  // first, and the HIL_TICKs come since arrivals() last took them.
+  private streamedFromMs: number | undefined;
+  private readonly unused: { tick: number; sentAtMs: number }[] = [];
+  private lastArrivalMs = 0;
+  private newestTick: HilTick | undefined;
+  private readonly arrived: HilTickArrival[] = [];
 
   constructor(
     private readonly session: DeviceSession,
@@ -99,10 +137,23 @@ export class HilCore {
         onOutput: (output) => {
           const pending = this.pending;
           if (pending === undefined || output.tick !== pending.tick || output.output === undefined) return;
-          this.roundTripsMs.push(this.clock.now() - pending.sentAtMs);
-          if (this.roundTripsMs.length > ROUND_TRIPS_KEPT) this.roundTripsMs.shift();
+          this.keepRoundTrip(this.clock.now() - pending.sentAtMs);
           this.settle();
           pending.resolve(output.output as FlightOutput);
+        },
+        onHilTick: (fields) => {
+          if (this.streamedFromMs === undefined) return;
+          const tick = fields as HilTick;
+          const nowMs = this.clock.now();
+          let roundTripMs: number | undefined;
+          while (this.unused.length > 0 && this.unused[0]!.tick <= tick.inputTick) {
+            const sent = this.unused.shift()!;
+            if (sent.tick === tick.inputTick) roundTripMs = nowMs - sent.sentAtMs;
+          }
+          if (roundTripMs !== undefined) this.keepRoundTrip(roundTripMs);
+          this.newestTick = tick;
+          this.lastArrivalMs = nowMs;
+          this.arrived.push(roundTripMs === undefined ? { tick } : { tick, roundTripMs });
         },
         onError: (error) => {
           if (error.command && this.since.has(error.command)) this.fail(this.refused(error));
@@ -160,21 +211,51 @@ export class HilCore {
       return Promise.reject(failure);
     }
     const tick = this.session.nextTick;
-    const encoded = encodeMessage({ type: MESSAGE_TYPE_CONTROL_TARGET, payload: target });
-    const sentTarget = this.lastTarget;
-    const changed = sentTarget === undefined || sentTarget.length !== encoded.length || encoded.some((byte, i) => byte !== sentTarget[i]);
     return new Promise<FlightOutput>((resolve, reject) => {
       const stopTimer = this.clock.every(OUTPUT_TIMEOUT_MS, () => this.fail(new Error(`no output for tick ${tick} in ${OUTPUT_TIMEOUT_MS} ms`)));
       const pending = { tick, sentAtMs: this.clock.now(), resolve, reject, stopTimer };
       this.pending = pending;
       this.wasArmed = this.session.armed;
-      if (changed) {
-        this.lastTarget = encoded;
+      if (this.targetChanged(target)) {
         this.call({ type: MESSAGE_TYPE_CONTROL_TARGET, payload: target });
         if (this.pending !== pending) return;
       }
       this.call({ type: MESSAGE_TYPE_SENSOR_FRAME, payload: { tick, dtS: dt, sensors } });
     });
+  }
+
+  // Real-time (docs/milestones/m7.md, Real-time): sends the tick's frame, which the board's loop
+  // takes up on its own clock. Its wire tick, which HIL_TICK's input_tick names. Throws what ended
+  // the stream: a refusal, a lost frame, a disarm, a restart, a closed link, or no HIL_TICK in 250 ms.
+  stream(sensors: SensorFrame, target: ControlTarget, dt: number): number {
+    if (this.pending) throw new Error('an update is in flight');
+    if (this.restarted) throw new Error('the board restarted: the run must be reset');
+    const nowMs = this.clock.now();
+    if (this.streamedFromMs === undefined) {
+      this.streamedFromMs = nowMs;
+      this.lastArrivalMs = nowMs;
+    } else if (nowMs - this.lastArrivalMs > OUTPUT_TIMEOUT_MS) {
+      this.failure ??= new Error(`no HIL_TICK in ${OUTPUT_TIMEOUT_MS} ms`);
+    }
+    const failure = this.failure ?? this.closedReason();
+    if (failure) throw failure;
+    if (this.disarmed) throw new Error('the board disarmed: the run must be reset');
+    this.wasArmed ||= this.session.armed;
+    const tick = this.session.nextTick;
+    this.unused.push({ tick, sentAtMs: nowMs });
+    if (this.targetChanged(target)) this.call({ type: MESSAGE_TYPE_CONTROL_TARGET, payload: target });
+    this.call({ type: MESSAGE_TYPE_SENSOR_FRAME, payload: { tick, dtS: dt, sensors } });
+    return tick;
+  }
+
+  // Real-time: the newest HIL_TICK, whose motors and flags the sim advances with.
+  get newest(): HilTick | undefined {
+    return this.newestTick;
+  }
+
+  // Real-time: the HIL_TICKs come since the last call, oldest first.
+  arrivals(): HilTickArrival[] {
+    return this.arrived.splice(0);
   }
 
   close(): void {
@@ -186,6 +267,20 @@ export class HilCore {
     const header = this.session.header;
     if (header === undefined) throw new Error('the board has not sent its header yet');
     return header;
+  }
+
+  // The board holds its target, so it goes again only when it changed.
+  private targetChanged(target: ControlTarget): boolean {
+    const encoded = encodeMessage({ type: MESSAGE_TYPE_CONTROL_TARGET, payload: target });
+    const sent = this.lastTarget;
+    if (sent !== undefined && sent.length === encoded.length && encoded.every((byte, i) => byte === sent[i])) return false;
+    this.lastTarget = encoded;
+    return true;
+  }
+
+  private keepRoundTrip(ms: number) {
+    this.roundTripsMs.push(ms);
+    if (this.roundTripsMs.length > ROUND_TRIPS_KEPT) this.roundTripsMs.shift();
   }
 
   private call(message: CoreCallMessage) {
@@ -208,8 +303,9 @@ export class HilCore {
   }
 
   // Silence ends in the timeout; a lost frame, a closed link and a disarm end the update at once. A
-  // lost frame may have been an ERROR for a call sent since the last output, so one then fails the
-  // next update; with nothing sent it cannot have been. A disarm between updates fails the next.
+  // lost frame may have been an ERROR for a call sent since the last output, or in real-time since
+  // the stream began, so one then fails the next update; with nothing sent it cannot have been. A
+  // disarm between updates fails the next, and ends a stream with its reason.
   private watch() {
     const lost = this.session.report.lostFrames;
     if (lost > this.lostFrames) {
@@ -222,7 +318,7 @@ export class HilCore {
     if (this.wasArmed && status?.state === HIL_STATE_DISARMED) {
       this.wasArmed = false;
       this.disarmed = true;
-      if (!this.pending) return;
+      if (!this.pending && this.streamedFromMs === undefined) return;
       const reason = status.disarmReason === undefined ? 'an unknown reason' : (DISARMS[status.disarmReason] ?? `reason ${status.disarmReason}`);
       return this.fail(new Error(`the board disarmed, by ${reason}`));
     }
