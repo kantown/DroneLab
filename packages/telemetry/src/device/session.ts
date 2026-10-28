@@ -273,7 +273,10 @@ export class DeviceSession {
     return this.saved.sessions();
   }
 
+  // The board refuses ARM without a heartbeat in the last 500 ms, and behind a busy event loop the
+  // timer's comes late.
   arm(mode: ArmMode = ARM_MODE_BENCH): boolean {
+    if (this.readOnly === undefined) this.heartbeat();
     return this.command({ type: MESSAGE_TYPE_ARM, payload: { mode } });
   }
 

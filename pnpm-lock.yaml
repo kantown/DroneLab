@@ -292,9 +292,15 @@ importers:
 
   tools/board:
     dependencies:
+      '@dronelab/flight-wasm':
+        specifier: workspace:*
+        version: link:../../packages/flight-wasm
       '@dronelab/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
+      '@dronelab/scenarios':
+        specifier: workspace:*
+        version: link:../../packages/scenarios
       '@dronelab/telemetry':
         specifier: workspace:*
         version: link:../../packages/telemetry

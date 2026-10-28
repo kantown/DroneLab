@@ -15,7 +15,8 @@
     "fw-test": "cd firmware/stm32 && cmake --preset native && cmake --build --preset native && ctest --preset native",
     "fw": "cd firmware/stm32 && cmake --preset f411 && cmake --build --preset f411 && ctest --preset f411 && cmake --build --preset f411 --target size",
     "board:flash": "pnpm fw && node tools/board/src/flash.ts",
-    "board:smoke": "node tools/board/src/smoke-main.ts"
+    "board:smoke": "node tools/board/src/smoke-main.ts",
+    "board:hil": "node tools/board/src/hil-main.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
