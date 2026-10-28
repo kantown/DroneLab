@@ -79,6 +79,20 @@ static void assert_refused(uint32_t sequence, ErrorCode code, uint32_t detail) {
     TEST_ASSERT_NULL(rig_find(&rig, MESSAGE_TYPE_FLIGHT_OUTPUT));
 }
 
+static HilStatus next_status(void) {
+    HilStatus status = {0};
+    for (uint32_t i = 0; i < HIL_STATUS_EVERY_STEPS; i++) {
+        rig_step(&rig);
+        const RigFrame *frame = rig_find(&rig, MESSAGE_TYPE_HIL_STATUS);
+        if (frame == NULL) continue;
+        TEST_ASSERT_EQUAL_UINT32(0u, (rig.core.step - 1u) % HIL_STATUS_EVERY_STEPS);
+        memcpy(&status, frame->payload, sizeof status);
+        return status;
+    }
+    TEST_FAIL_MESSAGE("no HIL_STATUS in a status period");
+    return status;
+}
+
 static void test_boot_is_disarmed(void) {
     TEST_ASSERT_EQUAL_UINT32(HIL_STATE_DISARMED, hil_state(&rig.core));
     TEST_ASSERT_EQUAL_UINT32(DISARM_REASON_BOOT, rig.core.gate.disarm_reason);
@@ -200,6 +214,31 @@ static void test_a_refused_mission_answers_out_of_range(void) {
     assert_refused(sequence, ERROR_OUT_OF_RANGE, 3u);
 }
 
+static void test_an_unknown_type_or_a_wrong_length_answers_error_and_runs_no_update(void) {
+    fly();
+    uint8_t payload[sizeof(TickInput)] = {0};
+    const struct {
+        uint32_t type;
+        uint32_t length;
+        ErrorCode code;
+        uint32_t detail;
+    } refused[] = {
+        {0x7Fu, 0u, ERROR_UNKNOWN_TYPE, 0x7Fu},
+        {MESSAGE_TYPE_PARAMETER_GET, 4u, ERROR_UNKNOWN_TYPE, MESSAGE_TYPE_PARAMETER_GET},
+        /* The diagnostics firmware's command, at its own length. */
+        {MESSAGE_TYPE_SERVO_SET, sizeof(ServoSet), ERROR_UNKNOWN_TYPE, MESSAGE_TYPE_SERVO_SET},
+        {MESSAGE_TYPE_FLIGHT_OUTPUT, sizeof(TickInput), ERROR_WRONG_LENGTH, sizeof(TickInput)},
+        {MESSAGE_TYPE_SENSOR_FRAME, sizeof(TickInput) - 1u, ERROR_WRONG_LENGTH, sizeof(TickInput) - 1u},
+        {MESSAGE_TYPE_HEARTBEAT, 3u, ERROR_WRONG_LENGTH, 3u},
+    };
+    for (uint32_t i = 0; i < sizeof refused / sizeof refused[0]; i++) {
+        uint32_t sequence = rig_send_raw(&rig, refused[i].type, payload, refused[i].length);
+        assert_refused(sequence, refused[i].code, refused[i].detail);
+    }
+    TEST_ASSERT_EQUAL_UINT32(0u, rig.core.updates);
+    update(0u);
+}
+
 static void test_a_tick_out_of_order_is_refused(void) {
     fly();
     update(3u);
@@ -217,8 +256,10 @@ static void test_after_a_gap_updates_are_refused_until_a_reset_in_sequence(void)
     uint32_t sequence = rig_sensors(&rig, 1u, DT_S, &turning);
     assert_refused(sequence, ERROR_SEQUENCE_GAP, lost);
     rig_target(&rig, &hover);
+    rig_lose(&rig);
     sequence = rig_sensors(&rig, 1u, DT_S, &turning);
     assert_refused(sequence, ERROR_SEQUENCE_GAP, lost);
+    TEST_ASSERT_BITS_HIGH(HIL_FLAG_SEQUENCE_GAP, next_status().flags);
 
     rig_reset(&rig);
     update(0u);
@@ -268,6 +309,7 @@ static void test_a_header_copy_names_stm32_and_hil_and_its_device_info_the_hil_c
     TEST_ASSERT_EQUAL_MEMORY(rig.description, description, RIG_DESCRIPTION_LENGTH);
     TEST_ASSERT_EQUAL_UINT32(DEVICE_CAPABILITY_BUTTON | DEVICE_CAPABILITY_HIL, info.capabilities);
     TEST_ASSERT_EQUAL_UINT32(HIL_LOOP_HZ, info.loop_rate_hz);
+    TEST_ASSERT_EQUAL_UINT32(0u, info.servo_min_us);
     TEST_ASSERT_EQUAL_UINT32(0u, info.servo_max_us);
 }
 
@@ -287,18 +329,24 @@ static void test_armed_a_header_copy_comes_only_on_header_request(void) {
     TEST_ASSERT_NOT_NULL(rig_find(&rig, MESSAGE_TYPE_LOG_START));
 }
 
-static HilStatus next_status(void) {
-    HilStatus status = {0};
-    for (uint32_t i = 0; i < HIL_STATUS_EVERY_STEPS; i++) {
+static void test_an_output_waits_for_a_header_copy_on_the_wire(void) {
+    fly();
+    rig_send(&rig, MESSAGE_TYPE_HEADER_REQUEST, NULL, 0u);
+    rig_step(&rig);
+    TEST_ASSERT_EQUAL_UINT32(1u, rig.frame_count);
+    TEST_ASSERT_EQUAL_UINT32(MESSAGE_TYPE_LOG_START, rig.frames[0].type);
+    uint32_t first = rig.frames[0].sequence;
+    rig_sensors(&rig, 0u, DT_S, &turning);
+    TEST_ASSERT_EQUAL_UINT32(0u, rig.frame_count);
+    for (uint32_t i = 1; i < RIG_COPY_FRAMES; i++) {
         rig_step(&rig);
-        const RigFrame *frame = rig_find(&rig, MESSAGE_TYPE_HIL_STATUS);
-        if (frame == NULL) continue;
-        TEST_ASSERT_EQUAL_UINT32(0u, (rig.core.step - 1u) % HIL_STATUS_EVERY_STEPS);
-        memcpy(&status, frame->payload, sizeof status);
-        return status;
+        TEST_ASSERT_EQUAL_UINT32(1u, rig.frame_count);
+        TEST_ASSERT_EQUAL_UINT32(first + i, rig.frames[0].sequence);
     }
-    TEST_FAIL_MESSAGE("no HIL_STATUS in a status period");
-    return status;
+    rig_step(&rig);
+    TickOutput answer;
+    TEST_ASSERT_NOT_NULL(rig_output(&rig, &answer));
+    TEST_ASSERT_EQUAL_UINT32(0u, answer.tick);
 }
 
 static void test_the_status_comes_at_10_hz_with_the_compute_times(void) {
@@ -333,11 +381,13 @@ int main(void) {
     RUN_TEST(test_the_calls_reach_the_core_in_order_and_are_taken_while_disarmed);
     RUN_TEST(test_reset_zeroes_the_held_target_and_so_does_boot);
     RUN_TEST(test_a_refused_mission_answers_out_of_range);
+    RUN_TEST(test_an_unknown_type_or_a_wrong_length_answers_error_and_runs_no_update);
     RUN_TEST(test_a_tick_out_of_order_is_refused);
     RUN_TEST(test_after_a_gap_updates_are_refused_until_a_reset_in_sequence);
     RUN_TEST(test_a_reset_that_comes_after_a_lost_frame_does_not_clear_the_gap);
     RUN_TEST(test_a_header_copy_names_stm32_and_hil_and_its_device_info_the_hil_capability);
     RUN_TEST(test_armed_a_header_copy_comes_only_on_header_request);
+    RUN_TEST(test_an_output_waits_for_a_header_copy_on_the_wire);
     RUN_TEST(test_the_status_comes_at_10_hz_with_the_compute_times);
     return UNITY_END();
 }

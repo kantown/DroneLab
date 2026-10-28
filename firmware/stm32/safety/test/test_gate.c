@@ -29,7 +29,8 @@ static void test_arm_takes_only_its_modes_and_only_with_a_fresh_matching_heartbe
     TEST_ASSERT_EQUAL_UINT32(ERROR_NO_HEARTBEAT, safety_arm(&gate, ARM_MODE_HIL_LOCKSTEP, 2000u).code);
 
     safety_heartbeat(&gate, CONTRACT_HASH, 10000u);
-    const ArmMode others[] = {0u, ARM_MODE_BENCH, 4u, 40u};
+    /* 34 shifts as 2 on most hosts, so only the range check refuses it. */
+    const ArmMode others[] = {0u, ARM_MODE_BENCH, 4u, 34u};
     for (uint32_t i = 0; i < 4u; i++) {
         SafetyRefusal refusal = safety_arm(&gate, others[i], 10000u);
         TEST_ASSERT_EQUAL_UINT32(ERROR_OUT_OF_RANGE, refusal.code);

@@ -5,6 +5,7 @@
 
 #include "flight_core/frame.h"
 #include "hil/hil.h"
+#include "unity.h"
 
 #define RIG_STEP_US 2000u
 #define RIG_CLOCK_HZ 100000000u
@@ -55,7 +56,9 @@ static inline void rig_init(Rig *rig, ResetCause reset_cause) {
         .core_id = 0xC0DE0001u,
         .source_id = 0x5011CE02u,
         .session_id = RIG_SESSION_ID,
-        .info = {.board = BOARD_NUCLEO_F411RE, .clock_hz = RIG_CLOCK_HZ, .reset_cause = reset_cause},
+        /* Servo limits the core must clear: the HIL firmware drives no servo. */
+        .info = {.board = BOARD_NUCLEO_F411RE, .clock_hz = RIG_CLOCK_HZ, .reset_cause = reset_cause,
+                 .servo_min_us = 1000u, .servo_max_us = 2000u},
         .cycles = rig_cycles,
         .cycles_context = rig,
     };
@@ -78,15 +81,38 @@ static inline void rig_parse(Rig *rig, size_t length) {
     }
 }
 
-/* One frame from the host, then whatever the board writes at once. The frame's sequence. */
-static inline uint32_t rig_send(Rig *rig, uint32_t type, const void *payload, uint32_t length) {
+static inline void rig_put_u32(uint8_t *at, uint32_t value) {
+    for (uint32_t i = 0; i < 4u; i++) at[i] = (uint8_t)(value >> (8u * i));
+}
+
+/* Any type and any length, as a host of another contract might send them, then whatever the board writes
+   at once. The frame's sequence. */
+static inline uint32_t rig_send_raw(Rig *rig, uint32_t type, const void *payload, uint32_t length) {
     uint8_t frame[FRAME_PARSER_CAPACITY];
     uint32_t sequence = rig->host_sequence++;
-    size_t n = frame_encode(frame, sizeof frame, type, sequence, rig->now_us, payload, length);
-    hil_receive(&rig->core, frame, n, rig->now_us);
+    frame[0] = FRAME_SYNC_FIRST;
+    frame[1] = FRAME_SYNC_SECOND;
+    frame[2] = FRAME_VERSION;
+    frame[3] = (uint8_t)type;
+    frame[4] = (uint8_t)length;
+    frame[5] = (uint8_t)(length >> 8);
+    rig_put_u32(frame + 6, sequence);
+    rig_put_u32(frame + 10, rig->now_us);
+    if (length > 0u) memcpy(frame + FRAME_HEADER_SIZE, payload, length);
+    rig_put_u32(frame + FRAME_HEADER_SIZE + length, frame_crc32(0u, frame + 2, FRAME_HEADER_SIZE - 2u + length));
+    hil_receive(&rig->core, frame, FRAME_HEADER_SIZE + length + FRAME_CRC_SIZE, rig->now_us);
     rig->frame_count = 0u;
     rig_parse(rig, hil_flush(&rig->core, rig->wire, sizeof rig->wire, rig->now_us));
     return sequence;
+}
+
+/* A frame of this contract, which the encoder must take: one it refused would leave a gap in the host's
+   sequence. */
+static inline uint32_t rig_send(Rig *rig, uint32_t type, const void *payload, uint32_t length) {
+    uint8_t frame[FRAME_PARSER_CAPACITY];
+    TEST_ASSERT_TRUE_MESSAGE(frame_encode(frame, sizeof frame, type, 0u, 0u, payload, length) > 0u,
+                             "not a frame of this contract: use rig_send_raw");
+    return rig_send_raw(rig, type, payload, length);
 }
 
 /* A frame the host sent that never arrived. Its sequence. */

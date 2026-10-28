@@ -77,6 +77,12 @@ static void test_heartbeat_loss_turns_the_output_off_that_step_and_a_resumed_one
     TEST_ASSERT_EQUAL_UINT32(ERROR_NOT_ARMED, bench_error(&bench).code);
     TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_DISARMED, diag_safety_state(&bench.core.safety));
     TEST_ASSERT_EQUAL_UINT32(0u, bench.out.servo_pulse_us);
+
+    /* Armed again, it drives nothing until a pulse is set. */
+    bench_arm(&bench);
+    bench_step(&bench);
+    TEST_ASSERT_EQUAL_UINT32(BENCH_STATE_BENCH, diag_safety_state(&bench.core.safety));
+    TEST_ASSERT_EQUAL_UINT32(0u, bench.out.servo_pulse_us);
 }
 
 static void test_a_lost_heartbeat_does_not_turn_fresh_again_when_the_clock_wraps(void) {

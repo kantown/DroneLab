@@ -134,8 +134,10 @@ static SafetyRefusal call(HilCore *core, const Frame *frame, bool in_sequence, u
     case MESSAGE_TYPE_CONTROL_TARGET:
         memcpy(&core->target, frame->payload, sizeof core->target);
         return (SafetyRefusal){0u, 0u};
-    default:
+    case MESSAGE_TYPE_SENSOR_FRAME:
         return update(core, frame, now_us);
+    default:
+        return (SafetyRefusal){ERROR_UNKNOWN_TYPE, frame->type};
     }
 }
 
