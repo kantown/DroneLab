@@ -2,30 +2,44 @@ import {
   ARM_MODE_BENCH,
   BENCH_STATE_BENCH,
   CONTRACT_HASH,
+  DEVICE_CAPABILITY_HIL,
+  HIL_STATE_DISARMED,
   MESSAGE_TYPE_ARM,
+  MESSAGE_TYPE_CONTROL_TARGET,
   MESSAGE_TYPE_DEVICE_INFO,
   MESSAGE_TYPE_DIAG_STATUS,
   MESSAGE_TYPE_DISARM,
   MESSAGE_TYPE_ERROR,
+  MESSAGE_TYPE_FLIGHT_OUTPUT,
   MESSAGE_TYPE_HEADER_REQUEST,
   MESSAGE_TYPE_HEARTBEAT,
+  MESSAGE_TYPE_HIL_STATUS,
+  MESSAGE_TYPE_HIL_TICK,
   MESSAGE_TYPE_I2C_SCAN,
   MESSAGE_TYPE_I2C_SCAN_RESULT,
   MESSAGE_TYPE_IMU_SAMPLE,
   MESSAGE_TYPE_IMU_STREAM,
   MESSAGE_TYPE_LED_SET,
+  MESSAGE_TYPE_MISSION_LOAD,
+  MESSAGE_TYPE_PARAMS,
+  MESSAGE_TYPE_RESET,
+  MESSAGE_TYPE_SENSOR_FRAME,
   MESSAGE_TYPE_SERVO_SET,
   encodeFrame,
   encodeMessage,
+  type ArmMode,
   type DeviceInfo,
   type DiagStatus,
   type ErrorReport,
+  type HilStatus,
+  type HilTick,
   type I2cScanResult,
   type ImuSample,
   type LedMode,
   type LogStart,
   type Message,
   type ResetCause,
+  type TickOutput,
 } from '@dronelab/protocol';
 
 import { Link, type LinkFrame } from '../link';
@@ -69,6 +83,23 @@ export interface DeviceRestart {
   resetCause?: ResetCause;
 }
 
+// Told apart by the capabilities in its DEVICE_INFO.
+export type DeviceFirmware = 'diagnostics' | 'hil';
+
+// A flight-core call to a HIL board (docs/milestones/m7.md, Lockstep on the wire).
+export type CoreCallMessage = Extract<
+  Message,
+  { type: typeof MESSAGE_TYPE_PARAMS | typeof MESSAGE_TYPE_RESET | typeof MESSAGE_TYPE_MISSION_LOAD | typeof MESSAGE_TYPE_CONTROL_TARGET | typeof MESSAGE_TYPE_SENSOR_FRAME }
+>;
+
+// What a HIL core waits on, as it comes.
+export interface DeviceListener {
+  onOutput?(output: Fields<TickOutput>): void;
+  onHilTick?(tick: Fields<HilTick>, frame: LinkFrame): void;
+  onError?(error: DeviceError): void;
+  onRestart?(restart: DeviceRestart): void;
+}
+
 export interface DeviceSessionOptions {
   clock?: DeviceClock;
   // IMU samples kept; 5 s at 500 Hz by default.
@@ -106,6 +137,7 @@ class Ring<T> {
 export class DeviceSession {
   info: Fields<DeviceInfo> | undefined;
   status: Fields<DiagStatus> | undefined;
+  hilStatus: Fields<HilStatus> | undefined;
   scanResult: Fields<I2cScanResult> | undefined;
   readonly errors: DeviceError[] = [];
   readonly restarts: DeviceRestart[] = [];
@@ -118,9 +150,11 @@ export class DeviceSession {
   private readonly imuRing: Ring<TimedImuSample>;
   private readonly sent = new Map<number, Message>();
   private readonly subscribers = new Set<() => void>();
+  private readonly listeners = new Set<DeviceListener>();
   private readonly stops: (() => void)[] = [];
   private readonly startMs: number;
   private sequence = 0;
+  private nextWireTick = 0;
   private lastFrameMs: number | undefined;
   private started = false;
   private closed = false;
@@ -177,6 +211,13 @@ export class DeviceSession {
     };
   }
 
+  listen(listener: DeviceListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
   get linkState(): LinkState {
     if (this.closed) return 'closed';
     if (this.lastFrameMs === undefined) return 'waiting';
@@ -206,8 +247,15 @@ export class DeviceSession {
     return undefined;
   }
 
+  get firmware(): DeviceFirmware | undefined {
+    const capabilities = this.info?.capabilities;
+    if (capabilities === undefined) return undefined;
+    return capabilities & DEVICE_CAPABILITY_HIL ? 'hil' : 'diagnostics';
+  }
+
   get armed(): boolean {
-    return this.status?.state === BENCH_STATE_BENCH;
+    const hil = this.hilStatus?.state;
+    return this.status?.state === BENCH_STATE_BENCH || (hil !== undefined && hil !== HIL_STATE_DISARMED);
   }
 
   // The link's counts since it started.
@@ -225,8 +273,8 @@ export class DeviceSession {
     return this.saved.sessions();
   }
 
-  arm(): boolean {
-    return this.command({ type: MESSAGE_TYPE_ARM, payload: { mode: ARM_MODE_BENCH } });
+  arm(mode: ArmMode = ARM_MODE_BENCH): boolean {
+    return this.command({ type: MESSAGE_TYPE_ARM, payload: { mode } });
   }
 
   // Any board takes it, whatever its contract, so it is never refused here.
@@ -250,6 +298,26 @@ export class DeviceSession {
     return this.command({ type: MESSAGE_TYPE_I2C_SCAN });
   }
 
+  // The frame's sequence, which an ERROR names, or undefined when it is not sent.
+  call(message: CoreCallMessage): number | undefined {
+    if (this.readOnly !== undefined) return undefined;
+    const sequence = this.post(message);
+    if (sequence !== undefined && message.type === MESSAGE_TYPE_SENSOR_FRAME) this.nextWireTick = Math.max(this.nextWireTick, message.payload.tick + 1);
+    return sequence;
+  }
+
+  // For the next SENSOR_FRAME, whoever sends it. A tick never goes back on a session: its stream,
+  // read as a log, drops an output whose tick is lower than the last, and after a RESET the board
+  // takes any tick.
+  get nextTick(): number {
+    return this.nextWireTick;
+  }
+
+  // What the session sent with this sequence, while it still has it.
+  sentMessage(sequence: number): Message | undefined {
+    return this.sent.get(sequence);
+  }
+
   private command(message: Message): boolean {
     return this.readOnly === undefined && this.send(message);
   }
@@ -259,7 +327,11 @@ export class DeviceSession {
   }
 
   private send(message: Message): boolean {
-    if (this.closed) return false;
+    return this.post(message) !== undefined;
+  }
+
+  private post(message: Message): number | undefined {
+    if (this.closed) return undefined;
     const sequence = this.sequence;
     const timeUs = Math.round((this.clock.now() - this.startMs) * 1000) % U32;
     const frame = encodeFrame(message.type, sequence, timeUs, encodeMessage(message));
@@ -268,7 +340,7 @@ export class DeviceSession {
     this.sequence = (sequence + 1) % U32;
     this.framesSent++;
     this.transport.send(frame);
-    return true;
+    return sequence;
   }
 
   private bytes(bytes: Uint8Array) {
@@ -290,6 +362,19 @@ export class DeviceSession {
       case MESSAGE_TYPE_DIAG_STATUS:
         this.status = message.payload;
         break;
+      case MESSAGE_TYPE_HIL_STATUS:
+        this.hilStatus = message.payload;
+        break;
+      case MESSAGE_TYPE_FLIGHT_OUTPUT: {
+        const output = message.payload;
+        this.each((listener) => listener.onOutput?.(output));
+        break;
+      }
+      case MESSAGE_TYPE_HIL_TICK: {
+        const tick = message.payload;
+        this.each((listener) => listener.onHilTick?.(tick, frame));
+        break;
+      }
       case MESSAGE_TYPE_IMU_SAMPLE:
         this.imuRing.push({ timeUs: frame.timeUs, sample: message.payload });
         break;
@@ -299,8 +384,10 @@ export class DeviceSession {
       case MESSAGE_TYPE_ERROR: {
         const { sequence } = message.payload;
         const command = sequence === undefined ? undefined : this.sent.get(sequence);
-        this.errors.push({ ...message.payload, ...(command && { command }), atMs: this.clock.now() });
+        const error: DeviceError = { ...message.payload, ...(command && { command }), atMs: this.clock.now() };
+        this.errors.push(error);
         if (this.errors.length > ERRORS_KEPT) this.errors.shift();
+        this.each((listener) => listener.onError?.(error));
         break;
       }
     }
@@ -308,12 +395,15 @@ export class DeviceSession {
 
   // The board booted again: nothing it said before holds, and it boots disarmed.
   private restart(header: LogStart) {
-    this.causeDue = { sessionId: header.sessionId, atMs: this.clock.now() };
-    this.restarts.push(this.causeDue);
+    const restart = { sessionId: header.sessionId, atMs: this.clock.now() };
+    this.causeDue = restart;
+    this.restarts.push(restart);
     this.info = undefined;
     this.status = undefined;
+    this.hilStatus = undefined;
     this.scanResult = undefined;
     this.imuRing.clear();
+    this.each((listener) => listener.onRestart?.(restart));
   }
 
   private end() {
@@ -321,6 +411,10 @@ export class DeviceSession {
     this.closed = true;
     for (const stop of this.stops.splice(0)) stop();
     this.notify();
+  }
+
+  private each(call: (listener: DeviceListener) => void) {
+    for (const listener of [...this.listeners]) if (this.listeners.has(listener)) call(listener);
   }
 
   private notify() {
