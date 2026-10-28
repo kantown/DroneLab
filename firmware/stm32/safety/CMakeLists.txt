@@ -1,0 +1,11 @@
+add_library(safety_core STATIC src/safety.c)
+target_include_directories(safety_core PUBLIC include)
+target_compile_options(safety_core PRIVATE ${FIRMWARE_WARNINGS} -ffp-contract=off)
+target_link_libraries(safety_core PUBLIC flight_core)
+
+if(NOT CMAKE_CROSSCOMPILING)
+    add_executable(test_gate test/test_gate.c)
+    target_compile_options(test_gate PRIVATE ${FIRMWARE_WARNINGS} -ffp-contract=off)
+    target_link_libraries(test_gate PRIVATE safety_core unity)
+    add_test(NAME gate COMMAND test_gate)
+endif()

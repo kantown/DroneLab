@@ -39,8 +39,27 @@ static void test_period_busy_time_and_overruns_from_cycle_counts(void) {
     TEST_ASSERT_EQUAL_UINT32(1u, report.overruns);
 }
 
+static void test_busy_time_outside_a_step_counts_in_the_maximum_only(void) {
+    DiagLoop loop;
+    diag_loop_init(&loop, CLOCK_HZ);
+    uint32_t start = 1000u;
+    diag_loop_begin(&loop, start, 1u);
+    diag_loop_end(&loop, start + 10000u);
+    diag_loop_busy(&loop, start + 50000u, start + 80000u);
+    diag_loop_begin(&loop, start + 200000u, 1u);
+    diag_loop_end(&loop, start + 210000u);
+
+    DiagLoopReport report = diag_loop_report(&loop);
+    TEST_ASSERT_EQUAL_UINT32(2u, report.steps);
+    TEST_ASSERT_EQUAL_UINT32(2000000u, report.period_min_ns);
+    TEST_ASSERT_EQUAL_UINT32(2000000u, report.period_max_ns);
+    TEST_ASSERT_EQUAL_UINT32(300000u, report.busy_max_ns);
+    TEST_ASSERT_EQUAL_UINT32(0u, report.overruns);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_period_busy_time_and_overruns_from_cycle_counts);
+    RUN_TEST(test_busy_time_outside_a_step_counts_in_the_maximum_only);
     return UNITY_END();
 }

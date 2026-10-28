@@ -1,5 +1,6 @@
 #include "board.h"
 #include "diag/safety.h"
+#include "servo.h"
 #include "stm32f4xx.h"
 
 /* TIM3 at 1 MHz from its 100 MHz clock, so the compare value is the pulse in µs, over a 20 ms (50 Hz) period. */

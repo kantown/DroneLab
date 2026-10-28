@@ -70,6 +70,10 @@ size_t board_uart_read(uint8_t *out, size_t capacity) {
     return n;
 }
 
+bool board_uart_received(void) {
+    return rx_head != rx_tail;
+}
+
 /* With the DMA's interrupt masked, or in it: sends the queued bytes up to the ring's end. */
 static void tx_start(void) {
     uint32_t pending = tx_head - tx_tail;

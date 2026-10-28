@@ -45,12 +45,12 @@ void board_loop_start(void) {
     TIM5->CR1 = TIM_CR1_CEN;
 }
 
-uint32_t board_loop_wait(void) {
-    /* Masked, a tick between the check and the WFI still wakes it, as pending, rather than being slept
+static uint32_t wait(bool bytes_wake) {
+    /* Masked, an interrupt between the check and the WFI still wakes it, as pending, rather than being slept
        through. */
     for (;;) {
         __disable_irq();
-        if (loop_ticks != loop_seen) break;
+        if (loop_ticks != loop_seen || (bytes_wake && board_uart_received())) break;
         __WFI();
         __enable_irq();
     }
@@ -59,6 +59,14 @@ uint32_t board_loop_wait(void) {
     uint32_t came = now - loop_seen;
     loop_seen = now;
     return came;
+}
+
+uint32_t board_loop_wait(void) {
+    return wait(false);
+}
+
+uint32_t board_loop_wait_or_receive(void) {
+    return wait(true);
 }
 
 void TIM5_IRQHandler(void) {
