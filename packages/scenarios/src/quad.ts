@@ -152,6 +152,9 @@ export interface QuadRunContext {
   flight?: FlightParams;
   // The run's events, whose missions load in their ticks: samples[i] is the one at tick i.
   events?: readonly QuadEventAt[];
+  // A real-time HIL run's outputs hold only the motors and the flags, and NaN, unknown, elsewhere
+  // (docs/milestones/m7.md, Real-time).
+  realTime?: boolean;
 }
 
 export interface QuadSensor<P> {
@@ -638,6 +641,9 @@ export const QUAD_SAMPLE_FIELDS: readonly Field[] = [
   ),
 ];
 
+// What a real-time HIL run knows of a sample: HIL_TICK carries the motors and the flags.
+const REAL_TIME_SAMPLE_FIELDS = QUAD_SAMPLE_FIELDS.filter(([path]) => !path.startsWith('output.') || path === 'output.flags' || MOTORS.some((m) => path === `output.${m}`));
+
 // What a version 1 file recorded, with the flags M3 knew: the core now sets flags M3 did not have,
 // and a run M3 recorded tells nothing of them.
 export const QUAD_V1_SAMPLE_FIELDS: readonly Field[] = [
@@ -650,8 +656,9 @@ export const QUAD_V1_SAMPLE_FIELDS: readonly Field[] = [
 export function evaluateQuadRun(samples: readonly QuadSample[], criteria: QuadCriteria, context: QuadRunContext = {}): QuadVerdict {
   const inUnit = (x: number) => x >= 0 && x <= 1;
   const settled = (s: QuadSample) => s.tS >= criteria.settledFromS;
+  const known = context.realTime ? REAL_TIME_SAMPLE_FIELDS : QUAD_SAMPLE_FIELDS;
   const checks: [string, (s: QuadSample, i: number) => boolean][] = [
-    ['finite values', (s) => QUAD_SAMPLE_FIELDS.every(([, get]) => Number.isFinite(get(s)))],
+    ['finite values', (s) => known.every(([, get]) => Number.isFinite(get(s)))],
     ['motors in [0, 1]', (s) => MOTORS.every((m) => inUnit(s.output[m]))],
     ['no failsafe', (s) => (s.output.flags & FLIGHT_FLAG_FAILSAFE) === 0],
     ['aligned when settled', (s) => !settled(s) || (s.output.flags & FLIGHT_FLAG_UNALIGNED) === 0],
