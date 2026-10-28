@@ -2,6 +2,7 @@ import {
   CONTRACT_HASH,
   FRAME_CRC_SIZE,
   FRAME_HEADER_SIZE,
+  LOG_FLAG_REAL_TIME,
   LOG_FLAG_ZERO_SIGNS_LOST,
   LOG_FORMAT_VERSION,
   MESSAGE_TYPE_CONTROL_TARGET,
@@ -129,6 +130,7 @@ function concat(...parts: Uint8Array[]): Uint8Array {
 // Why the log cannot be checked, or undefined. Past the layout check, the generated readers read
 // what replay feeds and reads, and only the log's ids may differ.
 function refusal(model: LogModel): string | undefined {
+  if (model.start.flags & LOG_FLAG_REAL_TIME) return 'the log is a real-time run, whose inputs are not one per update';
   const difference = model.contract.own ? undefined : replayLayoutDifference(model.contract.description);
   if (difference) return `the log lays out what replay feeds otherwise: ${difference}`;
   const seen = new Set<number | undefined>();

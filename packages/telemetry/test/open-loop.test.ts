@@ -3,6 +3,7 @@ import {
   CONTRACT_SCHEMA,
   FRAME_SCHEMA_CHUNK_MAX,
   LOG_FLAG_ORIGIN,
+  LOG_FLAG_REAL_TIME,
   LOG_FLAG_ZERO_SIGNS_LOST,
   LOG_FORMAT_VERSION,
   MESSAGE_TYPE_CONTROL_TARGET,
@@ -454,6 +455,11 @@ describe('replayOpenLoop', () => {
       );
       const model = read(concat(...frames));
       expect(await verdictOf(model)).toEqual({ kind: 'refused', reason: 'the log has no PARAMS before its first input' });
+    });
+
+    it('of a real-time run, though its calls are all there', async () => {
+      const model = read(writeLog(base, { ...coreStart(), flags: coreStart().flags | LOG_FLAG_REAL_TIME }));
+      expect(await verdictOf(model)).toEqual({ kind: 'refused', reason: 'the log is a real-time run, whose inputs are not one per update' });
     });
   });
 

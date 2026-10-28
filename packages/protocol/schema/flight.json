@@ -236,7 +236,7 @@
         {
           "name": "ERROR_TICK_ORDER",
           "value": 8,
-          "doc": "A SENSOR_FRAME whose tick is neither the last one run plus one nor the first after a RESET; the detail is the last tick run."
+          "doc": "A SENSOR_FRAME out of order, unless it is the first after a RESET: in lockstep, a tick other than the last one run plus one, the detail being that last tick; in real-time, a tick no newer than the last one received, older or repeated, the detail being that last tick."
         }
       ]
     },

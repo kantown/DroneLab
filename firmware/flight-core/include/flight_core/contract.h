@@ -212,7 +212,7 @@ typedef uint32_t ErrorCode;
 #define ERROR_NO_HEARTBEAT 6u
 /* A SENSOR_FRAME after a gap in the host's sequence that no RESET arriving in sequence has cleared; the detail is the first sequence missing. */
 #define ERROR_SEQUENCE_GAP 7u
-/* A SENSOR_FRAME whose tick is neither the last one run plus one nor the first after a RESET; the detail is the last tick run. */
+/* A SENSOR_FRAME out of order, unless it is the first after a RESET: in lockstep, a tick other than the last one run plus one, the detail being that last tick; in real-time, a tick no newer than the last one received, older or repeated, the detail being that last tick. */
 #define ERROR_TICK_ORDER 8u
 
 /* The board a firmware runs on. 0 is never one. */
