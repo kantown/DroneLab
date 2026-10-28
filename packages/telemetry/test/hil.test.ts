@@ -112,6 +112,21 @@ describe('HilCore against FakeHilBoard', () => {
     ]);
   });
 
+  it('after a disarm between updates goes on only once reset, though armed again', async () => {
+    const { clock, board, session, core } = await hil();
+    begin(core);
+    await core.update(sensors(0), target(), DT_S);
+    board.pressButton();
+    clock.advance(100);
+    session.arm(ARM_MODE_HIL_LOCKSTEP);
+    clock.advance(100);
+    await expect(core.update(sensors(1), target(), DT_S)).rejects.toThrow('the board disarmed: the run must be reset');
+
+    begin(core);
+    const [expected] = await reference(1);
+    await expect(core.update(sensors(0), target(), DT_S)).resolves.toEqual(expected);
+  });
+
   it('keeps the wire ticks going up for the next HilCore on the same session', async () => {
     const { clock, session, core } = await hil();
     begin(core);

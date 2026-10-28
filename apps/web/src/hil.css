@@ -1,0 +1,36 @@
+.core-switch button:disabled {
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+.hil-strip {
+  padding-top: 0;
+  font-size: 13px;
+}
+
+/* Beside Arm HIL, wrapping its facts, unless that leaves it too narrow, as on a phone. */
+.hil-facts {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  min-width: min(100%, 24em);
+  gap: 4px 20px;
+  margin: 0;
+}
+
+.hil-facts div {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.hil-facts dt {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.hil-facts dd {
+  margin: 0;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}

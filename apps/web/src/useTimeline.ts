@@ -24,19 +24,25 @@ export function useTimeline(
   live: LiveQuadSim | null,
   controlDtS: number,
   restartSchedule?: (live: LiveQuadSim) => readonly QuadEventAt[],
-): TimelineControls {
+): TimelineControls & { pause(): void } {
   const [wantPlay, setWantPlay] = useState(true);
+  // Run to end asked for every tick left: a board runs them a round trip at a time, shown as playing
+  // so that Pause stops it, with no frame asking for fewer.
+  const [toEnd, setToEnd] = useState(false);
   const [speed, setSpeed] = useState(1);
-  const done = live?.done ?? false;
+  // A halted run goes no further, as a finished one does.
+  const done = live !== null && (live.done || live.halted !== undefined);
   const stepSim = live?.step;
   const playing = wantPlay && live !== null && !done;
 
   useEffect(() => {
-    if (done) setWantPlay(false);
+    if (!done) return;
+    setWantPlay(false);
+    setToEnd(false);
   }, [done]);
 
   useEffect(() => {
-    if (!playing || !stepSim) return;
+    if (!playing || toEnd || !stepSim) return;
     let carry = 0;
     let last: number | undefined;
     let id = 0;
@@ -49,30 +55,45 @@ export function useTimeline(
     };
     id = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(id);
-  }, [playing, stepSim, speed, controlDtS]);
+  }, [playing, toEnd, stepSim, speed, controlDtS]);
+
+  // A board would otherwise run on through the ticks the last frame asked for.
+  const pause = () => {
+    setWantPlay(false);
+    setToEnd(false);
+    live?.step(0);
+  };
 
   return {
     playing,
     speed,
     setSpeed,
     togglePlay() {
-      if (!done) setWantPlay(!playing);
+      if (done) return;
+      if (playing) pause();
+      else setWantPlay(true);
     },
     // Unlike togglePlay, also for a run about to be replaced, e.g. by an import.
     play() {
       setWantPlay(true);
+      setToEnd(false);
     },
+    pause,
     step() {
       setWantPlay(false);
+      setToEnd(false);
       live?.step(1);
     },
     reset() {
       setWantPlay(false);
+      setToEnd(false);
       live?.reset(restartSchedule?.(live));
     },
     runToEnd() {
-      setWantPlay(false);
-      live?.step(Number.POSITIVE_INFINITY);
+      if (!live || done) return;
+      setWantPlay(true);
+      setToEnd(true);
+      live.step(Number.POSITIVE_INFINITY);
     },
   };
 }

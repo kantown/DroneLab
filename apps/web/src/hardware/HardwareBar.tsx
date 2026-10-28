@@ -37,12 +37,19 @@ export function ConnectButton({ device }: { device: Device }) {
 }
 
 // In the bar whichever view is shown, and never disabled: it sends DISARM, which a board of any
-// contract takes.
-export function StopAll({ device }: { device: Device }) {
+// contract takes. onStop: what else stops with the board, such as a run on it.
+export function StopAll({ device, onStop }: { device: Device; onStop?(): void }) {
   const connected = useConnected(device.session);
   if (!connected) return null;
   return (
-    <button type="button" className="stop-all" onClick={() => device.session?.disarm()}>
+    <button
+      type="button"
+      className="stop-all"
+      onClick={() => {
+        device.session?.disarm();
+        onStop?.();
+      }}
+    >
       STOP ALL
     </button>
   );

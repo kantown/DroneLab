@@ -39,9 +39,11 @@ export function webSerialOpener(nav: Navigator): BoardOpener {
 }
 
 export function pageOpener(): BoardOpener {
-  // A FakeBoard in the page, for working on the view without a board; never in a build.
-  if (import.meta.env.DEV && new URLSearchParams(location.search).has('fake-board')) {
-    return { unavailable: undefined, open: () => import('./fakeBoard').then(({ openFakeBoard }) => openFakeBoard()) };
+  // A FakeBoard in the page, or with ?fake-board=hil a FakeHilBoard, for working on the views without
+  // a board; never in a build.
+  const fake = new URLSearchParams(location.search).get('fake-board');
+  if (import.meta.env.DEV && fake !== null) {
+    return { unavailable: undefined, open: () => import('./fakeBoard').then((boards) => (fake === 'hil' ? boards.openFakeHilBoard() : boards.openFakeBoard())) };
   }
   return webSerialOpener(navigator);
 }
