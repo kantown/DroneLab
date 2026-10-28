@@ -594,7 +594,7 @@ describe('size', () => {
   });
 
   it('pins the header', () => {
-    expect(headerSize).toBe(70 + 11 * 26 + DESCRIPTION_BYTES.length);
+    expect(headerSize).toBe(70 + 12 * 26 + DESCRIPTION_BYTES.length);
     expect(headerMessages(logStart()).reduce((n, m) => n + headerBytes(encodeMessage(m).length), 0)).toBe(headerSize);
     expect(new LogWriter(logStart()).close().length).toBe(2 * headerSize);
   });
@@ -604,6 +604,6 @@ describe('size', () => {
     const starts = Array.from({ length: model.frameCount }, (_, i) => model.frame(i)).filter((f) => f.type === MESSAGE_TYPE_LOG_START);
     expect(starts.map((f) => f.timeUs)).toEqual([0, 10_000_000, 20_000_000, 25_000_000]);
     const copy = Array.from({ length: model.frameCount }, (_, i) => model.frame(i)).filter((f) => f.timeUs === 10_000_000 && f.type !== MESSAGE_TYPE_SENSOR_FRAME);
-    expect(copy.slice(0, 1 + 11).reduce((n, f) => n + f.size, 0)).toBe(headerSize);
+    expect(copy.slice(0, 1 + 12).reduce((n, f) => n + f.size, 0)).toBe(headerSize);
   });
 });

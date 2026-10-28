@@ -4,23 +4,39 @@ import {
   ARM_MODE_BENCH,
   CONTRACT_HASH,
   CONTRACT_SCHEMA,
+  CORE_PLATFORM_STM32,
+  DEVICE_CAPABILITY_BUTTON,
+  DEVICE_CAPABILITY_I2C_SCAN,
+  DEVICE_CAPABILITY_IMU,
+  DEVICE_CAPABILITY_LED,
+  DEVICE_CAPABILITY_SERVO,
+  ERROR_NOT_ARMED,
   FLIGHT_FLAG_FAILSAFE,
   FLIGHT_FLAG_NO_HEADING,
   FLIGHT_MODE_MISSION,
   FRAME_CRC_SIZE,
   FRAME_HEADER_SIZE,
+  LOG_SOURCE_BENCH,
   MARKER_KIND_KICK,
   MESSAGES,
   MESSAGE_TYPE_ARM,
   MESSAGE_TYPE_CONTROL_TARGET,
+  MESSAGE_TYPE_DEVICE_INFO,
+  MESSAGE_TYPE_DIAG_STATUS,
   MESSAGE_TYPE_DISARM,
+  MESSAGE_TYPE_ERROR,
   MESSAGE_TYPE_FLIGHT_OUTPUT,
+  MESSAGE_TYPE_HEARTBEAT,
+  MESSAGE_TYPE_I2C_SCAN_RESULT,
+  MESSAGE_TYPE_IMU_SAMPLE,
+  MESSAGE_TYPE_LED_SET,
   MESSAGE_TYPE_LOG,
   MESSAGE_TYPE_LOG_START,
   MESSAGE_TYPE_MARKER,
   MESSAGE_TYPE_MISSION_LOAD,
   MESSAGE_TYPE_RESET,
   MESSAGE_TYPE_SCHEMA,
+  MESSAGE_TYPE_SERVO_SET,
   MESSAGE_TYPE_SIM_TRUTH,
   decodeMessage,
   fnv1a32,
@@ -256,6 +272,40 @@ describe('a log under the M5 contract', () => {
   });
 });
 
+// main's description when M7 began, as an M6 bench log carries it.
+const M6_TEXT = readFileSync(new URL('./m6-contract.json', import.meta.url), 'utf8');
+const M6 = contractOf(JSON.parse(M6_TEXT) as ContractDescription, M6_TEXT);
+
+describe('a bench log under the M6 contract', () => {
+  it('reads with no fault, and plays its messages through Link as the board sent them', () => {
+    expect(M6.hash).toBe(0x26ec5f52);
+    const capabilities = DEVICE_CAPABILITY_LED | DEVICE_CAPABILITY_BUTTON | DEVICE_CAPABILITY_SERVO | DEVICE_CAPABILITY_IMU | DEVICE_CAPABILITY_I2C_SCAN;
+    const sent: Message[] = [
+      { type: MESSAGE_TYPE_DEVICE_INFO, payload: { ...sample('DeviceInfo', 1), capabilities } },
+      { type: MESSAGE_TYPE_HEARTBEAT, payload: { contractHash: M6.hash } },
+      { type: MESSAGE_TYPE_DIAG_STATUS, payload: sample('DiagStatus', 2) },
+      { type: MESSAGE_TYPE_I2C_SCAN_RESULT, payload: sample('I2cScanResult', 3) },
+      { type: MESSAGE_TYPE_ARM, payload: { mode: ARM_MODE_BENCH } },
+      { type: MESSAGE_TYPE_SERVO_SET, payload: sample('ServoSet', 4) },
+      { type: MESSAGE_TYPE_IMU_SAMPLE, payload: sample('ImuSample', 5) },
+      { type: MESSAGE_TYPE_LED_SET, payload: sample('LedSet', 6) },
+      { type: MESSAGE_TYPE_DISARM },
+      { type: MESSAGE_TYPE_ERROR, payload: { code: ERROR_NOT_ARMED, sequence: 41, detail: 0 } },
+    ];
+    const types = sent.map(({ type }) => type);
+    const start = logStart({ contractHash: M6.hash, platform: CORE_PLATFORM_STM32, source: LOG_SOURCE_BENCH });
+    const { model, report } = read(foreignLog(M6, sent.map((message, i) => ({ message, timeUs: 100_000 * i })), { start }));
+    expect(report).toMatchObject({ wrongLength: 0, unknownType: 0, gaps: [], reserved: {} });
+    expect(report.contract).toEqual({ missingFields: [], unknownFields: [], changedFields: [], unreadMessages: {}, unknownValues: {}, unknownBits: {} });
+    expect(model.start).toMatchObject({ platform: CORE_PLATFORM_STM32, source: LOG_SOURCE_BENCH });
+    const decoded: Message[] = [];
+    const { replay, link } = player(model.chunks(), { log: model });
+    link.listen({ onMessage: (message) => void (types.includes(message.type) && decoded.push(message as Message)) });
+    replay.seek(replay.endUs);
+    expect(decoded).toEqual(sent);
+  });
+});
+
 describe('the decoders by name', () => {
   // The same contract described with other bytes, so read by name.
   const SAME = contractOf(OWN_DESCRIPTION, JSON.stringify(OWN_DESCRIPTION, null, 1));
@@ -321,9 +371,9 @@ describe('the description', () => {
     const wrong = OLDER.text.replace('"FLIGHT_MODE_MISSION":7', '"FLIGHT_MODE_MISSION":8');
     expect(wrong.length).toBe(OLDER.text.length);
     const log = foreignLog(OLDER, RUN, { intervalUs: 100 * DT_US, copy: (copy) => (copy === 1 ? wrong : OLDER.text) });
-    expect(copiesOf(framesOf(log)).map((copy) => copy.length)).toEqual([12, 12, 12, 12, 12]);
+    expect(copiesOf(framesOf(log)).map((copy) => copy.length)).toEqual([13, 13, 13, 13, 13]);
     // The first two lose the chunk at index 6, which only the third brings.
-    const { model } = read(losing(log, (copy) => (copy < 2 ? [6] : copy === 2 ? [1, 2, 3, 4, 5, 7, 8, 9, 10, 11] : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])));
+    const { model } = read(losing(log, (copy) => (copy < 2 ? [6] : copy === 2 ? [1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12] : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])));
     expect(model.description).toBe(OLDER.text);
   });
 

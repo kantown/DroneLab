@@ -112,6 +112,10 @@ export const UNITLESS_FIELDS: ReadonlySet<string> = new Set([
   'FlightOutput.attitude',
   'FlightOutput.collective',
   'SimTruth.attitude',
+  'HilTick.motor_front_left',
+  'HilTick.motor_front_right',
+  'HilTick.motor_rear_right',
+  'HilTick.motor_rear_left',
 ]);
 
 // Every scalar is 4 bytes, so no field needs padding; a smaller or larger one would need C's

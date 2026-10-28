@@ -400,7 +400,45 @@
     offsetof(ServoSet, channel), \
     offsetof(ServoSet, pulse_us), \
     sizeof(LedSet), \
-    offsetof(LedSet, mode)
+    offsetof(LedSet, mode), \
+    sizeof(HilStatus), \
+    offsetof(HilStatus, state), \
+    offsetof(HilStatus, disarm_reason), \
+    offsetof(HilStatus, flags), \
+    offsetof(HilStatus, uptime_ms), \
+    offsetof(HilStatus, updates), \
+    offsetof(HilStatus, last_tick), \
+    offsetof(HilStatus, compute_min_ns), \
+    offsetof(HilStatus, compute_mean_ns), \
+    offsetof(HilStatus, compute_max_ns), \
+    offsetof(HilStatus, loop_steps), \
+    offsetof(HilStatus, period_min_ns), \
+    offsetof(HilStatus, period_max_ns), \
+    offsetof(HilStatus, period_mean_ns), \
+    offsetof(HilStatus, busy_max_ns), \
+    offsetof(HilStatus, overruns), \
+    offsetof(HilStatus, stale_ticks), \
+    offsetof(HilStatus, skipped_inputs), \
+    offsetof(HilStatus, input_age_mean_us), \
+    offsetof(HilStatus, input_age_max_us), \
+    offsetof(HilStatus, frames_received), \
+    offsetof(HilStatus, bad_crc), \
+    offsetof(HilStatus, skipped_bytes), \
+    offsetof(HilStatus, uart_overruns), \
+    offsetof(HilStatus, sequence_gaps), \
+    offsetof(HilStatus, frames_dropped), \
+    offsetof(HilStatus, button_presses), \
+    sizeof(HilTick), \
+    offsetof(HilTick, step), \
+    offsetof(HilTick, input_tick), \
+    offsetof(HilTick, input_age_us), \
+    offsetof(HilTick, dt_s), \
+    offsetof(HilTick, compute_ns), \
+    offsetof(HilTick, motor_front_left), \
+    offsetof(HilTick, motor_front_right), \
+    offsetof(HilTick, motor_rear_right), \
+    offsetof(HilTick, motor_rear_left), \
+    offsetof(HilTick, flags)
 
 /* every flag, then every enum value, then every constant, in schema order:
    the order of valuesTable() in packages/protocol/src/contract.ts. */
@@ -415,6 +453,7 @@
     SENSOR_FRESH_GPS, \
     LOG_FLAG_ORIGIN, \
     LOG_FLAG_ZERO_SIGNS_LOST, \
+    LOG_FLAG_REAL_TIME, \
     SIM_TRUTH_FLAG_HELD, \
     DIAG_FLAG_HEARTBEAT_FRESH, \
     DIAG_FLAG_CONTRACT_MATCH, \
@@ -428,6 +467,10 @@
     DEVICE_CAPABILITY_SERVO, \
     DEVICE_CAPABILITY_IMU, \
     DEVICE_CAPABILITY_I2C_SCAN, \
+    DEVICE_CAPABILITY_HIL, \
+    HIL_FLAG_HEARTBEAT_FRESH, \
+    HIL_FLAG_CONTRACT_MATCH, \
+    HIL_FLAG_SEQUENCE_GAP, \
     FLIGHT_MODE_ANGLE, \
     FLIGHT_MODE_ALTITUDE, \
     FLIGHT_MODE_POSITION, \
@@ -458,6 +501,8 @@
     MESSAGE_TYPE_I2C_SCAN_RESULT, \
     MESSAGE_TYPE_SERVO_SET, \
     MESSAGE_TYPE_LED_SET, \
+    MESSAGE_TYPE_HIL_STATUS, \
+    MESSAGE_TYPE_HIL_TICK, \
     CORE_PLATFORM_UNKNOWN, \
     CORE_PLATFORM_NATIVE, \
     CORE_PLATFORM_WASM, \
@@ -473,12 +518,16 @@
     MARKER_KIND_BARO, \
     MARKER_KIND_MAG, \
     ARM_MODE_BENCH, \
+    ARM_MODE_HIL_LOCKSTEP, \
+    ARM_MODE_HIL_REAL_TIME, \
     ERROR_UNKNOWN_TYPE, \
     ERROR_WRONG_LENGTH, \
     ERROR_CONTRACT, \
     ERROR_NOT_ARMED, \
     ERROR_OUT_OF_RANGE, \
     ERROR_NO_HEARTBEAT, \
+    ERROR_SEQUENCE_GAP, \
+    ERROR_TICK_ORDER, \
     BOARD_NUCLEO_F411RE, \
     RESET_CAUSE_UNKNOWN, \
     RESET_CAUSE_WATCHDOG, \
@@ -495,6 +544,9 @@
     LED_MODE_OFF, \
     LED_MODE_ON, \
     LED_MODE_BLINK, \
+    HIL_STATE_DISARMED, \
+    HIL_STATE_LOCKSTEP, \
+    HIL_STATE_REAL_TIME, \
     FLIGHT_MISSION_CAPACITY, \
     FRAME_SYNC_FIRST, \
     FRAME_SYNC_SECOND, \

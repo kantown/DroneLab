@@ -35,6 +35,9 @@
 /* Converted from a JSON recording, which writes -0 as 0: a replay check counts 0 and -0 as equal. */
 #define LOG_FLAG_ZERO_SIGNS_LOST (1u << 1)
 
+/* A real-time HIL run: each HIL_TICK names the input the board used, and no FLIGHT_OUTPUT is logged, so it does not replay open-loop. */
+#define LOG_FLAG_REAL_TIME (1u << 2)
+
 /* The vehicle was held at rest this tick, before its release. */
 #define SIM_TRUTH_FLAG_HELD (1u << 0)
 
@@ -74,6 +77,18 @@
 /* I2C_SCAN probes the I2C bus. */
 #define DEVICE_CAPABILITY_I2C_SCAN (1u << 4)
 
+/* flight-core runs on the board: ARM takes the HIL modes, and PARAMS, RESET, MISSION_LOAD, CONTROL_TARGET and SENSOR_FRAME are calls to it. */
+#define DEVICE_CAPABILITY_HIL (1u << 5)
+
+/* A HEARTBEAT came within the last 500 ms. */
+#define HIL_FLAG_HEARTBEAT_FRESH (1u << 0)
+
+/* The last HEARTBEAT carried this board's contract hash, so it takes calls and commands. */
+#define HIL_FLAG_CONTRACT_MATCH (1u << 1)
+
+/* A gap in the host's sequence that no RESET arriving in sequence has cleared yet: every SENSOR_FRAME is refused. */
+#define HIL_FLAG_SEQUENCE_GAP (1u << 2)
+
 /* What the target asks of the core. One it does not know fails safe. Without an altitude estimate, ALTITUDE, POSITION and MISSION fly level at the hover throttle. */
 typedef uint32_t FlightMode;
 /* Roll, pitch, yaw rate and throttle as the collective. */
@@ -109,7 +124,7 @@ typedef uint32_t MessageType;
 #define MESSAGE_TYPE_SIM_TRUTH 10u
 /* A scenario event in a tick, for display only. */
 #define MESSAGE_TYPE_MARKER 11u
-/* Arms the bench, given a heartbeat no older than 500 ms that matched the contract. */
+/* Arms in its mode, given a heartbeat no older than 500 ms that matched the contract. */
 #define MESSAGE_TYPE_ARM 16u
 /* Turns every output off, under any contract. Frozen. */
 #define MESSAGE_TYPE_DISARM 17u
@@ -139,6 +154,10 @@ typedef uint32_t MessageType;
 #define MESSAGE_TYPE_SERVO_SET 39u
 /* Sets how a user LED shows. */
 #define MESSAGE_TYPE_LED_SET 40u
+/* The HIL firmware's state, at 10 Hz. */
+#define MESSAGE_TYPE_HIL_STATUS 48u
+/* One update of the board's real-time loop. */
+#define MESSAGE_TYPE_HIL_TICK 49u
 
 /* What the core that wrote a log ran on. */
 typedef uint32_t CorePlatform;
@@ -172,6 +191,10 @@ typedef uint32_t MarkerKind;
 typedef uint32_t ArmMode;
 /* The bench: SERVO_SET moves the servo. */
 #define ARM_MODE_BENCH 1u
+/* HIL in lockstep: each SENSOR_FRAME runs one update, answered by its FLIGHT_OUTPUT. */
+#define ARM_MODE_HIL_LOCKSTEP 2u
+/* HIL in real-time: the board's 500 Hz loop updates with the newest SENSOR_FRAME, and sends each update as HIL_TICK. */
+#define ARM_MODE_HIL_REAL_TIME 3u
 
 /* Why the board refused a frame. 0 is never a code. */
 typedef uint32_t ErrorCode;
@@ -181,12 +204,16 @@ typedef uint32_t ErrorCode;
 #define ERROR_WRONG_LENGTH 2u
 /* A command while the last HEARTBEAT did not carry the board's contract hash; the detail is the board's hash. */
 #define ERROR_CONTRACT 3u
-/* A command that needs the bench armed. */
+/* A command that needs the board armed. */
 #define ERROR_NOT_ARMED 4u
 /* A value outside what its field takes; the detail is the value. */
 #define ERROR_OUT_OF_RANGE 5u
 /* ARM without a HEARTBEAT in the last 500 ms. */
 #define ERROR_NO_HEARTBEAT 6u
+/* A SENSOR_FRAME after a gap in the host's sequence that no RESET arriving in sequence has cleared; the detail is the first sequence missing. */
+#define ERROR_SEQUENCE_GAP 7u
+/* A SENSOR_FRAME out of order, unless it is the first after a RESET: in lockstep, a tick other than the last one run plus one, the detail being that last tick; in real-time, a tick no newer than the last one received, older or repeated, the detail being that last tick. */
+#define ERROR_TICK_ORDER 8u
 
 /* The board a firmware runs on. 0 is never one. */
 typedef uint32_t Board;
@@ -225,6 +252,14 @@ typedef uint32_t LedMode;
 #define LED_MODE_ON 1u
 /* At 1 Hz, as from boot. */
 #define LED_MODE_BLINK 2u
+
+typedef uint32_t HilState;
+/* No update runs. */
+#define HIL_STATE_DISARMED 0u
+/* Armed in lockstep. */
+#define HIL_STATE_LOCKSTEP 1u
+/* Armed in real-time. */
+#define HIL_STATE_REAL_TIME 2u
 
 /* Waypoints a mission holds. */
 #define FLIGHT_MISSION_CAPACITY 32u
@@ -675,8 +710,71 @@ typedef struct {
 } LedSet;
 _Static_assert(sizeof(LedSet) == 4u, "LedSet is not the contract's 4 bytes");
 
+/* Times and counts since boot, but the loop's period and busy time, flight_update's times and the inputs' ages, which cover the steps since the last status; a time with nothing to cover is 0. */
+typedef struct {
+    HilState state;
+    /* The last disarm's. */
+    DisarmReason disarm_reason;
+    uint32_t flags;
+    uint32_t uptime_ms;
+    /* flight_update calls, in either mode. */
+    uint32_t updates;
+    /* The tick of the last update's input. */
+    uint32_t last_tick;
+    /* flight_update's shortest time. */
+    uint32_t compute_min_ns;
+    uint32_t compute_mean_ns;
+    uint32_t compute_max_ns;
+    /* The 500 Hz loop's, which runs in both modes and disarmed. */
+    uint32_t loop_steps;
+    uint32_t period_min_ns;
+    uint32_t period_max_ns;
+    uint32_t period_mean_ns;
+    /* The longest step, from its start to its end. */
+    uint32_t busy_max_ns;
+    /* Loop ticks that came before the last step had finished. */
+    uint32_t overruns;
+    /* Real-time ticks whose newest input an earlier tick had already used. */
+    uint32_t stale_ticks;
+    /* Real-time inputs a newer one replaced before any tick used them. */
+    uint32_t skipped_inputs;
+    /* From an input's parse to the real-time update that used it. */
+    uint32_t input_age_mean_us;
+    uint32_t input_age_max_us;
+    uint32_t frames_received;
+    uint32_t bad_crc;
+    /* Bytes the parser skipped looking for a frame. */
+    uint32_t skipped_bytes;
+    uint32_t uart_overruns;
+    /* Gaps in the host's sequence. */
+    uint32_t sequence_gaps;
+    /* Frames the board dropped for want of room to send them. */
+    uint32_t frames_dropped;
+    uint32_t button_presses;
+} HilStatus;
+_Static_assert(sizeof(HilStatus) == 104u, "HilStatus is not the contract's 104 bytes");
+
+typedef struct {
+    /* The loop step it ran in. */
+    uint32_t step;
+    /* The tick of the SENSOR_FRAME it used. */
+    uint32_t input_tick;
+    /* From that frame's parse to this update. */
+    uint32_t input_age_us;
+    /* The dt the core was given: the loop's period on the board's cycle counter. */
+    float dt_s;
+    /* flight_update's time. */
+    uint32_t compute_ns;
+    float motor_front_left;
+    float motor_front_right;
+    float motor_rear_right;
+    float motor_rear_left;
+    uint32_t flags;
+} HilTick;
+_Static_assert(sizeof(HilTick) == 40u, "HilTick is not the contract's 40 bytes");
+
 /* FNV-1a 32 of the contract description, the bytes of firmware/flight-core/include/flight_core/contract_schema.h. */
-#define CONTRACT_HASH 0x26ec5f52u
+#define CONTRACT_HASH 0xc17ffb09u
 
 /* The message table, in schema order: X(type, payload size, item size, most items, reserved), the
    item size 1 for bytes. */
@@ -706,6 +804,8 @@ _Static_assert(sizeof(LedSet) == 4u, "LedSet is not the contract's 4 bytes");
     X(MESSAGE_TYPE_I2C_SCAN, 0u, 0u, 0u, 0u) \
     X(MESSAGE_TYPE_I2C_SCAN_RESULT, sizeof(I2cScanResult), 0u, 0u, 0u) \
     X(MESSAGE_TYPE_SERVO_SET, sizeof(ServoSet), 0u, 0u, 0u) \
-    X(MESSAGE_TYPE_LED_SET, sizeof(LedSet), 0u, 0u, 0u)
+    X(MESSAGE_TYPE_LED_SET, sizeof(LedSet), 0u, 0u, 0u) \
+    X(MESSAGE_TYPE_HIL_STATUS, sizeof(HilStatus), 0u, 0u, 0u) \
+    X(MESSAGE_TYPE_HIL_TICK, sizeof(HilTick), 0u, 0u, 0u)
 
 #endif

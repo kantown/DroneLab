@@ -65,7 +65,7 @@ describe('LogModel columns', () => {
   });
 
   it('leave the rows a log lacks undefined, and have no truth columns for a log without truth', () => {
-    const lost = model(rearranged(simLog({ ticks: 10 }), (fs) => fs.filter((f, i) => !(f.type === MESSAGE_TYPE_FLIGHT_OUTPUT && i > 20 && i < 25))));
+    const lost = model(rearranged(simLog({ ticks: 10 }), (fs) => fs.filter((f) => f !== fs.filter(({ type }) => type === MESSAGE_TYPE_FLIGHT_OUTPUT)[3])));
     const row = lost.columns.columns.get('output.motor_front_left')!.values;
     expect(Array.from({ length: 10 }, (_, i) => row[i] === undefined)).toEqual(Array.from({ length: 10 }, (_, i) => lost.tick(i).output === undefined));
     expect(Array.from({ length: 10 }, (_, i) => row[i] === undefined).filter(Boolean).length).toBe(1);
