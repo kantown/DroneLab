@@ -1,5 +1,5 @@
 import type { EstimatorParams, FlightCore, FlightParams, NavigationParams, PidOutput, PidParams, PositionParams } from '@dronelab/flight-wasm';
-import type { QuadMotors, QuadParams } from '@dronelab/physics';
+import { defaultQuadParams, type QuadMotors, type QuadParams } from '@dronelab/physics';
 import type { BaroParams, GpsParams, MagParams } from '@dronelab/sim-sensors';
 
 import {
@@ -252,11 +252,18 @@ function parseCriteria(value: unknown, path: string, version: QuadRecordingVersi
   return parsed;
 }
 
+// Versions 1 and 2 were recorded before M8: four equal motors, and no ground for the gear to touch.
 function parseVehicle(value: unknown, path: string): QuadParams {
   const vehicle = object(value, path);
+  const { motorThrustScale, gearHeightM, gearStiffnessNM, gearDampingNSM, propRadiusM } = defaultQuadParams;
   return {
     ...numbers(vehicle, path, ['massKg', 'armM', 'maxThrustN', 'motorTimeConstantS', 'yawTorquePerThrustM', 'dragKgS']),
     inertiaKgM2: numbers(vehicle.inertiaKgM2, `${path}.inertiaKgM2`, XYZ),
+    motorThrustScale: { ...motorThrustScale },
+    gearHeightM,
+    gearStiffnessNM,
+    gearDampingNSM,
+    propRadiusM,
   };
 }
 

@@ -1,7 +1,6 @@
-import { STANDARD_GRAVITY_MS2 } from '@dronelab/physics';
+import { createRng, STANDARD_GRAVITY_MS2 } from '@dronelab/physics';
 
 import { checkBoolean, checkFinite, checkSigma } from './checks';
-import { createRng } from './rng';
 
 export interface BaroParams {
   sigmaPa: number;

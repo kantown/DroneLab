@@ -13,6 +13,7 @@ import {
   FLIGHT_MODE_POSITION,
   type FlightCore,
 } from '@dronelab/flight-wasm';
+import { defaultQuadParams } from '@dronelab/physics';
 import { hmc5883lMagParams, idealImuParams, mpu6050ImuParams, ms5611BaroParams, neoM8GpsParams } from '@dronelab/sim-sensors';
 import { describe, expect, it } from 'vitest';
 
@@ -614,7 +615,8 @@ describe('a file the M3 core recorded', () => {
     const recording = parseQuadRecording(saved);
     const { scenario: v1, events, samples } = saved as unknown as { scenario: QuadScenario; events: { tick: number; event: QuadEvent }[]; samples: QuadSample[] };
     expect(recording.version).toBe(1);
-    expect(recording.scenario).toEqual({ ...v1, target: angleTarget(v1.target), flight: angleFlightParams(v1.flight) });
+    // With M8's vehicle fields from the defaults: four equal motors.
+    expect(recording.scenario).toEqual({ ...v1, target: angleTarget(v1.target), vehicle: { ...defaultQuadParams, ...v1.vehicle }, flight: angleFlightParams(v1.flight) });
     expect(Object.keys(recording.scenario)).not.toContain('origin');
     expect(recording.events.map((e) => e.event.kind)).toEqual(['setpoint', 'kick', 'params', 'imu']);
     expect(recording.events[0]).toEqual({ ...events[0], event: { kind: 'setpoint', target: angleTarget((events[0]!.event as { target: QuadSample['target'] }).target) } });

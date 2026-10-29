@@ -1,7 +1,6 @@
-import { checkOrigin, geodeticFromNed, toBinaryAngle, type Geodetic, type Vec3 } from '@dronelab/physics';
+import { checkOrigin, createRng, geodeticFromNed, toBinaryAngle, type Geodetic, type Vec3 } from '@dronelab/physics';
 
 import { checkBoolean, checkPositive, checkSigma } from './checks';
-import { createRng } from './rng';
 
 // Each horizontal axis of a fix errs by white noise plus a slow wander, a first-order Gauss–Markov
 // process; the velocity by white noise on each NED axis.

@@ -43,6 +43,12 @@ export const quadScenario: QuadScenario = {
     motorTimeConstantS: 0.04,
     yawTorquePerThrustM: 0.02,
     dragKgS: 0.4,
+    // M8's keep their defaults until a recording holds them.
+    motorThrustScale: { motorFrontLeft: 1, motorFrontRight: 1, motorRearRight: 1, motorRearLeft: 1 },
+    gearHeightM: 0.1,
+    gearStiffnessNM: 490,
+    gearDampingNSM: 22,
+    propRadiusM: 0.127,
   },
   flight: {
     angleKp: 1,
