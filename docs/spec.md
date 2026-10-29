@@ -963,6 +963,7 @@ Play/pause/step/reset, live PID tuning, manual angle disturbance, run recording.
 
 ## M8 — environment and faults (2026-10-29, replaces M8 in §19)
 
-M8 finishes §4's v2 and v3 and §7's fault injection: differences between motors, wind, gusts, ground
-collision, ground effect, an IMU freeze, a weak motor and control-loop jitter. The ground station of
+M8 finishes §4's v3, adds the differences between motors from v2, and adds §7's missing faults: wind,
+gusts, ground collision, ground effect, an IMU freeze, a weak motor and control-loop jitter. RPM and
+per-motor response times stay open in v2. The ground station of
 §19's M8 becomes M9. Plan: `docs/milestones/m8.md`.
