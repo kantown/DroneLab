@@ -13,6 +13,7 @@ import {
   FLIGHT_MODE_POSITION,
   type FlightCore,
 } from '@dronelab/flight-wasm';
+import { defaultQuadParams } from '@dronelab/physics';
 import { hmc5883lMagParams, idealImuParams, mpu6050ImuParams, ms5611BaroParams, neoM8GpsParams } from '@dronelab/sim-sensors';
 import { describe, expect, it } from 'vitest';
 
@@ -525,8 +526,9 @@ describe('compareQuadSamples', () => {
 describe('a recorded WASM session', () => {
   const tickAt = (tS: number) => Math.round(tS / quadHover.controlDtS);
 
-  it('replays exactly from its file, setpoints, retunes, IMU changes and kicks included', async () => {
-    const scenario = { ...quadHover, imu: { seed: 1, params: mpu6050ImuParams } };
+  it('replays exactly from its file, setpoints, retunes, IMU changes and kicks included, on a weak motor', async () => {
+    const vehicle = { ...quadHover.vehicle, motorThrustScale: { ...quadHover.vehicle.motorThrustScale, motorRearRight: 0.8 } };
+    const scenario = { ...quadHover, vehicle, imu: { seed: 1, params: mpu6050ImuParams } };
     const live = createQuadSim(scenario, await createFlightCore(wasm));
     const schedule: [number, QuadEvent][] = [
       [0.5, { kind: 'kick', deltaBodyRateRadS: { x: 0, y: 5, z: 0 } }],
@@ -614,7 +616,8 @@ describe('a file the M3 core recorded', () => {
     const recording = parseQuadRecording(saved);
     const { scenario: v1, events, samples } = saved as unknown as { scenario: QuadScenario; events: { tick: number; event: QuadEvent }[]; samples: QuadSample[] };
     expect(recording.version).toBe(1);
-    expect(recording.scenario).toEqual({ ...v1, target: angleTarget(v1.target), flight: angleFlightParams(v1.flight) });
+    // With M8's vehicle fields from the defaults: four equal motors.
+    expect(recording.scenario).toEqual({ ...v1, target: angleTarget(v1.target), vehicle: { ...defaultQuadParams, ...v1.vehicle }, flight: angleFlightParams(v1.flight) });
     expect(Object.keys(recording.scenario)).not.toContain('origin');
     expect(recording.events.map((e) => e.event.kind)).toEqual(['setpoint', 'kick', 'params', 'imu']);
     expect(recording.events[0]).toEqual({ ...events[0], event: { kind: 'setpoint', target: angleTarget((events[0]!.event as { target: QuadSample['target'] }).target) } });
@@ -677,5 +680,16 @@ describe('a file the M3 core recorded', () => {
   it('refuses the navigation events, which version 1 did not have', async () => {
     const withMission = edit(await file(), 'events[1].event', { kind: 'mission', waypoints: [], current: 0 });
     expect(() => parseQuadRecording(withMission)).toThrow(new Error('events[1].event.kind must be "params", "imu", "setpoint" or "kick", got "mission"'));
+  });
+});
+
+describe('a file recorded before M8', () => {
+  // The square mission with a 10-sample alignment, released at tick 19, with every event kind,
+  // scheduled and live, as the build of 929df27 saved it. M8's physics must make it again bit for bit.
+  it('replays to a match', async () => {
+    const recording = parseQuadRecording(JSON.parse(await readFile(new URL('./quad-run-v2.json', import.meta.url), 'utf8')));
+    expect(recording.version).toBe(2);
+    expect(new Set(recording.events.map((e) => e.event.kind))).toEqual(new Set(['params', 'kick', 'imu', 'gps', 'baro', 'mag', 'mission', 'setpoint']));
+    expect(replay(recording, await createFlightCore(wasm))).toEqual({ matches: true });
   });
 });

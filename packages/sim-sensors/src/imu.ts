@@ -1,7 +1,6 @@
-import { STANDARD_GRAVITY_MS2, type Vec3 } from '@dronelab/physics';
+import { createRng, STANDARD_GRAVITY_MS2, type Vec3 } from '@dronelab/physics';
 
 import { checkFinite3, checkSigma } from './checks';
-import { createRng } from './rng';
 
 export { STANDARD_GRAVITY_MS2, type Vec3 };
 

@@ -1,7 +1,6 @@
-import { rotateInverse, type Quat, type Vec3 } from '@dronelab/physics';
+import { createRng, rotateInverse, type Quat, type Vec3 } from '@dronelab/physics';
 
 import { checkBoolean, checkFinite3, checkSigma } from './checks';
-import { createRng } from './rng';
 
 // White noise on each axis and a hard-iron offset, constant in body FRD.
 export interface MagParams {

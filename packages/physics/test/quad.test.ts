@@ -9,6 +9,7 @@ import {
   specificForceMS2,
   STANDARD_GRAVITY_MS2 as g,
   stepQuad,
+  type QuadEnvironment,
   type QuadMotors,
   type QuadParams,
   type QuadState,
@@ -17,7 +18,7 @@ import {
 } from '../src/index';
 
 // Every value other than the default's, and the mass other than 1, so a param read from the wrong
-// place or a lost factor shows.
+// place or a lost factor shows. Equal motors and no ground: the physics before M8.
 const params: QuadParams = {
   massKg: 1.6,
   inertiaKgM2: { x: 0.007, y: 0.009, z: 0.015 },
@@ -26,6 +27,11 @@ const params: QuadParams = {
   motorTimeConstantS: 0.04,
   yawTorquePerThrustM: 0.02,
   dragKgS: 0.4,
+  motorThrustScale: { motorFrontLeft: 1, motorFrontRight: 1, motorRearRight: 1, motorRearLeft: 1 },
+  gearHeightM: 0.12,
+  gearStiffnessNM: 800,
+  gearDampingNSM: 30,
+  propRadiusM: 0.1,
 };
 const dtS = 0.0005;
 const zero: Vec3 = { x: 0, y: 0, z: 0 };
@@ -245,4 +251,46 @@ it('does not mutate its inputs', () => {
   const copy = structuredClone(state);
   stepQuad(state, Object.freeze(each(0.7)), params, dtS);
   expect(state).toEqual(copy);
+});
+
+it('in still air every step is bit for bit the step without an environment', () => {
+  const still: QuadEnvironment = { windMS: { x: 0, y: 0, z: 0 } };
+  let a = quad({ attitude: about({ x: 0.6, y: 0, z: 0.8 }, 0.5), velocityMS: { x: 3, y: -0, z: -1 }, bodyRateRadS: { x: 0.4, y: -0.3, z: 2 } });
+  let b = a;
+  const commands = { motorFrontLeft: 0.6, motorFrontRight: 0.2, motorRearRight: 0.9, motorRearLeft: 0.45 };
+  const fields = (s: QuadState) => [s.positionM, s.velocityMS, s.attitude, s.bodyRateRadS, s.thrustN].flatMap((v) => Object.values(v) as number[]);
+  for (let k = 0; k < 2000; k++) {
+    const forceA = Object.values(specificForceMS2(a, params));
+    const forceB = Object.values(specificForceMS2(b, params, still));
+    expect(forceB.every((f, i) => Object.is(f, forceA[i]))).toBe(true);
+    a = stepQuad(a, commands, params, dtS);
+    b = stepQuad(b, commands, params, dtS, still);
+    const [fa, fb] = [fields(a), fields(b)];
+    expect(fb.every((f, i) => Object.is(f, fa[i])), `step ${k}`).toBe(true);
+  }
+});
+
+it('level at the hover thrust in a steady wind, it drifts until it moves with the air', () => {
+  const windMS = { x: 4, y: -3, z: 0 };
+  let state = quad({ thrustN: hoverThrust });
+  for (let k = 0; k < Math.round((20 * dragLagS) / dtS); k++) state = stepQuad(state, hover, params, dtS, { windMS });
+  expectClose(state.velocityMS, windMS, 6);
+  expectClose(state.attitude, level, 12);
+});
+
+it('a motor scaled to 0.7 settles at 70 % of its thrust, and the torques follow the thrusts', () => {
+  const scaled = { ...params, motorThrustScale: { ...each(1), motorRearRight: 0.7 } };
+  const settled = fly(quad(), each(1), 40 * params.motorTimeConstantS, scaled);
+  const max = params.maxThrustN;
+  expectClose(settled.thrustN, { ...each(max), motorRearRight: 0.7 * max }, 9);
+  const next = stepQuad(quad({ thrustN: settled.thrustN }), each(1), scaled, dtS);
+  const d = params.armM / Math.SQRT2;
+  const i = params.inertiaKgM2;
+  const missing = 0.3 * max;
+  // With rear-right low, the quad rolls right side down, pitches nose up and yaws nose right: all positive.
+  expectClose(
+    next.bodyRateRadS,
+    { x: ((d * missing) / i.x) * dtS, y: ((d * missing) / i.y) * dtS, z: ((params.yawTorquePerThrustM * missing) / i.z) * dtS },
+    9,
+  );
 });

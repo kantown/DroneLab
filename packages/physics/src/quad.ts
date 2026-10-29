@@ -1,6 +1,7 @@
-// Spec §4 v1: a quad X as a rigid body in six degrees of freedom, with linear drag and motors that
-// lag their commands.
+// Spec §4: a quad X as a rigid body in six degrees of freedom, with linear drag through the air and
+// motors that lag their commands, over an optional ground.
 
+import { contactLoad, groundEffectThrustN, type QuadGround } from './ground';
 import { multiply, normalize, rotate, rotateInverse, type Quat, type Vec3 } from './rotation';
 
 export const STANDARD_GRAVITY_MS2 = 9.80665;
@@ -34,8 +35,25 @@ export interface QuadParams {
   motorTimeConstantS: number;
   // Reaction torque in N m per N of thrust.
   yawTorquePerThrustM: number;
-  // c in the drag force −c v, in N per m/s.
+  // c in the drag force −c (v − w), w the wind, in N per m/s.
   dragKgS: number;
+  // Each motor's thrust at a full command, as a share of maxThrustN: spec §4 v2's differences
+  // between motors, and a weak or dead motor.
+  motorThrustScale: QuadMotors;
+  // The landing gear: a foot this far below each motor hub, in body z.
+  gearHeightM: number;
+  // Per contact point.
+  gearStiffnessNM: number;
+  gearDampingNSM: number;
+  // For the ground effect.
+  propRadiusM: number;
+}
+
+// What the quad meets besides gravity, over a physics step.
+export interface QuadEnvironment {
+  // World NED: the air's velocity at the quad.
+  windMS: Vec3;
+  ground?: QuadGround;
 }
 
 // About 1 kg on a 400 mm frame with 10-inch props.
@@ -54,6 +72,14 @@ export const defaultQuadParams: QuadParams = Object.freeze({
   // m / c = 3 s, the drag lag the quad's estimator gains are set for (M3 Decisions); the free-fall
   // terminal velocity m g / c is then about 29 m/s.
   dragKgS: 1 / 3,
+  motorThrustScale: Object.freeze({ motorFrontLeft: 1, motorFrontRight: 1, motorRearRight: 1, motorRearLeft: 1 }),
+  gearHeightM: 0.1,
+  // A 5 mm static sag on four feet: m g / (4 × 0.005).
+  gearStiffnessNM: 490,
+  // Critically damped bouncing on four feet: 2 √(4 k m) / 4.
+  gearDampingNSM: 22,
+  // 10-inch props.
+  propRadiusM: 0.127,
 });
 
 // The command at which four settled motors carry the weight.
@@ -61,17 +87,18 @@ export function hoverCommand(params: QuadParams): number {
   return (params.massKg * STANDARD_GRAVITY_MS2) / (4 * params.maxThrustN);
 }
 
-// What an accelerometer at the centre of mass reads, in body FRD: thrust and drag over the mass.
-export function specificForceMS2(state: QuadState, params: QuadParams): Vec3 {
-  return rotateInverse(state.attitude, nonGravityAccelMS2(state, params));
+// What an accelerometer at the centre of mass reads, in body FRD: thrust, drag and the ground's push
+// over the mass.
+export function specificForceMS2(state: QuadState, params: QuadParams, environment?: QuadEnvironment): Vec3 {
+  return rotateInverse(state.attitude, loads(state, params, environment).accelMS2);
 }
 
 // Semi-implicit Euler: the rates and the velocity advance under the forces of the current state,
 // then the attitude and the position with the new ones, so an oscillation does not gain energy.
-export function stepQuad(state: QuadState, motors: QuadMotors, params: QuadParams, dtS: number): QuadState {
+export function stepQuad(state: QuadState, motors: QuadMotors, params: QuadParams, dtS: number, environment?: QuadEnvironment): QuadState {
   const { inertiaKgM2: i } = params;
   const w = state.bodyRateRadS;
-  const torque = torqueNm(state.thrustN, params);
+  const { accelMS2: a, torqueNm: torque } = loads(state, params, environment);
   // Euler's equations for a diagonal inertia: I ω̇ = τ − ω × Iω.
   const bodyRateRadS = {
     x: w.x + ((torque.x - (i.z - i.y) * w.y * w.z) / i.x) * dtS,
@@ -80,7 +107,6 @@ export function stepQuad(state: QuadState, motors: QuadMotors, params: QuadParam
   };
 
   const v = state.velocityMS;
-  const a = nonGravityAccelMS2(state, params);
   const velocityMS = {
     x: v.x + a.x * dtS,
     y: v.y + a.y * dtS,
@@ -97,26 +123,45 @@ export function stepQuad(state: QuadState, motors: QuadMotors, params: QuadParam
   };
 }
 
-function nonGravityAccelMS2(state: QuadState, params: QuadParams): Vec3 {
-  const t = state.thrustN;
+const STILL: Vec3 = Object.freeze({ x: 0, y: 0, z: 0 });
+
+// The acceleration besides gravity in world NED, and the torque in body FRD. Still air subtracts +0
+// from the velocity, and the ground adds nothing until a point touches it, so without either this is
+// bit for bit the physics before them.
+function loads(state: QuadState, params: QuadParams, environment?: QuadEnvironment): { accelMS2: Vec3; torqueNm: Vec3 } {
+  const ground = environment?.ground;
+  const lift = ground?.groundEffect ? groundEffectThrustN(state, params, ground) : state.thrustN;
   const thrust = rotate(state.attitude, {
     x: 0,
     y: 0,
-    z: -(t.motorFrontLeft + t.motorFrontRight + t.motorRearRight + t.motorRearLeft),
+    z: -(lift.motorFrontLeft + lift.motorFrontRight + lift.motorRearRight + lift.motorRearLeft),
   });
   const { massKg: m, dragKgS: c } = params;
   const v = state.velocityMS;
-  return { x: (thrust.x - c * v.x) / m, y: (thrust.y - c * v.y) / m, z: (thrust.z - c * v.z) / m };
+  const wind = environment?.windMS ?? STILL;
+  const force = { x: thrust.x - c * (v.x - wind.x), y: thrust.y - c * (v.y - wind.y), z: thrust.z - c * (v.z - wind.z) };
+  const torque = torqueNm(lift, state.thrustN, params);
+  const contact = ground && contactLoad(state, params, ground);
+  if (contact) {
+    force.x += contact.forceN.x;
+    force.y += contact.forceN.y;
+    force.z += contact.forceN.z;
+    torque.x += contact.torqueNm.x;
+    torque.y += contact.torqueNm.y;
+    torque.z += contact.torqueNm.z;
+  }
+  return { accelMS2: { x: force.x / m, y: force.y / m, z: force.z / m }, torqueNm: torque };
 }
 
 // Each motor sits armM / √2 from both body axes. Thrust on the left raises that side into a positive
-// roll, at the front into a positive pitch; a clockwise prop's reaction turns the nose left.
-function torqueNm(t: QuadMotors, params: QuadParams): Vec3 {
+// roll, at the front into a positive pitch; a clockwise prop's reaction turns the nose left. The
+// reaction is the motor's own thrust's: the ground effect adds lift, not prop drag.
+function torqueNm(lift: QuadMotors, t: QuadMotors, params: QuadParams): Vec3 {
   const d = params.armM / Math.SQRT2;
   const k = params.yawTorquePerThrustM;
   return {
-    x: d * (t.motorFrontLeft + t.motorRearLeft - t.motorFrontRight - t.motorRearRight),
-    y: d * (t.motorFrontLeft + t.motorFrontRight - t.motorRearRight - t.motorRearLeft),
+    x: d * (lift.motorFrontLeft + lift.motorRearLeft - lift.motorFrontRight - lift.motorRearRight),
+    y: d * (lift.motorFrontLeft + lift.motorFrontRight - lift.motorRearRight - lift.motorRearLeft),
     z: k * (t.motorFrontRight + t.motorRearLeft - t.motorFrontLeft - t.motorRearRight),
   };
 }
@@ -132,14 +177,15 @@ function advance(q: Quat, w: Vec3, dtS: number): Quat {
 // Exact for a command held over the step, so the lag does not depend on the step.
 function settle(thrustN: QuadMotors, motors: QuadMotors, params: QuadParams, dtS: number): QuadMotors {
   const lag = Math.exp(-dtS / params.motorTimeConstantS);
-  const next = (t: number, command: number) => {
-    const target = Math.min(Math.max(command, 0), 1) * params.maxThrustN;
+  const scale = params.motorThrustScale;
+  const next = (t: number, command: number, share: number) => {
+    const target = Math.min(Math.max(command, 0), 1) * params.maxThrustN * share;
     return target + (t - target) * lag;
   };
   return {
-    motorFrontLeft: next(thrustN.motorFrontLeft, motors.motorFrontLeft),
-    motorFrontRight: next(thrustN.motorFrontRight, motors.motorFrontRight),
-    motorRearRight: next(thrustN.motorRearRight, motors.motorRearRight),
-    motorRearLeft: next(thrustN.motorRearLeft, motors.motorRearLeft),
+    motorFrontLeft: next(thrustN.motorFrontLeft, motors.motorFrontLeft, scale.motorFrontLeft),
+    motorFrontRight: next(thrustN.motorFrontRight, motors.motorFrontRight, scale.motorFrontRight),
+    motorRearRight: next(thrustN.motorRearRight, motors.motorRearRight, scale.motorRearRight),
+    motorRearLeft: next(thrustN.motorRearLeft, motors.motorRearLeft, scale.motorRearLeft),
   };
 }

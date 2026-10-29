@@ -404,6 +404,7 @@ describe('createQuadSim', () => {
     ['inertiaKgM2.y', -0.01, 'scenario.vehicle.inertiaKgM2.y must be > 0 and finite, got -0.01'],
     ['inertiaKgM2.z', Number.NaN, 'scenario.vehicle.inertiaKgM2.z must be > 0 and finite, got NaN'],
     ['motorTimeConstantS', 0, 'scenario.vehicle.motorTimeConstantS must be > 0 and finite, got 0'],
+    ['gearHeightM', 0, 'scenario.vehicle.gearHeightM must be > 0 and finite, got 0'],
     ['armM', -0.1, 'scenario.vehicle.armM must be >= 0 and finite, got -0.1'],
     ['maxThrustN', Number.NaN, 'scenario.vehicle.maxThrustN must be >= 0 and finite, got NaN'],
     ['yawTorquePerThrustM', -1, 'scenario.vehicle.yawTorquePerThrustM must be >= 0 and finite, got -1'],

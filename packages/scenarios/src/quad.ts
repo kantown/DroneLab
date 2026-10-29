@@ -918,7 +918,7 @@ function frozenWaypoints(waypoints: readonly QuadWaypoint[]): QuadWaypoint[] {
 }
 
 function frozenVehicle(vehicle: QuadParams): QuadParams {
-  return Object.freeze({ ...vehicle, inertiaKgM2: Object.freeze({ ...vehicle.inertiaKgM2 }) });
+  return Object.freeze({ ...vehicle, inertiaKgM2: Object.freeze({ ...vehicle.inertiaKgM2 }), motorThrustScale: Object.freeze({ ...vehicle.motorThrustScale }) });
 }
 
 // Against the sensors the sim has, which later edits to its scenario do not change.
@@ -1006,12 +1006,20 @@ function checkVehicle(vehicle: QuadParams, what: string) {
     ['inertiaKgM2.y', vehicle.inertiaKgM2.y],
     ['inertiaKgM2.z', vehicle.inertiaKgM2.z],
     ['motorTimeConstantS', vehicle.motorTimeConstantS],
+    // At 0 the feet would sit on the hubs and double their springs.
+    ['gearHeightM', vehicle.gearHeightM],
   ] as const;
   for (const [key, value] of positive) {
     if (!(value > 0 && Number.isFinite(value))) throw new Error(`${what}.${key} must be > 0 and finite, got ${value}`);
   }
-  for (const key of ['armM', 'maxThrustN', 'yawTorquePerThrustM', 'dragKgS'] as const) {
-    if (!(vehicle[key] >= 0 && Number.isFinite(vehicle[key]))) throw new Error(`${what}.${key} must be >= 0 and finite, got ${vehicle[key]}`);
+  const atLeastZero = [
+    ...(['armM', 'maxThrustN', 'yawTorquePerThrustM', 'dragKgS', 'gearStiffnessNM', 'gearDampingNSM', 'propRadiusM'] as const).map(
+      (key) => [key, vehicle[key]] as const,
+    ),
+    ...MOTORS.map((motor) => [`motorThrustScale.${motor}`, vehicle.motorThrustScale[motor]] as const),
+  ];
+  for (const [key, value] of atLeastZero) {
+    if (!(value >= 0 && Number.isFinite(value))) throw new Error(`${what}.${key} must be >= 0 and finite, got ${value}`);
   }
 }
 
