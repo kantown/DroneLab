@@ -71,6 +71,20 @@ export const quadRollRecovery: QuadScenario = Object.freeze({
   }),
 });
 
+// Roll recovery with an MPU6050 and spec §7's loop jitter: each tick 1.8 to 3.5 ms after the last, on
+// a 0.1 ms physics step, the core given that time as its dt. For the suite only: the page and the
+// log take a tick's time as tick * controlDtS. Measured over IMU seeds 0 to 9, then jitter seeds 0 to
+// 9: about 3770 ticks in 10 s, released at 0.85 to 0.87 s rather than 0.70 s as the 250-sample
+// alignment takes longer; from 2 s within 0.32 deg of level and 0.04 deg/s of the yaw rate, against
+// 0.27 deg and 0.03 deg/s on the 2 ms clock, the estimate within 0.42 deg against 0.31.
+export const quadJitteryRollRecovery: QuadScenario = Object.freeze({
+  ...quadRollRecovery,
+  name: 'jittery roll recovery',
+  physicsDtS: 0.0001,
+  imu: Object.freeze({ seed: 0, params: mpu6050ImuParams }),
+  controlJitter: Object.freeze({ seed: 0, minS: 0.0018, maxS: 0.0035 }),
+});
+
 // Pole Mokotowskie, a park in Warsaw.
 const squareOrigin: Geodetic = Object.freeze({ latitudeRad: 52.2132 * DEG, longitudeRad: 20.9936 * DEG, altitudeM: 105 });
 

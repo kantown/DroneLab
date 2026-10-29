@@ -355,8 +355,29 @@ describe('parseQuadRecording', () => {
     ['one tick past the cap', 'scenario.durationS', 300.002, 'scenario.durationS / scenario.controlDtS must be at most 150000, got 150001'],
     ['a billion physics steps per tick', 'scenario.physicsDtS', 2e-12, 'scenario.controlDtS / scenario.physicsDtS must be at most 100, got 1000000000'],
     ['one physics step per tick past the cap', 'scenario.physicsDtS', 0.002 / 101, 'scenario.controlDtS / scenario.physicsDtS must be at most 100, got 101'],
+    [
+      'a jitter of one physics step a tick',
+      'scenario.controlJitter',
+      { seed: 0, minS: 1e-7, maxS: 0.0005 },
+      'scenario.durationS / scenario.controlJitter.minS must be at most 150000, got 200000',
+    ],
+    [
+      'a jitter tick past the physics steps cap',
+      'scenario.controlJitter',
+      { seed: 0, minS: 0.002, maxS: 0.0505 },
+      'scenario.controlJitter.maxS / scenario.physicsDtS must be at most 100, got 101',
+    ],
   ])('rejects a scenario asking for %s, so a small file cannot freeze the app', (_, path, value, message) => {
     expect(() => parseQuadRecording(tampered(path, value))).toThrow(new Error(message));
+  });
+
+  it('keeps the control jitter, and a jittered run replays as a match', () => {
+    const jittered: QuadScenario = { ...scenario, durationS: 0.2, controlJitter: { seed: 1, minS: 0.0018, maxS: 0.0035 } };
+    const sim = createQuadSim(jittered, quadRecordingCore().core);
+    while (!sim.done) sim.step();
+    const read = parseQuadRecording(json(createQuadRecording(jittered, sim)));
+    expect(read.scenario.controlJitter).toEqual(jittered.controlJitter);
+    expect(replay(read, quadRecordingCore().core)).toEqual({ matches: true });
   });
 
   it('accepts a scenario at the caps', () => {

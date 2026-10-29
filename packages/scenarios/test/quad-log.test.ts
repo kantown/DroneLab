@@ -503,6 +503,13 @@ describe('markers', () => {
   });
 });
 
+it('refuses a run with control-loop jitter, whose ticks are not controlDtS apart', () => {
+  const jittered = { ...quadHover, controlJitter: { seed: 0, minS: 0.0018, maxS: 0.0035 } };
+  expect(() => quadRunToLog({ scenario: jittered, events: [], samples: [], ...IDS, simId: SIM_ID })).toThrow(
+    'a run with control-loop jitter cannot become a log: its ticks are not controlDtS apart',
+  );
+});
+
 describe('recordings', () => {
   it('a version 1 recording is refused with a message', async () => {
     const recording = parseQuadRecording(JSON.parse(await readFile(new URL('./quad-run-v1.json', import.meta.url), 'utf8')));

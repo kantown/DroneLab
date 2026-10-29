@@ -23,7 +23,10 @@ export function parseRecording(json: unknown): ImportedRecording {
       throw new Error(`format must be "${QUAD_RECORDING_FORMAT}" or "${AXIS_RECORDING_FORMAT}", got ${describeValue(format)}`);
     }
   }
-  return parseQuadRecording(json);
+  const recording = parseQuadRecording(json);
+  // The page times each tick at tick * controlDtS.
+  if (recording.scenario.controlJitter) throw new Error('scenario.controlJitter: this page cannot show a run with control-loop jitter, whose ticks are not controlDtS apart');
+  return recording;
 }
 
 // Lowercase ASCII letters, digits and dashes only, so the name is safe on every file system.

@@ -108,6 +108,8 @@ export function quadRunToLog(input: QuadLogInput): Uint8Array {
   if (input.fromRecording && input.version === 1) {
     throw new Error('a version 1 recording cannot become a log: it lacks the navigation fields');
   }
+  // The log times each tick at tick * controlDtS and gives the core controlDtS.
+  if (scenario.controlJitter) throw new Error('a run with control-loop jitter cannot become a log: its ticks are not controlDtS apart');
   const core = input.fromRecording
     ? RECORDED_CORE
     : {

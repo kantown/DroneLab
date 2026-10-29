@@ -1,5 +1,6 @@
-import { FLIGHT_MODE_ALTITUDE, type FlightParams } from '@dronelab/flight-wasm';
+import { FLIGHT_MODE_ALTITUDE, SENSOR_FRESH_GPS, type FlightParams } from '@dronelab/flight-wasm';
 import {
+  createWind,
   defaultQuadParams,
   fromBinaryAngle,
   rotateInverse,
@@ -28,7 +29,7 @@ import {
   type QuadTarget,
 } from '../src/index';
 import { badEstimatorParams } from './fixtures';
-import { coreTarget, imuFrame, quadOutput, quadRecordingCore, quadScenario as scenario } from './quad-fixtures';
+import { coreTarget, imuFrame, navScenario, quadOutput, quadRecordingCore, quadScenario as scenario } from './quad-fixtures';
 
 // The fixture runs ticks 0..10; a core aligned from tick a releases the vehicle at tick a + 2.
 const finish = (sim: QuadSim) => {
@@ -546,6 +547,22 @@ describe('createQuadSim', () => {
       { physicsDtS: 0.001, vehicle: defaultQuadParams, ground: { zM: 0, friction: 0.5, groundEffect: false } },
       "scenario.physicsDtS must be at most 0.000687 s over the ground, where this vehicle's contact settles, got 0.001",
     ],
+    [
+      'the default vehicle on the ground at 1 ms with a jittered loop',
+      {
+        physicsDtS: 0.001,
+        vehicle: defaultQuadParams,
+        ground: { zM: 0, friction: 0.5, groundEffect: false },
+        controlJitter: { seed: 0, minS: 0.0018, maxS: 0.0035 },
+      },
+      "scenario.physicsDtS must be at most 0.000687 s over the ground, where this vehicle's contact settles, got 0.001",
+    ],
+    [
+      'a jitter range without a whole physics step',
+      { controlJitter: { seed: 0, minS: 0.0021, maxS: 0.0024 } },
+      'scenario.controlJitter must span a whole number of physics steps of 0.0005 s, got 0.0021 to 0.0024 s',
+    ],
+    ['a jitter of no time', { controlJitter: { seed: 0, minS: 0, maxS: 0.002 } }, 'scenario.controlJitter must have 0 < minS <= maxS, both finite, got 0 and 0.002'],
   ])('rejects a scenario with %s before touching the core', (_, change, message) => {
     const rec = quadRecordingCore();
     expect(() => createQuadSim({ ...scenario, ...change }, rec.core)).toThrow(typeof message === 'string' ? new Error(message) : message);
@@ -560,5 +577,57 @@ describe('createQuadSim', () => {
     expect(() => createQuadSim({ ...scenario, vehicle: defaultQuadParams, ground }, quadRecordingCore().core)).not.toThrow();
     const negativeGains = { ...scenario.flight.rollRate, kp: -1, ki: -1, kd: -1, iLimit: -1, outLimit: -1 };
     expect(() => createQuadSim(scenario, quadRecordingCore().core).apply(withFlight({ rollRate: negativeGains }))).not.toThrow();
+  });
+});
+
+describe('control-loop jitter', () => {
+  const jitter = { seed: 1, minS: 0.0018, maxS: 0.0035 };
+  const jittered = (change: Partial<QuadScenario> = {}): QuadScenario => ({ ...scenario, durationS: 0.2, controlJitter: jitter, ...change });
+  const stepsOf = (sim: QuadSim) => sim.samples.map((s) => Math.round(s.tS / scenario.physicsDtS));
+
+  it('ticks a seeded whole number of physics steps apart, giving the core the time since its last update', () => {
+    const rec = quadRecordingCore();
+    const steps = stepsOf(finish(createQuadSim(jittered(), rec.core)));
+    const gaps = steps.slice(1).map((n, i) => n - steps[i]!);
+    // 1.8 to 3.5 ms on 0.5 ms steps: 4 to 7.
+    expect(gaps.every((n) => n >= 4 && n <= 7)).toBe(true);
+    expect(new Set(gaps).size).toBeGreaterThan(1);
+    expect(steps.at(-1)).toBeGreaterThan(400 - 7);
+    expect(steps.at(-1)).toBeLessThanOrEqual(400);
+    expect(rec.calls.map((c) => c.dt)).toEqual([scenario.controlDtS, ...gaps.map((n) => n * scenario.physicsDtS)]);
+    // Aligned from tick 0, released at the first tick at or after 4 ms.
+    expect(finish(createQuadSim(jittered(), quadRecordingCore().core)).samples.findIndex((s) => !s.held)).toBe(steps.findIndex((n) => n >= 8));
+
+    expect(stepsOf(finish(createQuadSim(jittered({ imu: { seed: 5, params: noisy } }), quadRecordingCore().core)))).toEqual(steps);
+    expect(stepsOf(finish(createQuadSim(jittered({ controlJitter: { ...jitter, seed: 2 } }), quadRecordingCore().core)))).not.toEqual(steps);
+  });
+
+  it('draws the wind once per physics step, however many a tick takes', () => {
+    const gusty: WindParams = { meanMS: zero, turbulenceSigmaMS: 2, turbulenceTimeS: 0.05 };
+    const sim = finish(createQuadSim(jittered({ wind: { seed: 7, params: gusty } }), quadRecordingCore().core));
+    // A tick's sample holds the air over its first physics step.
+    const reference = createWind(7);
+    let drawn = 0;
+    let air = zero;
+    const expected = stepsOf(sim).map((step) => {
+      for (; drawn <= step; drawn++) air = reference.step(gusty, scenario.physicsDtS);
+      return air;
+    });
+    expect(sim.samples.map((s) => s.windMS)).toEqual(expected);
+  });
+
+  it('takes a range whose ends are decimal multiples of the physics step', () => {
+    // 0.0029 / 0.0001 is 28.999999999999996.
+    const rec = quadRecordingCore();
+    finish(createQuadSim(jittered({ physicsDtS: 0.0001, controlJitter: { seed: 0, minS: 0.0029, maxS: 0.0029 } }), rec.core));
+    expect(new Set(rec.calls.slice(1).map((c) => c.dt))).toEqual(new Set([29 * 0.0001]));
+  });
+
+  it('reads a navigation sensor at the first tick at or after each of its periods', () => {
+    const sim = finish(createQuadSim({ ...navScenario, controlJitter: jitter }, quadRecordingCore().core));
+    const fixes = sim.samples.filter((s) => s.sensors.fresh & SENSOR_FRESH_GPS).map((s) => s.tS);
+    const due = [0, 0.1, 0.2, 0.3, 0.4].flatMap((tS) => sim.samples.find((s) => s.tS >= tS - 1e-12)?.tS ?? []);
+    expect(fixes.length).toBeGreaterThanOrEqual(4);
+    expect(fixes).toEqual(due);
   });
 });
