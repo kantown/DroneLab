@@ -80,6 +80,8 @@ describe('tickSamples', () => {
     });
     expect(chart.held).toBe(false);
     expect(tickSamples(views[5]!, place).chart.held).toBe(true);
+    expect(chart.contact).toBe(false);
+    expect(tickSamples(sampleTickView({ ...flightSamples(31)[30]!, contact: true }, 30, DT_S), place).chart.contact).toBe(true);
     expect(chart.imu).toEqual({ gyroRadS: view.sensors?.gyroRadS, accelMS2: view.sensors?.accelMS2 });
     expect(chart.sensors.gps.latitudeRad).toBe(fromBinaryAngle(view.sensors!.gps.latitudeBam));
     expect(chart.output.homeLatitudeRad).toBe(fromBinaryAngle(view.output!.homeLatitudeBam));

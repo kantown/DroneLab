@@ -25,6 +25,7 @@ import {
   contactPointsM,
   createWind,
   fromBinaryAngle,
+  maxContactStepS,
   multiply,
   nedFromGeodetic,
   rotate,
@@ -1102,16 +1103,16 @@ function checkThrustScale(scale: QuadMotors, what: string) {
   }
 }
 
-// The contact settles at 2.5 ms steps but not at 3 ms, where the frame keeps rocking on its feet.
-const MAX_GROUND_PHYSICS_DT_S = 0.001;
-
 // After checkVehicle and checkInitial: the frame must start clear of the ground, at most touching it.
 function checkGround(ground: QuadGround, scenario: QuadScenario, what: string) {
   checkFinite(ground.zM, `${what}.zM`);
   if (!(ground.friction >= 0 && Number.isFinite(ground.friction))) throw new Error(`${what}.friction must be >= 0 and finite, got ${ground.friction}`);
   if (typeof ground.groundEffect !== 'boolean') throw new Error(`${what}.groundEffect must be true or false, got ${String(ground.groundEffect)}`);
-  if (!(scenario.physicsDtS <= MAX_GROUND_PHYSICS_DT_S)) {
-    throw new Error(`scenario.physicsDtS must be at most ${MAX_GROUND_PHYSICS_DT_S} s over the ground, where the contact settles, got ${scenario.physicsDtS}`);
+  const maxStepS = maxContactStepS(scenario.vehicle);
+  if (!(scenario.physicsDtS <= maxStepS)) {
+    throw new Error(
+      `scenario.physicsDtS must be at most ${maxStepS.toPrecision(3)} s over the ground, where this vehicle's contact settles, got ${scenario.physicsDtS}`,
+    );
   }
   const { positionM, attitude } = scenario.initial;
   const depthM = Math.max(...contactPointsM(scenario.vehicle).map((r) => positionM.z + rotate(attitude, r).z - ground.zM));

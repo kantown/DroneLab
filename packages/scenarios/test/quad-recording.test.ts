@@ -13,7 +13,7 @@ import {
   FLIGHT_MODE_POSITION,
   type FlightCore,
 } from '@dronelab/flight-wasm';
-import { defaultQuadParams } from '@dronelab/physics';
+import { defaultQuadParams, stillAir } from '@dronelab/physics';
 import { hmc5883lMagParams, idealImuParams, mpu6050ImuParams, ms5611BaroParams, neoM8GpsParams } from '@dronelab/sim-sensors';
 import { describe, expect, it } from 'vitest';
 
@@ -209,6 +209,7 @@ const PATH_ERRORS: [string, unknown, string][] = [
   finiteNumber('scenario.vehicle.gearHeightM', undefined),
   ['scenario.vehicle.motorThrustScale', undefined, 'scenario.vehicle.motorThrustScale must be an object, got nothing'],
   ['scenario.imu.params.frozen', undefined, 'scenario.imu.params.frozen must be true or false, got nothing'],
+  ['events[3].event.params.frozen', undefined, 'events[3].event.params.frozen must be true or false, got nothing'],
   ['scenario.initial', 0.1, 'scenario.initial must be an object, got 0.1'],
   ['scenario.initial.positionM', undefined, 'scenario.initial.positionM must be an object, got nothing'],
   ['scenario.initial.attitude', [], 'scenario.initial.attitude must be an object, got an array'],
@@ -711,6 +712,9 @@ describe('a version 3 recording', () => {
     const recording = createQuadRecording(groundScenario, sim);
     expect(recording.events).toEqual(groundEvents);
     expect(recording.samples.some((s) => s.contact)).toBe(true);
+    // Calm from the tick of the wind event, with no gust left over.
+    expect(recording.samples[3]!.windMS).not.toEqual(stillAir.meanMS);
+    expect(recording.samples.slice(4).map((s) => s.windMS)).toEqual(recording.samples.slice(4).map(() => stillAir.meanMS));
     const parsed = parseQuadRecording(json(recording));
     expect(parsed).toEqual(recording);
     expect(replay(parsed, quadRecordingCore().core)).toEqual({ matches: true });

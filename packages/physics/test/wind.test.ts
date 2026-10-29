@@ -25,16 +25,17 @@ it('the turbulence has the sigma, the correlation at τ and the mean it is given
   }
 });
 
-it('still air draws as turbulent air does, so a change of sigma does not shift later draws', () => {
-  // A time constant far below the step forgets the past within one step, so the two agree once
-  // their sigmas do, but only if both drew the same normals before.
-  const params = (turbulenceSigmaMS: number): WindParams => ({ meanMS: { x: 0, y: 0, z: 0 }, turbulenceSigmaMS, turbulenceTimeS: 1e-4 });
+it('a change of sigma takes effect at once, on a stream still air draws from as turbulent air does', () => {
+  // A time constant far above the step, so a gust from before the change would linger.
+  const params = (turbulenceSigmaMS: number): WindParams => ({ meanMS: { x: 0, y: 0, z: 0 }, turbulenceSigmaMS, turbulenceTimeS: 2 });
   const dtS = 0.01;
   const steady = createWind(7);
   const changed = createWind(7);
   for (let k = 0; k < 10; k++) {
     steady.step(params(1), dtS);
-    changed.step(params(0), dtS);
+    const still = changed.step(params(0), dtS);
+    // +0, never −0, so the air leaves v − w bit for bit v.
+    expect(AXES.every((axis) => Object.is(still[axis], 0))).toBe(true);
   }
   for (let k = 0; k < 10; k++) expect(changed.step(params(1), dtS)).toEqual(steady.step(params(1), dtS));
 });

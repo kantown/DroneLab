@@ -1,5 +1,6 @@
 import { FLIGHT_MODE_ALTITUDE, type FlightParams } from '@dronelab/flight-wasm';
 import {
+  defaultQuadParams,
   fromBinaryAngle,
   rotateInverse,
   specificForceMS2,
@@ -523,9 +524,27 @@ describe('createQuadSim', () => {
       /^scenario\.initial puts the frame 0\.\d+ m below scenario\.ground$/,
     ],
     [
-      'ground under a physics step too long for the contact',
-      { physicsDtS: 0.002, ground: { zM: 0, friction: 0.5, groundEffect: false } },
-      'scenario.physicsDtS must be at most 0.001 s over the ground, where the contact settles, got 0.002',
+      // Its yaw slip, 4 b armM² / I_z, is 13500 1/s.
+      'a 30 g vehicle on the ground at 0.5 ms',
+      {
+        vehicle: {
+          ...scenario.vehicle,
+          massKg: 0.03,
+          inertiaKgM2: { x: 1.5e-5, y: 1.5e-5, z: 3e-5 },
+          armM: 0.045,
+          gearHeightM: 0.02,
+          gearStiffnessNM: 15,
+          gearDampingNSM: 0.7,
+          propRadiusM: 0.02,
+        },
+        ground: { zM: 0, friction: 0.5, groundEffect: false },
+      },
+      "scenario.physicsDtS must be at most 0.0000370 s over the ground, where this vehicle's contact settles, got 0.0005",
+    ],
+    [
+      'the default vehicle on the ground at 1 ms',
+      { physicsDtS: 0.001, vehicle: defaultQuadParams, ground: { zM: 0, friction: 0.5, groundEffect: false } },
+      "scenario.physicsDtS must be at most 0.000687 s over the ground, where this vehicle's contact settles, got 0.001",
     ],
   ])('rejects a scenario with %s before touching the core', (_, change, message) => {
     const rec = quadRecordingCore();
@@ -537,6 +556,8 @@ describe('createQuadSim', () => {
     const vehicle: QuadParams = { ...scenario.vehicle, armM: 0, maxThrustN: 0, yawTorquePerThrustM: 0, dragKgS: 0 };
     const flight: FlightParams = { ...scenario.flight, angleKp: 0, tiltRateLimitRadS: 0, dCutoffHz: 0 };
     expect(() => createQuadSim({ ...scenario, vehicle, flight, releaseS: scenario.controlDtS }, quadRecordingCore().core)).not.toThrow();
+    const ground = { zM: 0, friction: 0, groundEffect: false };
+    expect(() => createQuadSim({ ...scenario, vehicle: defaultQuadParams, ground }, quadRecordingCore().core)).not.toThrow();
     const negativeGains = { ...scenario.flight.rollRate, kp: -1, ki: -1, kd: -1, iLimit: -1, outLimit: -1 };
     expect(() => createQuadSim(scenario, quadRecordingCore().core).apply(withFlight({ rollRate: negativeGains }))).not.toThrow();
   });
