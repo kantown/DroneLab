@@ -1006,12 +1006,14 @@ function checkVehicle(vehicle: QuadParams, what: string) {
     ['inertiaKgM2.y', vehicle.inertiaKgM2.y],
     ['inertiaKgM2.z', vehicle.inertiaKgM2.z],
     ['motorTimeConstantS', vehicle.motorTimeConstantS],
+    // At 0 the feet would sit on the hubs and double their springs.
+    ['gearHeightM', vehicle.gearHeightM],
   ] as const;
   for (const [key, value] of positive) {
     if (!(value > 0 && Number.isFinite(value))) throw new Error(`${what}.${key} must be > 0 and finite, got ${value}`);
   }
   const atLeastZero = [
-    ...(['armM', 'maxThrustN', 'yawTorquePerThrustM', 'dragKgS', 'gearHeightM', 'gearStiffnessNM', 'gearDampingNSM', 'propRadiusM'] as const).map(
+    ...(['armM', 'maxThrustN', 'yawTorquePerThrustM', 'dragKgS', 'gearStiffnessNM', 'gearDampingNSM', 'propRadiusM'] as const).map(
       (key) => [key, vehicle[key]] as const,
     ),
     ...MOTORS.map((motor) => [`motorThrustScale.${motor}`, vehicle.motorThrustScale[motor]] as const),

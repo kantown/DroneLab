@@ -252,20 +252,23 @@ function parseCriteria(value: unknown, path: string, version: QuadRecordingVersi
   return parsed;
 }
 
-// Versions 1 and 2 were recorded before M8: four equal motors, and no ground for the gear to touch.
+// A file from before M8 has none of its vehicle fields: it flew four equal motors, with no ground for
+// the gear to touch, so the defaults stand in for them.
 function parseVehicle(value: unknown, path: string): QuadParams {
   const vehicle = object(value, path);
-  const { motorThrustScale, gearHeightM, gearStiffnessNM, gearDampingNSM, propRadiusM } = defaultQuadParams;
+  const m8 = (key: (typeof M8_VEHICLE_KEYS)[number]) => (vehicle[key] === undefined ? defaultQuadParams[key] : finite(vehicle[key], `${path}.${key}`));
   return {
     ...numbers(vehicle, path, ['massKg', 'armM', 'maxThrustN', 'motorTimeConstantS', 'yawTorquePerThrustM', 'dragKgS']),
     inertiaKgM2: numbers(vehicle.inertiaKgM2, `${path}.inertiaKgM2`, XYZ),
-    motorThrustScale: { ...motorThrustScale },
-    gearHeightM,
-    gearStiffnessNM,
-    gearDampingNSM,
-    propRadiusM,
+    motorThrustScale:
+      vehicle.motorThrustScale === undefined
+        ? { ...defaultQuadParams.motorThrustScale }
+        : numbers(vehicle.motorThrustScale, `${path}.motorThrustScale`, MOTORS),
+    ...(Object.fromEntries(M8_VEHICLE_KEYS.map((key) => [key, m8(key)])) as Record<(typeof M8_VEHICLE_KEYS)[number], number>),
   };
 }
+
+const M8_VEHICLE_KEYS = ['gearHeightM', 'gearStiffnessNM', 'gearDampingNSM', 'propRadiusM'] as const satisfies readonly (keyof QuadParams)[];
 
 // Version 1 knew only angle mode, on the IMU alone.
 function parseTarget(value: unknown, path: string, version: QuadRecordingVersion): QuadTarget {

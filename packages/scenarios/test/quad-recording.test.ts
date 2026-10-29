@@ -526,8 +526,9 @@ describe('compareQuadSamples', () => {
 describe('a recorded WASM session', () => {
   const tickAt = (tS: number) => Math.round(tS / quadHover.controlDtS);
 
-  it('replays exactly from its file, setpoints, retunes, IMU changes and kicks included', async () => {
-    const scenario = { ...quadHover, imu: { seed: 1, params: mpu6050ImuParams } };
+  it('replays exactly from its file, setpoints, retunes, IMU changes and kicks included, on a weak motor', async () => {
+    const vehicle = { ...quadHover.vehicle, motorThrustScale: { ...quadHover.vehicle.motorThrustScale, motorRearRight: 0.8 } };
+    const scenario = { ...quadHover, vehicle, imu: { seed: 1, params: mpu6050ImuParams } };
     const live = createQuadSim(scenario, await createFlightCore(wasm));
     const schedule: [number, QuadEvent][] = [
       [0.5, { kind: 'kick', deltaBodyRateRadS: { x: 0, y: 5, z: 0 } }],
