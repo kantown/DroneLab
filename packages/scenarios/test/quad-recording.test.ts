@@ -679,3 +679,14 @@ describe('a file the M3 core recorded', () => {
     expect(() => parseQuadRecording(withMission)).toThrow(new Error('events[1].event.kind must be "params", "imu", "setpoint" or "kick", got "mission"'));
   });
 });
+
+describe('a file recorded before M8', () => {
+  // The square mission with a 10-sample alignment, released at tick 19, with every event kind,
+  // scheduled and live, as the build of 929df27 saved it. M8's physics must make it again bit for bit.
+  it('replays to a match', async () => {
+    const recording = parseQuadRecording(JSON.parse(await readFile(new URL('./quad-run-v2.json', import.meta.url), 'utf8')));
+    expect(recording.version).toBe(2);
+    expect(new Set(recording.events.map((e) => e.event.kind))).toEqual(new Set(['params', 'kick', 'imu', 'gps', 'baro', 'mag', 'mission', 'setpoint']));
+    expect(replay(recording, await createFlightCore(wasm))).toEqual({ matches: true });
+  });
+});
