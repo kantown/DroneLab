@@ -25,7 +25,9 @@ import {
   MARKER_KIND_IMU,
   MARKER_KIND_KICK,
   MARKER_KIND_MAG,
+  MARKER_KIND_MOTORS,
   MARKER_KIND_RELEASE,
+  MARKER_KIND_WIND,
   MESSAGE_TYPE_CONTROL_TARGET,
   MESSAGE_TYPE_FLIGHT_OUTPUT,
   MESSAGE_TYPE_LOG_START,
@@ -36,6 +38,7 @@ import {
   MESSAGE_TYPE_SCHEMA,
   MESSAGE_TYPE_SENSOR_FRAME,
   MESSAGE_TYPE_SIM_TRUTH,
+  SIM_TRUTH_FLAG_CONTACT,
   SIM_TRUTH_FLAG_HELD,
   type ControlTarget,
   type CorePlatform,
@@ -65,6 +68,7 @@ import {
   type QuadSim,
   type QuadTarget,
 } from '../src/index';
+import { groundEvents, groundScenario, quadRecordingCore } from './quad-fixtures';
 import { EDITED, HOVER, KICK_RAD_S, LONGEST, SUITE, editedRun, kick, tickAt, timeUs, type SuiteRun } from './quad-suite';
 
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
@@ -506,6 +510,23 @@ describe('recordings', () => {
     expect(() => quadRunToLog({ ...recording, fromRecording: true, recordingHash: 1 })).toThrow(
       'a version 1 recording cannot become a log: it lacks the navigation fields',
     );
+  });
+
+  it('a version 3 recording becomes a log that marks the wind and motors changes and flags the contact', () => {
+    const sim = createQuadSim(groundScenario, quadRecordingCore().core, groundEvents);
+    while (!sim.done) sim.step();
+    const recording = parseQuadRecording(JSON.parse(JSON.stringify(createQuadRecording(groundScenario, sim))));
+    expect(recording.version).toBe(3);
+    const bytes = quadRunToLog({ ...recording, fromRecording: true, recordingHash: RECORDING_HASH });
+    expect(read(bytes).model.markers.map(({ tick, kind }) => [tick, kind])).toEqual([
+      [2, MARKER_KIND_RELEASE],
+      [4, MARKER_KIND_WIND],
+      [5, MARKER_KIND_MOTORS],
+      [6, MARKER_KIND_IMU],
+    ]);
+    const flags = decodeLog(bytes).flatMap(({ message }) => (message.type === MESSAGE_TYPE_SIM_TRUTH ? [message.payload.flags] : []));
+    expect(flags).toEqual(recording.samples.map((s) => (s.held ? SIM_TRUTH_FLAG_HELD : 0) | (s.contact ? SIM_TRUTH_FLAG_CONTACT : 0)));
+    expect(flags).toContain(SIM_TRUTH_FLAG_CONTACT);
   });
 });
 

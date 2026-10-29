@@ -18,6 +18,7 @@ export function frozenImuParams(params: ImuParams): ImuParams {
     accelSigmaMS2: params.accelSigmaMS2,
     gyroBiasRadS: Object.freeze({ ...params.gyroBiasRadS }),
     accelBiasMS2: Object.freeze({ ...params.accelBiasMS2 }),
+    frozen: params.frozen,
   });
 }
 

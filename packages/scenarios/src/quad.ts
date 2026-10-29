@@ -20,19 +20,28 @@ import {
 } from '@dronelab/flight-wasm';
 import {
   checkOrigin,
+  checkWindParams,
+  contactLoad,
+  contactPointsM,
+  createWind,
   fromBinaryAngle,
   multiply,
   nedFromGeodetic,
+  rotate,
   rotateInverse,
   specificForceMS2,
   STANDARD_GRAVITY_MS2,
   stepQuad,
+  stillAir,
   toBinaryAngle,
   type Geodetic,
   type Quat,
+  type QuadGround,
+  type QuadMotors,
   type QuadParams,
   type QuadState,
   type Vec3,
+  type WindParams,
 } from '@dronelab/physics';
 import {
   checkBaroParams,
@@ -127,6 +136,8 @@ export interface QuadCriteria {
   maxEstimateErrorRad?: number;
   // True, upwards.
   maxClimbMS?: number;
+  // Downward, at each touchdown: the velocity of the sample before the first in contact.
+  maxTouchdownSpeedMS?: number;
   // In ALTITUDE, once a climb or descent stops: how far the quad goes on past the altitude it holds
   // when the hold ends, so a hold long enough to settle.
   maxAltitudeOvershootM?: number;
@@ -163,6 +174,9 @@ export interface QuadSensor<P> {
 }
 
 export type QuadImu = QuadSensor<ImuParams>;
+
+// Seeded as a sensor is.
+export type QuadWind = QuadSensor<WindParams>;
 
 // The reference parts' rates: a u-blox M8's fixes, an MS5611's pressure and temperature pair at its
 // finest oversampling, an HMC5883L in single-measurement mode. Each is a whole number of the
@@ -216,6 +230,10 @@ export interface QuadScenario {
   mag?: QuadSensor<MagParams>;
   // Loaded after the core's reset, to be flown from the first; without one the core's is empty.
   mission?: QuadWaypoint[];
+  // Every run has air: without this it is still, with seed 0, so a wind event needs nothing here.
+  wind?: QuadWind;
+  // A plane under the quad; without one nothing stops a fall.
+  ground?: QuadGround;
   criteria: QuadCriteria;
 }
 
@@ -229,6 +247,10 @@ export interface QuadSample extends QuadState {
   imu: ImuReading;
   sensors: QuadSensors;
   output: QuadOutput;
+  // World NED: the air at the quad.
+  windMS: Vec3;
+  // Whether any point of the frame touches the ground.
+  contact: boolean;
 }
 
 export interface QuadVerdict {
@@ -247,6 +269,9 @@ export type QuadEvent =
   | { kind: 'mag'; params: MagParams }
   | { kind: 'setpoint'; target: QuadTarget }
   | { kind: 'kick'; deltaBodyRateRadS: Vec3 }
+  | { kind: 'wind'; params: WindParams }
+  // A share of maxThrustN per motor, as the vehicle's motorThrustScale: a weak or dead motor.
+  | { kind: 'motors'; thrustScale: QuadMotors }
   // Loaded into the core in its tick. `current` is the waypoint to fly next: only the editor knows
   // which one an edit removed or inserted.
   | { kind: 'mission'; waypoints: QuadWaypoint[]; current: number };
@@ -281,7 +306,9 @@ export interface QuadSim {
   // Whether the next tick reads the vehicle held.
   readonly held: boolean;
   readonly params: FlightParams;
+  readonly vehicle: QuadParams;
   readonly imuParams: ImuParams;
+  readonly windParams: WindParams;
   // Undefined for a sensor the scenario leaves out.
   readonly gpsParams: GpsParams | undefined;
   readonly baroParams: BaroParams | undefined;
@@ -312,6 +339,8 @@ interface Sensed {
   target: QuadTarget;
   imu: ImuReading;
   sensors: QuadSensors;
+  windMS: Vec3;
+  contact: boolean;
 }
 
 const ZERO: Vec3 = Object.freeze({ x: 0, y: 0, z: 0 });
@@ -328,6 +357,10 @@ export function createQuadSim(scenario: QuadScenario, core: CoreControl, schedul
   checkInitial(scenario.initial, 'scenario.initial');
   checkTarget(scenario.target, 'scenario.target');
   checkVehicle(scenario.vehicle, 'scenario.vehicle');
+  const ground = scenario.ground && Object.freeze({ ...scenario.ground });
+  if (ground) checkGround(ground, scenario, 'scenario.ground');
+  if (scenario.wind) checkWindParams(scenario.wind.params, 'scenario.wind.params');
+  const wind = seeded('scenario.wind', () => createWind(scenario.wind?.seed ?? 0));
   checkParams(scenario.flight, 'scenario.flight');
   checkImuParams(scenario.imu.params, 'scenario.imu.params');
   const imu = seededImu(scenario.imu.seed);
@@ -344,9 +377,10 @@ export function createQuadSim(scenario: QuadScenario, core: CoreControl, schedul
     return { tick, event: frozenCopy(event) };
   });
 
-  const vehicle = frozenVehicle(scenario.vehicle);
+  let vehicle = frozenVehicle(scenario.vehicle);
   let params = frozenParams(scenario.flight);
   let imuParams = frozenImuParams(scenario.imu.params);
+  let windParams = frozenWindParams(scenario.wind?.params ?? stillAir);
   let target = frozenTarget(scenario.target);
   let mission: readonly QuadWaypoint[] = frozenWaypoints(scenario.mission ?? []);
   const load = (waypoints: readonly QuadWaypoint[], current: number) => {
@@ -374,6 +408,10 @@ export function createQuadSim(scenario: QuadScenario, core: CoreControl, schedul
   const events: QuadEventAt[] = [];
   let sensed: Sensed | undefined;
   const deferred: QuadEvent[] = [];
+  // The air over the next physics step, drawn once a tick's sensors or its first step need it, so
+  // with the params in force at the tick.
+  let air: Vec3 | undefined;
+  const nextAir = () => (air ??= wind.step(windParams, physicsDtS));
   const read = <P, R>(sensor: Sensor<P, R> | undefined, fresh: number) => {
     if (!sensor || tick % sensor.every !== 0) return 0;
     const reading = sensor.sense(state, sensor.params);
@@ -401,6 +439,12 @@ export function createQuadSim(scenario: QuadScenario, core: CoreControl, schedul
       case 'mag':
         mag!.params = event.params;
         break;
+      case 'wind':
+        windParams = event.params;
+        break;
+      case 'motors':
+        vehicle = frozenVehicle({ ...vehicle, motorThrustScale: event.thrustScale });
+        break;
       case 'setpoint':
         target = event.target;
         break;
@@ -425,8 +469,11 @@ export function createQuadSim(scenario: QuadScenario, core: CoreControl, schedul
     if (tick > lastTick) throw new Error(`the run ended at tick ${lastTick}`);
     if (sensed) return sensed.call;
     const held = isHeld();
+    const windMS = nextAir();
     // Held still, the vehicle's specific force is the hand's push against gravity.
-    const specific = held ? rotateInverse(state.attitude, { x: 0, y: 0, z: -STANDARD_GRAVITY_MS2 }) : specificForceMS2(state, vehicle);
+    const specific = held
+      ? rotateInverse(state.attitude, { x: 0, y: 0, z: -STANDARD_GRAVITY_MS2 })
+      : specificForceMS2(state, vehicle, { windMS, ground });
     const reading = imu.sense({ bodyRateRadS: state.bodyRateRadS, specificForceMS2: specific }, imuParams);
     const fresh = read(mag, SENSOR_FRESH_MAG) | read(baro, SENSOR_FRESH_BARO) | read(gps, SENSOR_FRESH_GPS);
     const magUt = mag?.latest.fieldUt ?? ZERO;
@@ -440,23 +487,27 @@ export function createQuadSim(scenario: QuadScenario, core: CoreControl, schedul
       target,
       imu: reading,
       sensors: { magUt, pressurePa, gps: gpsFix, fresh },
+      windMS,
+      contact: ground !== undefined && contactLoad(state, vehicle, ground) !== null,
     };
     return sensed.call;
   };
 
   const advance = (raw: FlightOutput): QuadSample => {
     if (!sensed) throw new Error(tick > lastTick ? `the run ended at tick ${lastTick}` : `advance() before sense() at tick ${tick}`);
-    const { held, target: tickTarget, imu: reading, sensors: readings } = sensed;
+    const { held, target: tickTarget, imu: reading, sensors: readings, windMS, contact } = sensed;
     sensed = undefined;
     const output = quadOutput(raw);
     if (releaseTick === undefined && (output.flags & FLIGHT_FLAG_UNALIGNED) === 0) releaseTick = tick + releaseTicks;
-    const sample = { ...state, tS: tick * controlDtS, held, target: tickTarget, imu: reading, sensors: readings, output };
+    const sample = { ...state, tS: tick * controlDtS, held, target: tickTarget, imu: reading, sensors: readings, output, windMS, contact };
     samples.push(sample);
 
     if (tick < lastTick) {
       // Zero-order hold: the motors keep this command until the next controller tick.
       for (let i = 0; i < physicsPerControl; i++) {
-        const stepped = stepQuad(state, output, vehicle, physicsDtS);
+        const environment = { windMS: nextAir(), ground };
+        air = undefined;
+        const stepped = stepQuad(state, output, vehicle, physicsDtS, environment);
         state = held ? { ...state, thrustN: stepped.thrustN } : stepped;
       }
     }
@@ -479,8 +530,14 @@ export function createQuadSim(scenario: QuadScenario, core: CoreControl, schedul
     get params() {
       return params;
     },
+    get vehicle() {
+      return vehicle;
+    },
     get imuParams() {
       return imuParams;
+    },
+    get windParams() {
+      return windParams;
     },
     get gpsParams() {
       return gps?.params;
@@ -620,8 +677,8 @@ const STATE_FIELDS: Field[] = [
 const IMU_FIELDS = [...vec('imu.gyroRadS', (s) => s.imu.gyroRadS), ...vec('imu.accelMS2', (s) => s.imu.accelMS2)];
 const ANGLE_TARGET_KEYS = ['rollRad', 'pitchRad', 'yawRateRadS', 'throttle'] as const;
 
-// Every number a sample holds, by path, in the order the sim builds a sample.
-export const QUAD_SAMPLE_FIELDS: readonly Field[] = [
+// What a version 2 file recorded: everything before M8's air.
+export const QUAD_V2_SAMPLE_FIELDS: readonly Field[] = [
   ...STATE_FIELDS,
   ...TARGET_FIELDS([...ANGLE_TARGET_KEYS, 'mode', 'climbRateMS', 'latitudeRad', 'longitudeRad', 'altitudeM', 'headingRad']),
   ...IMU_FIELDS,
@@ -640,6 +697,9 @@ export const QUAD_SAMPLE_FIELDS: readonly Field[] = [
     (k): Field => [`output.${k}`, (s) => s.output[k]],
   ),
 ];
+
+// Every number a sample holds, by path. Like held, contact is compared on its own.
+export const QUAD_SAMPLE_FIELDS: readonly Field[] = [...QUAD_V2_SAMPLE_FIELDS, ...vec('windMS', (s) => s.windMS)];
 
 // What a real-time HIL run knows of a sample: HIL_TICK carries the motors and the flags.
 const REAL_TIME_SAMPLE_FIELDS = QUAD_SAMPLE_FIELDS.filter(([path]) => !path.startsWith('output.') || path === 'output.flags' || MOTORS.some((m) => path === `output.${m}`));
@@ -684,6 +744,11 @@ export function evaluateQuadRun(samples: readonly QuadSample[], criteria: QuadCr
   if (criteria.maxAltitudeOvershootM !== undefined) {
     const overshootM = altitudeOvershootM(samples);
     within('altitude overshoot', criteria.maxAltitudeOvershootM, (_, i) => overshootM[i]!);
+  }
+  if (criteria.maxTouchdownSpeedMS !== undefined) {
+    const limit = criteria.maxTouchdownSpeedMS;
+    const hard = samples.findIndex((s, i) => i > 0 && s.contact && !samples[i - 1]!.contact && !(samples[i - 1]!.velocityMS.z < limit));
+    if (hard > 0) failures.push(`touchdown speed violated at t=${samples[hard]!.tS.toFixed(3)} s: ${samples[hard - 1]!.velocityMS.z.toFixed(2)} m/s`);
   }
 
   if (criteria.mission) {
@@ -861,6 +926,10 @@ function frozenCopy(event: QuadEvent): QuadEvent {
       return Object.freeze({ kind: 'setpoint', target: frozenTarget(event.target) });
     case 'kick':
       return Object.freeze({ kind: 'kick', deltaBodyRateRadS: Object.freeze({ ...event.deltaBodyRateRadS }) });
+    case 'wind':
+      return Object.freeze({ kind: 'wind', params: frozenWindParams(event.params) });
+    case 'motors':
+      return Object.freeze({ kind: 'motors', thrustScale: Object.freeze({ ...event.thrustScale }) });
     case 'mission':
       return Object.freeze({ kind: 'mission', waypoints: frozenWaypoints(event.waypoints), current: event.current });
   }
@@ -941,6 +1010,10 @@ function checkEvent(event: QuadEvent, what: string, sensors: NavigationSensors) 
       return checkTarget(event.target, `${what}.target`);
     case 'kick':
       return checkVec(event.deltaBodyRateRadS, `${what}.deltaBodyRateRadS`);
+    case 'wind':
+      return checkWindParams(event.params, `${what}.params`);
+    case 'motors':
+      return checkThrustScale(event.thrustScale, `${what}.thrustScale`);
     case 'mission': {
       checkMission(event.waypoints, `${what}.waypoints`);
       // The core clamps it into the list, but a scenario asking for a waypoint it has not is a
@@ -1016,11 +1089,37 @@ function checkVehicle(vehicle: QuadParams, what: string) {
     ...(['armM', 'maxThrustN', 'yawTorquePerThrustM', 'dragKgS', 'gearStiffnessNM', 'gearDampingNSM', 'propRadiusM'] as const).map(
       (key) => [key, vehicle[key]] as const,
     ),
-    ...MOTORS.map((motor) => [`motorThrustScale.${motor}`, vehicle.motorThrustScale[motor]] as const),
   ];
   for (const [key, value] of atLeastZero) {
     if (!(value >= 0 && Number.isFinite(value))) throw new Error(`${what}.${key} must be >= 0 and finite, got ${value}`);
   }
+  checkThrustScale(vehicle.motorThrustScale, `${what}.motorThrustScale`);
+}
+
+function checkThrustScale(scale: QuadMotors, what: string) {
+  for (const motor of MOTORS) {
+    if (!(scale[motor] >= 0 && Number.isFinite(scale[motor]))) throw new Error(`${what}.${motor} must be >= 0 and finite, got ${scale[motor]}`);
+  }
+}
+
+// The contact settles at 2.5 ms steps but not at 3 ms, where the frame keeps rocking on its feet.
+const MAX_GROUND_PHYSICS_DT_S = 0.001;
+
+// After checkVehicle and checkInitial: the frame must start clear of the ground, at most touching it.
+function checkGround(ground: QuadGround, scenario: QuadScenario, what: string) {
+  checkFinite(ground.zM, `${what}.zM`);
+  if (!(ground.friction >= 0 && Number.isFinite(ground.friction))) throw new Error(`${what}.friction must be >= 0 and finite, got ${ground.friction}`);
+  if (typeof ground.groundEffect !== 'boolean') throw new Error(`${what}.groundEffect must be true or false, got ${String(ground.groundEffect)}`);
+  if (!(scenario.physicsDtS <= MAX_GROUND_PHYSICS_DT_S)) {
+    throw new Error(`scenario.physicsDtS must be at most ${MAX_GROUND_PHYSICS_DT_S} s over the ground, where the contact settles, got ${scenario.physicsDtS}`);
+  }
+  const { positionM, attitude } = scenario.initial;
+  const depthM = Math.max(...contactPointsM(scenario.vehicle).map((r) => positionM.z + rotate(attitude, r).z - ground.zM));
+  if (depthM > 0) throw new Error(`scenario.initial puts the frame ${depthM} m below ${what}`);
+}
+
+function frozenWindParams(params: WindParams): WindParams {
+  return Object.freeze({ ...params, meanMS: Object.freeze({ ...params.meanMS }) });
 }
 
 const PID_KEYS = ['kp', 'ki', 'kd', 'iLimit', 'outLimit'] as const satisfies readonly (keyof PidParams)[];

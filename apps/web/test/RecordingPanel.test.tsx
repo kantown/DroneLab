@@ -146,7 +146,7 @@ it.each([
     /^✗Import failed: format must be "dronelab\.quad-run" or "dronelab\.axis-run", got "dronelab\.run"$/,
   ],
   ['a file of no format', async () => '{}', /^✗Import failed: format must be "dronelab\.quad-run" or "dronelab\.axis-run", got nothing$/],
-  ['a newer quad version', async () => JSON.stringify({ format: 'dronelab.quad-run', version: 3 }), /^✗Import failed: version must be 1 or 2, got 3$/],
+  ['a newer quad version', async () => JSON.stringify({ format: 'dronelab.quad-run', version: 4 }), /^✗Import failed: version must be 1, 2 or 3, got 4$/],
   ['a newer axis version', async () => JSON.stringify({ format: 'dronelab.axis-run', version: 4 }), /^✗Import failed: version must be 1, 2 or 3, got 4$/],
   [
     'a version 2 axis file without a scenario',

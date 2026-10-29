@@ -24,6 +24,7 @@ const noisy: ImuParams = {
   accelSigmaMS2: 0.3,
   gyroBiasRadS: { x: 0.035, y: -0.01, z: 0.02 },
   accelBiasMS2: { x: -0.2, y: 0.15, z: 0.4 },
+  frozen: false,
 };
 
 const reads = (seed: number, paramsAt: (i: number) => ImuParams, n: number) => {
@@ -93,6 +94,15 @@ describe('createImu', () => {
         12,
       );
     });
+  });
+
+  it('repeats its last reading while frozen, then reads as an IMU that never froze', () => {
+    const live = reads(4, () => noisy, 8);
+    const frozen = reads(4, (i) => ({ ...noisy, frozen: i >= 3 && i < 6 }), 8);
+    expect(frozen.slice(0, 3)).toEqual(live.slice(0, 3));
+    expect(frozen.slice(3, 6)).toEqual([live[2], live[2], live[2]]);
+    expect(frozen.slice(6)).toEqual(live.slice(6));
+    expect(reads(4, () => ({ ...noisy, frozen: true }), 1)).toEqual([{ gyroRadS: { x: 0, y: 0, z: 0 }, accelMS2: { x: 0, y: 0, z: 0 } }]);
   });
 
   it('rejects bad params before drawing, so the stream does not move', () => {
@@ -168,6 +178,7 @@ describe('idealImuParams', () => {
       accelSigmaMS2: 0,
       gyroBiasRadS: { x: 0, y: 0, z: 0 },
       accelBiasMS2: { x: 0, y: 0, z: 0 },
+      frozen: false,
     });
     expect([idealImuParams, idealImuParams.gyroBiasRadS, idealImuParams.accelBiasMS2].every(Object.isFrozen)).toBe(true);
   });

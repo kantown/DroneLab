@@ -1,4 +1,4 @@
-import { SIM_TRUTH_FLAG_HELD, type ControlTarget, type FlightMode, type FlightOutput, type SensorFrame, type SimTruth, type Vec3 } from '@dronelab/flight-wasm';
+import { SIM_TRUTH_FLAG_CONTACT, SIM_TRUTH_FLAG_HELD, type ControlTarget, type FlightMode, type FlightOutput, type SensorFrame, type SimTruth, type Vec3 } from '@dronelab/flight-wasm';
 import { fromBinaryAngle, geodeticFromNed, nedFromGeodetic, type Geodetic, type Quat } from '@dronelab/physics';
 import type { QuadOutput, QuadSample, QuadSensors, QuadTarget } from '@dronelab/scenarios';
 import type { Fields, TickView } from '@dronelab/telemetry';
@@ -154,12 +154,14 @@ export interface TickSamples {
 export function tickSamples(view: TickView, { startUs, origin, truth: logTruth, releaseTick }: LogPlace): TickSamples {
   const output = view.output ? quadOutput(view.output) : MISSING_OUTPUT;
   const sensors = view.sensors && fillSensors(view.sensors);
-  const read: Omit<QuadSample, 'held' | keyof typeof MISSING_TRUTH> = {
+  const read: Omit<QuadSample, 'held' | 'contact' | keyof typeof MISSING_TRUTH> = {
     tS: (view.timeUs - startUs) / 1e6,
     target: view.target ? quadTarget(view.target) : MISSING_TARGET,
     imu: sensors ? { gyroRadS: sensors.gyroRadS, accelMS2: sensors.accelMS2 } : MISSING_IMU,
     sensors: sensors ? quadSensors(sensors) : MISSING_SENSORS,
     output,
+    // A log does not hold the air.
+    windMS: NAN_VEC,
   };
   const heldByMarker = releaseTick !== undefined && view.tick < releaseTick;
   if (view.truth) {
@@ -168,6 +170,7 @@ export function tickSamples(view: TickView, { startUs, origin, truth: logTruth, 
     const sample: QuadSample = {
       ...read,
       held: flags === undefined ? heldByMarker : (flags & SIM_TRUTH_FLAG_HELD) !== 0,
+      contact: flags !== undefined && (flags & SIM_TRUTH_FLAG_CONTACT) !== 0,
       positionM: truth.positionM,
       velocityMS: truth.velocityMS,
       attitude: truth.attitude,
@@ -176,7 +179,7 @@ export function tickSamples(view: TickView, { startUs, origin, truth: logTruth, 
     };
     return { chart: sample, scene: sample };
   }
-  const chart: QuadSample = { ...read, ...MISSING_TRUTH, held: heldByMarker };
+  const chart: QuadSample = { ...read, ...MISSING_TRUTH, held: heldByMarker, contact: false };
   return {
     chart,
     scene: !logTruth && view.output ? { ...chart, positionM: estimatePositionM(output, origin), velocityMS: output.velocityMS, attitude: output.attitude } : chart,

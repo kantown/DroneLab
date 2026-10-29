@@ -52,6 +52,8 @@ export function quadSample(tS: number, change: Partial<QuadSample> = {}): QuadSa
       homeLatitudeRad: 0,
       homeLongitudeRad: 0,
     },
+    windMS: { x: 0, y: 0, z: 0 },
+    contact: false,
     ...change,
   };
 }

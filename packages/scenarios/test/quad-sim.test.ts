@@ -1,11 +1,25 @@
 import { FLIGHT_MODE_ALTITUDE, type FlightParams } from '@dronelab/flight-wasm';
-import { fromBinaryAngle, rotateInverse, specificForceMS2, STANDARD_GRAVITY_MS2, stepQuad, type QuadMotors, type QuadParams, type QuadState } from '@dronelab/physics';
+import {
+  fromBinaryAngle,
+  rotateInverse,
+  specificForceMS2,
+  STANDARD_GRAVITY_MS2,
+  stepQuad,
+  type QuadMotors,
+  type QuadParams,
+  type QuadState,
+  type WindParams,
+} from '@dronelab/physics';
 import { createImu, idealImuParams, type ImuParams } from '@dronelab/sim-sensors';
 import { describe, expect, it } from 'vitest';
 
 import {
+  compareQuadSamples,
+  createQuadRecording,
   createQuadSim,
   evaluateQuadRun,
+  parseQuadRecording,
+  runQuadScenario,
   type QuadEvent,
   type QuadEventAt,
   type QuadScenario,
@@ -225,6 +239,53 @@ describe('createQuadSim', () => {
     const noisyRun = (seed: number) => run(0, [], { ...scenario, imu: { seed, params: noisy } }).samples;
     expect(noisyRun(5)).toEqual(noisyRun(5));
     expect(noisyRun(5)).not.toEqual(noisyRun(6));
+  });
+
+  it('blows from the tick of a wind event on a scenario without wind, and the run replays to a match', () => {
+    const breeze: WindParams = { meanMS: { x: 0, y: 3, z: 0 }, turbulenceSigmaMS: 0, turbulenceTimeS: 1 };
+    const windy = run(0, [{ tick: 4, event: { kind: 'wind', params: breeze } }]);
+    const still = run(0);
+    expect(windy.samples.slice(0, 4)).toEqual(still.samples.slice(0, 4));
+    expect(windy.samples.map((s) => s.windMS.y)).toEqual([0, 0, 0, 0, 3, 3, 3, 3, 3, 3, 3]);
+    expect(windy.samples[4]!.velocityMS).toEqual(still.samples[4]!.velocityMS);
+    // Drag pulls the quad along with the air.
+    expect(windy.samples[5]!.velocityMS.y).toBeGreaterThan(still.samples[5]!.velocityMS.y);
+    expect(windy.windParams).toEqual(breeze);
+
+    const recording = parseQuadRecording(JSON.parse(JSON.stringify(createQuadRecording(scenario, windy))));
+    const replayed = runQuadScenario(recording.scenario, quadRecordingCore(0).core, recording.events);
+    expect(compareQuadSamples(recording.samples, replayed)).toEqual({ matches: true });
+  });
+
+  it('scales a motor from the tick of a motors event, settling it at that share of its thrust', () => {
+    // Long enough for the motors' 40 ms lag to settle; the rear right is commanded at 0.6.
+    const long = { ...scenario, durationS: 0.4 };
+    const weak = { ...scenario.vehicle.motorThrustScale, motorRearRight: 0.5 };
+    const scaled = run(0, [{ tick: 4, event: { kind: 'motors', thrustScale: weak } }], long);
+    const plain = run(0, [], long);
+    const thrust = (sim: QuadSim, motor: keyof QuadMotors) => sim.samples.map((s) => s.thrustN[motor]);
+
+    expect(thrust(scaled, 'motorRearRight').slice(0, 5)).toEqual(thrust(plain, 'motorRearRight').slice(0, 5));
+    expect(thrust(scaled, 'motorRearRight')[5]).toBeLessThan(thrust(plain, 'motorRearRight')[5]!);
+    expect(scaled.samples.at(-1)!.thrustN.motorRearRight).toBeCloseTo(0.6 * 6 * 0.5, 3);
+    expect(plain.samples.at(-1)!.thrustN.motorRearRight).toBeCloseTo(0.6 * 6 * 0.93, 3);
+    for (const motor of ['motorFrontLeft', 'motorFrontRight', 'motorRearLeft'] as const) expect(thrust(scaled, motor)).toEqual(thrust(plain, motor));
+    expect(scaled.vehicle.motorThrustScale).toEqual(weak);
+  });
+
+  it('fails a drop on its touchdown speed, named with the time of the first sample in contact', () => {
+    // Level and without thrust, its feet 0.5 m over the ground when released at tick 2: in a vacuum it
+    // would land 0.319 s later at 3.13 m/s, and drag takes a little off.
+    const drop: QuadScenario = {
+      ...scenario,
+      durationS: 0.4,
+      initial: { ...scenario.initial, attitude: { w: 1, x: 0, y: 0, z: 0 } },
+      vehicle: { ...scenario.vehicle, maxThrustN: 0 },
+      ground: { zM: scenario.initial.positionM.z + scenario.vehicle.gearHeightM + 0.5, friction: 0.5, groundEffect: false },
+    };
+    const { samples } = run(0, [], drop);
+    expect(evaluateQuadRun(samples, { ...drop.criteria, maxTouchdownSpeedMS: 1 }).failures).toEqual(['touchdown speed violated at t=0.328 s: 3.03 m/s']);
+    expect(evaluateQuadRun(samples, { ...drop.criteria, maxTouchdownSpeedMS: 4 }).failures).toEqual([]);
   });
 
   it('logs each applied event with its tick, as a frozen copy the caller cannot change afterwards', () => {
@@ -456,6 +517,16 @@ describe('createQuadSim', () => {
     ],
     ['a negative IMU noise', { imu: { seed: 0, params: { ...noisy, accelSigmaMS2: -1 } } }, /^scenario\.imu\.params\.accelSigmaMS2 must be >= 0/],
     ['a fractional seed', { imu: { seed: 1.5, params: noisy } }, /^scenario\.imu\.seed must be a whole number in \[0, 4294967295\], got 1\.5$/],
+    [
+      'its feet below the ground',
+      { ground: { zM: scenario.initial.positionM.z, friction: 0.5, groundEffect: false } },
+      /^scenario\.initial puts the frame 0\.\d+ m below scenario\.ground$/,
+    ],
+    [
+      'ground under a physics step too long for the contact',
+      { physicsDtS: 0.002, ground: { zM: 0, friction: 0.5, groundEffect: false } },
+      'scenario.physicsDtS must be at most 0.001 s over the ground, where the contact settles, got 0.002',
+    ],
   ])('rejects a scenario with %s before touching the core', (_, change, message) => {
     const rec = quadRecordingCore();
     expect(() => createQuadSim({ ...scenario, ...change }, rec.core)).toThrow(typeof message === 'string' ? new Error(message) : message);

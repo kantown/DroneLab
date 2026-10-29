@@ -13,7 +13,9 @@ import {
   MARKER_KIND_IMU,
   MARKER_KIND_KICK,
   MARKER_KIND_MAG,
+  MARKER_KIND_MOTORS,
   MARKER_KIND_RELEASE,
+  MARKER_KIND_WIND,
   MESSAGE_TYPE_CONTROL_TARGET,
   MESSAGE_TYPE_FLIGHT_OUTPUT,
   MESSAGE_TYPE_HIL_TICK,
@@ -23,6 +25,7 @@ import {
   MESSAGE_TYPE_RESET,
   MESSAGE_TYPE_SENSOR_FRAME,
   MESSAGE_TYPE_SIM_TRUTH,
+  SIM_TRUTH_FLAG_CONTACT,
   SIM_TRUTH_FLAG_HELD,
   type CorePlatform,
   type FlightOutput,
@@ -85,7 +88,15 @@ interface LogCore {
 // An unknown core, on the only platform that records JSON.
 const RECORDED_CORE: LogCore = Object.freeze({ coreId: 0, sourceId: 0, platform: CORE_PLATFORM_WASM, source: LOG_SOURCE_SIM });
 
-const SENSOR_MARKERS = { imu: MARKER_KIND_IMU, gps: MARKER_KIND_GPS, baro: MARKER_KIND_BARO, mag: MARKER_KIND_MAG } as const;
+// Changes the core does not see: only the readings and the physics they lead to.
+const CHANGE_MARKERS = {
+  imu: MARKER_KIND_IMU,
+  gps: MARKER_KIND_GPS,
+  baro: MARKER_KIND_BARO,
+  mag: MARKER_KIND_MAG,
+  wind: MARKER_KIND_WIND,
+  motors: MARKER_KIND_MOTORS,
+} as const;
 
 const ZERO: Vec3 = Object.freeze({ x: 0, y: 0, z: 0 });
 
@@ -94,8 +105,8 @@ const ZERO: Vec3 = Object.freeze({ x: 0, y: 0, z: 0 });
 // encoding gives back its exact bits.
 export function quadRunToLog(input: QuadLogInput): Uint8Array {
   const { scenario, events, samples } = input;
-  if (input.fromRecording && input.version !== 2) {
-    throw new Error(`a version ${input.version} recording cannot become a log: it lacks the navigation fields`);
+  if (input.fromRecording && input.version === 1) {
+    throw new Error('a version 1 recording cannot become a log: it lacks the navigation fields');
   }
   const core = input.fromRecording
     ? RECORDED_CORE
@@ -187,7 +198,7 @@ function eventMessage(event: QuadEvent, tick: number, released: boolean): Messag
     case 'setpoint':
       return undefined;
     default:
-      return { type: MESSAGE_TYPE_MARKER, payload: { tick, kind: SENSOR_MARKERS[event.kind], deltaBodyRateRadS: ZERO } };
+      return { type: MESSAGE_TYPE_MARKER, payload: { tick, kind: CHANGE_MARKERS[event.kind], deltaBodyRateRadS: ZERO } };
   }
 }
 
@@ -224,7 +235,7 @@ function simTruth(sample: QuadSample, tick: number): SimTruth {
     thrustFrontRightN: thrustN.motorFrontRight,
     thrustRearRightN: thrustN.motorRearRight,
     thrustRearLeftN: thrustN.motorRearLeft,
-    flags: sample.held ? SIM_TRUTH_FLAG_HELD : 0,
+    flags: (sample.held ? SIM_TRUTH_FLAG_HELD : 0) | (sample.contact ? SIM_TRUTH_FLAG_CONTACT : 0),
   };
 }
 

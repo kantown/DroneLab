@@ -21,6 +21,7 @@ const noisy: ImuParams = {
   accelSigmaMS2: 0.02 * STANDARD_GRAVITY_MS2,
   gyroBiasRadS: { x: 1 * RAD, y: 0.3, z: -0.4 },
   accelBiasMS2: { x: 0.1, y: 0.2, z: 0.3 },
+  frozen: false,
 };
 const scenario: QuadScenario = { ...quadRollRecovery, imu: { seed: 7, params: noisy } };
 
