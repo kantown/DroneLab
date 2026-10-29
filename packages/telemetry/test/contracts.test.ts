@@ -17,6 +17,7 @@ import {
   FRAME_CRC_SIZE,
   FRAME_HEADER_SIZE,
   LOG_SOURCE_BENCH,
+  LOG_SOURCE_HIL,
   MARKER_KIND_KICK,
   MESSAGES,
   MESSAGE_TYPE_ARM,
@@ -27,6 +28,8 @@ import {
   MESSAGE_TYPE_ERROR,
   MESSAGE_TYPE_FLIGHT_OUTPUT,
   MESSAGE_TYPE_HEARTBEAT,
+  MESSAGE_TYPE_HIL_STATUS,
+  MESSAGE_TYPE_HIL_TICK,
   MESSAGE_TYPE_I2C_SCAN_RESULT,
   MESSAGE_TYPE_IMU_SAMPLE,
   MESSAGE_TYPE_LED_SET,
@@ -38,6 +41,7 @@ import {
   MESSAGE_TYPE_SCHEMA,
   MESSAGE_TYPE_SERVO_SET,
   MESSAGE_TYPE_SIM_TRUTH,
+  SIM_TRUTH_FLAG_CONTACT,
   decodeMessage,
   fnv1a32,
   type Message,
@@ -147,6 +151,13 @@ const ARM_US = 100 * DT_US;
 const ARMED: Timed[] = [...RUN.filter((entry) => entry.timeUs < ARM_US), { message: { type: MESSAGE_TYPE_ARM, payload: { mode: ARM_MODE_BENCH } }, timeUs: ARM_US }, ...RUN.filter((entry) => entry.timeUs >= ARM_US)];
 
 const current = read(writeLog(RUN));
+// The run as a log from before M8 holds it, with no contact flag.
+const BEFORE_M8: Timed[] = RUN.map((entry) =>
+  entry.message.type === MESSAGE_TYPE_SIM_TRUTH
+    ? { ...entry, message: { ...entry.message, payload: { ...entry.message.payload, flags: entry.message.payload.flags & ~SIM_TRUTH_FLAG_CONTACT } } }
+    : entry,
+);
+const beforeM8 = read(writeLog(BEFORE_M8));
 const olderBytes = foreignLog(OLDER, ARMED);
 const older = read(olderBytes);
 
@@ -257,13 +268,18 @@ const M5 = contractOf(JSON.parse(M5_TEXT) as ContractDescription, M5_TEXT);
 describe('a log under the M5 contract', () => {
   it('reads and plays through its description, its reserved ARM and DISARM still markers', () => {
     expect(M5.hash).toBe(0x715fe056);
-    const endUs = RUN.at(-1)!.timeUs;
+    const endUs = BEFORE_M8.at(-1)!.timeUs;
     const reserved = (type: number, timeUs: number): Raw => ({ raw: { type: idOf(M5.description, type), payload: new Uint8Array() }, timeUs });
-    const entries = [...RUN.filter((entry) => entry.timeUs < ARM_US), reserved(MESSAGE_TYPE_ARM, ARM_US), ...RUN.filter((entry) => entry.timeUs >= ARM_US), reserved(MESSAGE_TYPE_DISARM, endUs)];
+    const entries = [
+      ...BEFORE_M8.filter((entry) => entry.timeUs < ARM_US),
+      reserved(MESSAGE_TYPE_ARM, ARM_US),
+      ...BEFORE_M8.filter((entry) => entry.timeUs >= ARM_US),
+      reserved(MESSAGE_TYPE_DISARM, endUs),
+    ];
     const { model, report } = read(foreignLog(M5, entries));
     expect(report).toMatchObject({ wrongLength: 0, unknownType: 0, gaps: [], reserved: { MESSAGE_TYPE_ARM: 1, MESSAGE_TYPE_DISARM: 1 } });
-    expect(ticksOf(model)).toStrictEqual(ticksOf(current.model));
-    const markers = [{ timeUs: ARM_US, kind: 'arm' }, ...current.model.markers, { timeUs: endUs, kind: 'disarm' }];
+    expect(ticksOf(model)).toStrictEqual(ticksOf(beforeM8.model));
+    const markers = [{ timeUs: ARM_US, kind: 'arm' }, ...beforeM8.model.markers, { timeUs: endUs, kind: 'disarm' }];
     expect(model.markers).toEqual(markers);
     const { link, telemetry } = playThrough(model.chunks(), { log: model });
     expect(link.report).toEqual(report);
@@ -303,6 +319,33 @@ describe('a bench log under the M6 contract', () => {
     link.listen({ onMessage: (message) => void (types.includes(message.type) && decoded.push(message as Message)) });
     replay.seek(replay.endUs);
     expect(decoded).toEqual(sent);
+  });
+});
+
+// main's description when M8 began, as an M7 HIL log carries it: no wind or motors marker, no
+// contact flag.
+const M7_TEXT = readFileSync(new URL('./m7-contract.json', import.meta.url), 'utf8');
+const M7 = contractOf(JSON.parse(M7_TEXT) as ContractDescription, M7_TEXT);
+
+describe('a HIL log under the M7 contract', () => {
+  it('reads with no fault, its ticks and markers as this contract reads them, its HIL messages as the board sent them', () => {
+    expect(M7.hash).toBe(0xc17ffb09);
+    const hil: Message[] = [
+      { type: MESSAGE_TYPE_HIL_STATUS, payload: sample('HilStatus', 1) },
+      { type: MESSAGE_TYPE_HIL_TICK, payload: sample('HilTick', 2) },
+    ];
+    const entries = [...BEFORE_M8, ...hil.map((message, i) => ({ message, timeUs: (TICKS + i) * DT_US }))];
+    const start = logStart({ contractHash: M7.hash, source: LOG_SOURCE_HIL });
+    const { model, report } = read(foreignLog(M7, entries, { start }));
+    expect(report).toMatchObject({ wrongLength: 0, unknownType: 0, gaps: [], reserved: {} });
+    expect(report.contract).toEqual({ missingFields: [], unknownFields: [], changedFields: [], unreadMessages: {}, unknownValues: {}, unknownBits: {} });
+    expect(ticksOf(model)).toStrictEqual(ticksOf(beforeM8.model));
+    expect(model.markers).toEqual(beforeM8.model.markers);
+    const decoded: Message[] = [];
+    const { replay, link } = player(model.chunks(), { log: model });
+    link.listen({ onMessage: (message) => void (hil.some(({ type }) => type === message.type) && decoded.push(message as Message)) });
+    replay.seek(replay.endUs);
+    expect(decoded).toEqual(hil);
   });
 });
 

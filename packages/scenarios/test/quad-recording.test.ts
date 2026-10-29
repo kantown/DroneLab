@@ -13,7 +13,7 @@ import {
   FLIGHT_MODE_POSITION,
   type FlightCore,
 } from '@dronelab/flight-wasm';
-import { defaultQuadParams } from '@dronelab/physics';
+import { defaultQuadParams, stillAir } from '@dronelab/physics';
 import { hmc5883lMagParams, idealImuParams, mpu6050ImuParams, ms5611BaroParams, neoM8GpsParams } from '@dronelab/sim-sensors';
 import { describe, expect, it } from 'vitest';
 
@@ -26,6 +26,7 @@ import {
   parseQuadRecording,
   QUAD_SAMPLE_FIELDS,
   QUAD_V1_SAMPLE_FIELDS,
+  QUAD_V2_SAMPLE_FIELDS,
   quadHover,
   runQuadScenario,
   type QuadEvent,
@@ -33,7 +34,7 @@ import {
   type QuadSample,
   type QuadScenario,
 } from '../src/index';
-import { navScenario, quadRecordingCore, quadScenario as scenario } from './quad-fixtures';
+import { groundEvents, groundScenario, navScenario, quadRecordingCore, quadScenario as scenario } from './quad-fixtures';
 
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
 const DEG = Math.PI / 180;
@@ -97,7 +98,7 @@ describe('createQuadRecording', () => {
     const sim = fixtureRun();
     expect(createQuadRecording(scenario, sim)).toEqual({
       format: 'dronelab.quad-run',
-      version: 2,
+      version: 3,
       scenario,
       events: [
         { tick: 3, event: kick },
@@ -164,7 +165,7 @@ const NAVIGATION_KEYS = [
 ];
 const at = (prefix: string, keys: readonly string[]) => keys.map((key) => `${prefix}.${key}`);
 const MODE = 'must be 0 (ANGLE), 1 (ALTITUDE), 2 (POSITION) or 3 (MISSION), got';
-const KINDS = '"params", "imu", "setpoint", "kick", "gps", "baro", "mag" or "mission"';
+const KINDS = '"params", "imu", "setpoint", "kick", "gps", "baro", "mag", "mission", "wind" or "motors"';
 // Flight params as version 2 holds them, by path.
 const FLIGHT_KEYS = [
   'angleKp',
@@ -181,9 +182,9 @@ const FLIGHT_KEYS = [
 const PATH_ERRORS: [string, unknown, string][] = [
   ['format', undefined, 'format must be "dronelab.quad-run", got nothing'],
   ['format', 'dronelab.axis-run', 'format must be "dronelab.quad-run", got "dronelab.axis-run"'],
-  ['version', 3, 'version must be 1 or 2, got 3'],
-  ['version', '2', 'version must be 1 or 2, got "2"'],
-  ['version', undefined, 'version must be 1 or 2, got nothing'],
+  ['version', 4, 'version must be 1, 2 or 3, got 4'],
+  ['version', '3', 'version must be 1, 2 or 3, got "3"'],
+  ['version', undefined, 'version must be 1, 2 or 3, got nothing'],
 
   ['scenario', [], 'scenario must be an object, got an array'],
   ['scenario.name', 5, 'scenario.name must be a string, got 5'],
@@ -204,6 +205,11 @@ const PATH_ERRORS: [string, unknown, string][] = [
   ].map((field) => finiteNumber(`scenario.${field}`)),
   finiteNumber('scenario.durationS', null),
   finiteNumber('scenario.vehicle.massKg', undefined),
+  // Optional before version 3.
+  finiteNumber('scenario.vehicle.gearHeightM', undefined),
+  ['scenario.vehicle.motorThrustScale', undefined, 'scenario.vehicle.motorThrustScale must be an object, got nothing'],
+  ['scenario.imu.params.frozen', undefined, 'scenario.imu.params.frozen must be true or false, got nothing'],
+  ['events[3].event.params.frozen', undefined, 'events[3].event.params.frozen must be true or false, got nothing'],
   ['scenario.initial', 0.1, 'scenario.initial must be an object, got 0.1'],
   ['scenario.initial.positionM', undefined, 'scenario.initial.positionM must be an object, got nothing'],
   ['scenario.initial.attitude', [], 'scenario.initial.attitude must be an object, got an array'],
@@ -258,6 +264,7 @@ const PATH_ERRORS: [string, unknown, string][] = [
   ['samples[2]', null, 'samples[2] must be an object, got null'],
   ['samples[2].held', 'yes', 'samples[2].held must be true or false, got "yes"'],
   ['samples[2].held', undefined, 'samples[2].held must be true or false, got nothing'],
+  ['samples[2].contact', undefined, 'samples[2].contact must be true or false, got nothing'],
   ...QUAD_SAMPLE_FIELDS.map(([path]) => path)
     .filter((path) => !['target.mode', 'sensors.fresh', 'output.flags', 'output.missionIndex'].includes(path))
     .map((path) => finiteNumber(`samples[2].${path}`, null)),
@@ -295,7 +302,7 @@ describe('parseQuadRecording', () => {
   it('keeps only the known fields', () => {
     const input = [
       ['note', 'hello'],
-      ['scenario.wind', 3],
+      ['scenario.weather', 3],
       ['scenario.vehicle.batteryV', 12],
       ['events[0].event.gust', 1],
       ['samples[0].output.extra', 2],
@@ -305,7 +312,7 @@ describe('parseQuadRecording', () => {
     const parsed = parseQuadRecording(input);
     expect(parsed).toEqual(recording);
     expect(parsed).not.toHaveProperty('note');
-    expect(parsed.scenario).not.toHaveProperty('wind');
+    expect(parsed.scenario).not.toHaveProperty('weather');
     expect(parsed.scenario.vehicle).not.toHaveProperty('batteryV');
     expect(parsed.events[0]?.event).not.toHaveProperty('gust');
     expect(parsed.samples[0]?.output).not.toHaveProperty('extra');
@@ -481,6 +488,15 @@ describe('compareQuadSamples', () => {
     });
   });
 
+  it('compares the contact and the air from version 3 on', () => {
+    const touching = changed(3, (s) => ({ ...s, contact: true }));
+    const windy = changed(3, (s) => ({ ...s, windMS: { ...s.windMS, y: 1 } }));
+    expect(compareQuadSamples(samples, touching)).toEqual({ matches: false, tick: 3, reason: 'contact differs at tick 3: false recorded, true replayed' });
+    expect(compareQuadSamples(samples, windy)).toEqual({ matches: false, tick: 3, reason: 'windMS.y differs at tick 3: 0 recorded, 1 replayed' });
+    expect(compareQuadSamples(samples, touching, 2)).toEqual({ matches: true });
+    expect(compareQuadSamples(samples, windy, 2)).toEqual({ matches: true });
+  });
+
   it('compares a version 2 run on every field, the navigation and the new flags included', () => {
     const withFlags = changed(5, (s) => ({ ...s, output: { ...s.output, flags: s.output.flags | FLIGHT_FLAG_NO_HEADING } }));
     expect(compareQuadSamples(samples, withFlags, 2)).toEqual({ matches: false, tick: 5, reason: 'output.flags differs at tick 5: 0 recorded, 4 replayed' });
@@ -500,7 +516,7 @@ describe('compareQuadSamples', () => {
 
   it('compares a version 1 run only on what version 1 recorded, its flags as M3 knew them', () => {
     expect(QUAD_V1_SAMPLE_FIELDS.map(([path]) => path)).toEqual(
-      QUAD_SAMPLE_FIELDS.map(([path]) => path).filter(
+      QUAD_V2_SAMPLE_FIELDS.map(([path]) => path).filter(
         (path) => !/^sensors\.|^target\.(mode|climbRateMS|latitudeRad|longitudeRad|altitudeM|headingRad)$|^output\.(positionM|velocityMS|velocitySetpointMS|accelerationSetpointMS2)\.|^output\.(tilt|heading|collective|mission|home)/.test(path),
       ),
     );
@@ -617,7 +633,13 @@ describe('a file the M3 core recorded', () => {
     const { scenario: v1, events, samples } = saved as unknown as { scenario: QuadScenario; events: { tick: number; event: QuadEvent }[]; samples: QuadSample[] };
     expect(recording.version).toBe(1);
     // With M8's vehicle fields from the defaults: four equal motors.
-    expect(recording.scenario).toEqual({ ...v1, target: angleTarget(v1.target), vehicle: { ...defaultQuadParams, ...v1.vehicle }, flight: angleFlightParams(v1.flight) });
+    expect(recording.scenario).toEqual({
+      ...v1,
+      target: angleTarget(v1.target),
+      vehicle: { ...defaultQuadParams, ...v1.vehicle },
+      flight: angleFlightParams(v1.flight),
+      imu: { ...v1.imu, params: { ...v1.imu.params, frozen: false } },
+    });
     expect(Object.keys(recording.scenario)).not.toContain('origin');
     expect(recording.events.map((e) => e.event.kind)).toEqual(['setpoint', 'kick', 'params', 'imu']);
     expect(recording.events[0]).toEqual({ ...events[0], event: { kind: 'setpoint', target: angleTarget((events[0]!.event as { target: QuadSample['target'] }).target) } });
@@ -680,6 +702,22 @@ describe('a file the M3 core recorded', () => {
   it('refuses the navigation events, which version 1 did not have', async () => {
     const withMission = edit(await file(), 'events[1].event', { kind: 'mission', waypoints: [], current: 0 });
     expect(() => parseQuadRecording(withMission)).toThrow(new Error('events[1].event.kind must be "params", "imu", "setpoint" or "kick", got "mission"'));
+  });
+});
+
+describe('a version 3 recording', () => {
+  it('reads back the wind, the ground, the touchdown limit, their events and the contact, and replays to a match', () => {
+    const sim = createQuadSim(groundScenario, quadRecordingCore().core, groundEvents);
+    while (!sim.done) sim.step();
+    const recording = createQuadRecording(groundScenario, sim);
+    expect(recording.events).toEqual(groundEvents);
+    expect(recording.samples.some((s) => s.contact)).toBe(true);
+    // Calm from the tick of the wind event, with no gust left over.
+    expect(recording.samples[3]!.windMS).not.toEqual(stillAir.meanMS);
+    expect(recording.samples.slice(4).map((s) => s.windMS)).toEqual(recording.samples.slice(4).map(() => stillAir.meanMS));
+    const parsed = parseQuadRecording(json(recording));
+    expect(parsed).toEqual(recording);
+    expect(replay(parsed, quadRecordingCore().core)).toEqual({ matches: true });
   });
 });
 

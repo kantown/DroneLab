@@ -132,6 +132,8 @@ describe('evaluateQuadRun', () => {
     imu: { gyroRadS: { x: 0, y: 0, z: 0 }, accelMS2: { x: 0, y: 0, z: -9.8 } },
     sensors: { magUt: { x: 0, y: 0, z: 0 }, pressurePa: 0, gps: { latitudeRad: 0, longitudeRad: 0, velocityMS: { x: 0, y: 0, z: 0 } }, fresh: 0 },
     output: quadOutput,
+    windMS: { x: 0, y: 0, z: 0 },
+    contact: false,
   });
   // t = 0 to 0.02 s; settled from the sixth.
   const passing = () => Array.from({ length: 11 }, (_, k) => sample(k * 0.002));

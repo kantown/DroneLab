@@ -441,7 +441,15 @@ describe('a file the page exported', () => {
     // saved it.
     const exported = JSON.parse(await readFile(new URL('./axis-run-v3.json', import.meta.url), 'utf8'));
     const recording = parseAxisRecording(exported);
-    expect(recording).toEqual(exported);
+    // Saved before M8, without an IMU's frozen, which reads as false.
+    const unfrozen = (params: object) => ({ ...params, frozen: false });
+    expect(recording).toEqual({
+      ...exported,
+      scenario: { ...exported.scenario, imu: { ...exported.scenario.imu, params: unfrozen(exported.scenario.imu.params) } },
+      events: exported.events.map((at: { event: { kind: string; params: object } }) =>
+        at.event.kind === 'imu' ? { ...at, event: { ...at.event, params: unfrozen(at.event.params) } } : at,
+      ),
+    });
     expect(recording.events.map((e) => e.event.kind)).toEqual(['disturb', 'params', 'imu']);
   });
 });

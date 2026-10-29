@@ -1,5 +1,5 @@
 import type { EstimatorParams, FlightCore, FlightParams, NavigationParams, PidOutput, PidParams, PositionParams } from '@dronelab/flight-wasm';
-import { defaultQuadParams, type QuadMotors, type QuadParams } from '@dronelab/physics';
+import { defaultQuadParams, type QuadGround, type QuadMotors, type QuadParams, type WindParams } from '@dronelab/physics';
 import type { BaroParams, GpsParams, MagParams } from '@dronelab/sim-sensors';
 
 import {
@@ -25,6 +25,7 @@ import {
   createQuadSim,
   QUAD_SAMPLE_FIELDS,
   QUAD_V1_SAMPLE_FIELDS,
+  QUAD_V2_SAMPLE_FIELDS,
   type QuadCriteria,
   type QuadEvent,
   type QuadEventAt,
@@ -37,14 +38,15 @@ import {
 } from './quad';
 
 export const QUAD_RECORDING_FORMAT = 'dronelab.quad-run';
-export const QUAD_RECORDING_VERSION = 2;
-export type QuadRecordingVersion = 1 | typeof QUAD_RECORDING_VERSION;
+export const QUAD_RECORDING_VERSION = 3;
+export type QuadRecordingVersion = 1 | 2 | typeof QUAD_RECORDING_VERSION;
 
 // What a run was given (scenario, events) and what it produced (samples), so a replay can be checked.
 export interface QuadRecording {
   format: typeof QUAD_RECORDING_FORMAT;
   // The file's. A version 1 file, from M3, reads as a run of this version without the navigation
-  // sensors, and a replay of it is compared only on what it recorded.
+  // sensors, a version 2 one, from M4 to M7, in still air with no ground, and a replay of either is
+  // compared only on what it recorded.
   version: QuadRecordingVersion;
   scenario: QuadScenario;
   events: QuadEventAt[];
@@ -79,8 +81,8 @@ export function parseQuadRecording(json: unknown): QuadRecording {
     throw new Error(`format must be "${QUAD_RECORDING_FORMAT}", got ${describe(recording.format)}`);
   }
   const { version } = recording;
-  if (version !== 1 && version !== QUAD_RECORDING_VERSION) {
-    throw new Error(`version must be 1 or ${QUAD_RECORDING_VERSION}, got ${describe(version)}`);
+  if (version !== 1 && version !== 2 && version !== QUAD_RECORDING_VERSION) {
+    throw new Error(`version must be 1, 2 or ${QUAD_RECORDING_VERSION}, got ${describe(version)}`);
   }
   const scenario = parseScenario(recording.scenario, 'scenario', version);
   checkScenario(scenario);
@@ -95,18 +97,21 @@ export function parseQuadRecording(json: unknown): QuadRecording {
   };
 }
 
-// A replay of a version 1 recording is compared only on what that version recorded.
+// A replay of an older recording is compared only on what that version recorded.
 export function compareQuadSamples(
   recorded: readonly QuadSample[],
   replayed: readonly QuadSample[],
   version: QuadRecordingVersion = QUAD_RECORDING_VERSION,
 ): QuadReplayCheck {
-  const fields = version === 1 ? QUAD_V1_SAMPLE_FIELDS : QUAD_SAMPLE_FIELDS;
+  const fields = version === 1 ? QUAD_V1_SAMPLE_FIELDS : version === 2 ? QUAD_V2_SAMPLE_FIELDS : QUAD_SAMPLE_FIELDS;
   for (const [tick, a] of recorded.entries()) {
     const b = replayed[tick];
     if (!b) break;
     if (a.held !== b.held) {
       return { matches: false, tick, reason: `held differs at tick ${tick}: ${a.held} recorded, ${b.held} replayed` };
+    }
+    if (version === QUAD_RECORDING_VERSION && a.contact !== b.contact) {
+      return { matches: false, tick, reason: `contact differs at tick ${tick}: ${a.contact} recorded, ${b.contact} replayed` };
     }
     // !== rather than Object.is: JSON writes -0 as 0, and a recording cannot hold NaN.
     const differs = fields.find(([, get]) => get(a) !== get(b));
@@ -212,7 +217,8 @@ const NAVIGATION_CRITERIA_KEYS = [
 ] as const satisfies readonly (keyof QuadCriteria)[];
 const GEODETIC_KEYS = ['latitudeRad', 'longitudeRad', 'altitudeM'] as const;
 const V1_KINDS = ['params', 'imu', 'setpoint', 'kick'] as const;
-const KINDS = [...V1_KINDS, 'gps', 'baro', 'mag', 'mission'] as const satisfies readonly QuadEvent['kind'][];
+const V2_KINDS = [...V1_KINDS, 'gps', 'baro', 'mag', 'mission'] as const;
+const KINDS = [...V2_KINDS, 'wind', 'motors'] as const satisfies readonly QuadEvent['kind'][];
 
 // Ranges are left to the sim's own checks.
 function parseScenario(value: unknown, path: string, version: QuadRecordingVersion): QuadScenario {
@@ -227,9 +233,9 @@ function parseScenario(value: unknown, path: string, version: QuadRecordingVersi
       attitude: numbers(initial.attitude, `${path}.initial.attitude`, WXYZ),
     },
     target: parseTarget(scenario.target, `${path}.target`, version),
-    vehicle: parseVehicle(scenario.vehicle, `${path}.vehicle`),
+    vehicle: parseVehicle(scenario.vehicle, `${path}.vehicle`, version),
     flight: parseFlight(scenario.flight, `${path}.flight`, version),
-    imu: parseImu(scenario.imu, `${path}.imu`),
+    imu: parseImu(scenario.imu, `${path}.imu`, frozenField(version)),
     criteria: parseCriteria(scenario.criteria, `${path}.criteria`, version),
   };
   // Version 1 had none of these.
@@ -239,7 +245,23 @@ function parseScenario(value: unknown, path: string, version: QuadRecordingVersi
   if (scenario.baro !== undefined) parsed.baro = parseSensor(scenario.baro, `${path}.baro`, parseBaroParams);
   if (scenario.mag !== undefined) parsed.mag = parseSensor(scenario.mag, `${path}.mag`, parseMagParams);
   if (scenario.mission !== undefined) parsed.mission = parseWaypoints(scenario.mission, `${path}.mission`);
+  // Nor had version 2 these.
+  if (version === 2) return parsed;
+  if (scenario.wind !== undefined) parsed.wind = parseSensor(scenario.wind, `${path}.wind`, parseWindParams);
+  if (scenario.ground !== undefined) parsed.ground = parseGround(scenario.ground, `${path}.ground`);
   return parsed;
+}
+
+const frozenField = (version: QuadRecordingVersion) => (version === QUAD_RECORDING_VERSION ? 'required' : 'optional');
+
+function parseWindParams(value: unknown, path: string): WindParams {
+  const params = object(value, path);
+  return { meanMS: numbers(params.meanMS, `${path}.meanMS`, XYZ), ...numbers(params, path, ['turbulenceSigmaMS', 'turbulenceTimeS']) };
+}
+
+function parseGround(value: unknown, path: string): QuadGround {
+  const ground = object(value, path);
+  return { ...numbers(ground, path, ['zM', 'friction']), groundEffect: parseBoolean(ground.groundEffect, `${path}.groundEffect`) };
 }
 
 function parseCriteria(value: unknown, path: string, version: QuadRecordingVersion): QuadCriteria {
@@ -249,19 +271,24 @@ function parseCriteria(value: unknown, path: string, version: QuadRecordingVersi
   if (version === 1) return parsed;
   for (const key of NAVIGATION_CRITERIA_KEYS) if (criteria[key] !== undefined) parsed[key] = finite(criteria[key], `${path}.${key}`);
   if (criteria.mission !== undefined) parsed.mission = numbers(criteria.mission, `${path}.mission`, ['maxLegS', 'maxOvershootM']);
+  if (version === QUAD_RECORDING_VERSION && criteria.maxTouchdownSpeedMS !== undefined) {
+    parsed.maxTouchdownSpeedMS = finite(criteria.maxTouchdownSpeedMS, `${path}.maxTouchdownSpeedMS`);
+  }
   return parsed;
 }
 
 // A file from before M8 has none of its vehicle fields: it flew four equal motors, with no ground for
-// the gear to touch, so the defaults stand in for them.
-function parseVehicle(value: unknown, path: string): QuadParams {
+// the gear to touch, so the defaults stand in for them. Version 3 holds them all.
+function parseVehicle(value: unknown, path: string, version: QuadRecordingVersion): QuadParams {
   const vehicle = object(value, path);
-  const m8 = (key: (typeof M8_VEHICLE_KEYS)[number]) => (vehicle[key] === undefined ? defaultQuadParams[key] : finite(vehicle[key], `${path}.${key}`));
+  const optional = version !== QUAD_RECORDING_VERSION;
+  const m8 = (key: (typeof M8_VEHICLE_KEYS)[number]) =>
+    optional && vehicle[key] === undefined ? defaultQuadParams[key] : finite(vehicle[key], `${path}.${key}`);
   return {
     ...numbers(vehicle, path, ['massKg', 'armM', 'maxThrustN', 'motorTimeConstantS', 'yawTorquePerThrustM', 'dragKgS']),
     inertiaKgM2: numbers(vehicle.inertiaKgM2, `${path}.inertiaKgM2`, XYZ),
     motorThrustScale:
-      vehicle.motorThrustScale === undefined
+      optional && vehicle.motorThrustScale === undefined
         ? { ...defaultQuadParams.motorThrustScale }
         : numbers(vehicle.motorThrustScale, `${path}.motorThrustScale`, MOTORS),
     ...(Object.fromEntries(M8_VEHICLE_KEYS.map((key) => [key, m8(key)])) as Record<(typeof M8_VEHICLE_KEYS)[number], number>),
@@ -333,13 +360,13 @@ const oneOf = (kinds: readonly string[]) => `${kinds.slice(0, -1).map((k) => `"$
 
 function parseEvent(value: unknown, path: string, version: QuadRecordingVersion): QuadEvent {
   const event = object(value, path);
-  const kinds: readonly unknown[] = version === 1 ? V1_KINDS : KINDS;
+  const kinds: readonly unknown[] = version === 1 ? V1_KINDS : version === 2 ? V2_KINDS : KINDS;
   if (!kinds.includes(event.kind)) throw new Error(`${path}.kind must be ${oneOf(kinds as string[])}, got ${describe(event.kind)}`);
   switch (event.kind as QuadEvent['kind']) {
     case 'params':
       return { kind: 'params', flight: parseFlight(event.flight, `${path}.flight`, version) };
     case 'imu':
-      return { kind: 'imu', params: parseImuParams(event.params, `${path}.params`) };
+      return { kind: 'imu', params: parseImuParams(event.params, `${path}.params`, frozenField(version)) };
     case 'gps':
       return { kind: 'gps', params: parseGpsParams(event.params, `${path}.params`) };
     case 'baro':
@@ -350,6 +377,10 @@ function parseEvent(value: unknown, path: string, version: QuadRecordingVersion)
       return { kind: 'setpoint', target: parseTarget(event.target, `${path}.target`, version) };
     case 'kick':
       return { kind: 'kick', deltaBodyRateRadS: numbers(event.deltaBodyRateRadS, `${path}.deltaBodyRateRadS`, XYZ) };
+    case 'wind':
+      return { kind: 'wind', params: parseWindParams(event.params, `${path}.params`) };
+    case 'motors':
+      return { kind: 'motors', thrustScale: numbers(event.thrustScale, `${path}.thrustScale`, MOTORS) };
     case 'mission':
       return { kind: 'mission', waypoints: parseWaypoints(event.waypoints, `${path}.waypoints`), current: finite(event.current, `${path}.current`) };
   }
@@ -369,6 +400,9 @@ function parseSample(value: unknown, path: string, version: QuadRecordingVersion
     imu: parseReading(sample.imu, `${path}.imu`),
     sensors: version === 1 ? noSensors() : parseSensors(sample.sensors, `${path}.sensors`),
     output: parseOutput(sample.output, `${path}.output`, version),
+    // Older runs flew in still air with no ground, which is what is filled in.
+    windMS: version === QUAD_RECORDING_VERSION ? numbers(sample.windMS, `${path}.windMS`, XYZ) : { x: 0, y: 0, z: 0 },
+    contact: version === QUAD_RECORDING_VERSION && parseBoolean(sample.contact, `${path}.contact`),
   };
 }
 

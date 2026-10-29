@@ -51,7 +51,8 @@
       "set": "LogFlags",
       "doc": "A real-time HIL run: each HIL_TICK names the input the board used, and no FLIGHT_OUTPUT is logged, so it does not replay open-loop."
     },
-    { "name": "SIM_TRUTH_FLAG_HELD", "bit": 0, "set": "SimTruthFlags", "doc": "The vehicle was held at rest this tick, before its release." }
+    { "name": "SIM_TRUTH_FLAG_HELD", "bit": 0, "set": "SimTruthFlags", "doc": "The vehicle was held at rest this tick, before its release." },
+    { "name": "SIM_TRUTH_FLAG_CONTACT", "bit": 1, "set": "SimTruthFlags", "doc": "A point of the frame touched the ground this tick." }
 ,
     { "name": "DIAG_FLAG_HEARTBEAT_FRESH", "bit": 0, "set": "DiagFlags", "doc": "A HEARTBEAT came within the last 500 ms." },
     {
@@ -197,7 +198,9 @@
         { "name": "MARKER_KIND_IMU", "value": 2, "doc": "The IMU's params changed." },
         { "name": "MARKER_KIND_GPS", "value": 3, "doc": "The GPS's params changed." },
         { "name": "MARKER_KIND_BARO", "value": 4, "doc": "The barometer's params changed." },
-        { "name": "MARKER_KIND_MAG", "value": 5, "doc": "The magnetometer's params changed." }
+        { "name": "MARKER_KIND_MAG", "value": 5, "doc": "The magnetometer's params changed." },
+        { "name": "MARKER_KIND_WIND", "value": 6, "doc": "The wind's params changed." },
+        { "name": "MARKER_KIND_MOTORS", "value": 7, "doc": "The motors' thrust scales changed: a weak, dead or mended motor." }
       ]
     }
 ,

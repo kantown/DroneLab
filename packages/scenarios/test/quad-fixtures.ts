@@ -8,10 +8,10 @@ import {
   type SensorFrame,
   type Waypoint,
 } from '@dronelab/flight-wasm';
-import { fromBinaryAngle, toBinaryAngle } from '@dronelab/physics';
+import { contactPointsM, fromBinaryAngle, rotate, stillAir, toBinaryAngle } from '@dronelab/physics';
 import { hmc5883lMagParams, idealImuParams, ms5611BaroParams, neoM8GpsParams, type ImuReading } from '@dronelab/sim-sensors';
 
-import type { QuadOutput, QuadScenario, QuadTarget } from '../src/index';
+import type { QuadEventAt, QuadOutput, QuadScenario, QuadTarget } from '../src/index';
 
 // Ticks 0..10, released two ticks after the first aligned one, without the navigation sensors. Every
 // vehicle and flight param differs from the defaults and from the others, so a sim that read the
@@ -92,6 +92,25 @@ export const quadScenario: QuadScenario = {
   imu: { seed: 0, params: idealImuParams },
   criteria: { settledFromS: 0.01, maxTiltErrorRad: 1, maxYawRateErrorRadS: 1 },
 };
+
+// The fixture over ground at its lowest point, so it lands once released, in a seeded turbulent wind,
+// with every field M8 added.
+export const groundScenario: QuadScenario = {
+  ...quadScenario,
+  wind: { seed: 9, params: { meanMS: { x: 1, y: -2, z: 0.5 }, turbulenceSigmaMS: 0.8, turbulenceTimeS: 0.3 } },
+  ground: {
+    zM: Math.max(...contactPointsM(quadScenario.vehicle).map((r) => quadScenario.initial.positionM.z + rotate(quadScenario.initial.attitude, r).z)),
+    friction: 0.6,
+    groundEffect: true,
+  },
+  criteria: { ...quadScenario.criteria, maxTouchdownSpeedMS: 1 },
+};
+// Calm at tick 4, a dead motor at 5, a frozen IMU at 6.
+export const groundEvents: QuadEventAt[] = [
+  { tick: 4, event: { kind: 'wind', params: stillAir } },
+  { tick: 5, event: { kind: 'motors', thrustScale: { ...quadScenario.vehicle.motorThrustScale, motorRearLeft: 0 } } },
+  { tick: 6, event: { kind: 'imu', params: { ...idealImuParams, frozen: true } } },
+];
 
 // The fixture with every navigation sensor and a mission, over ticks 0..200: five GPS fixes, 21
 // pressures and 41 fields.

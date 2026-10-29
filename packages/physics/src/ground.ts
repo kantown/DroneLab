@@ -17,6 +17,31 @@ export interface QuadGround {
 // would oscillate unstably (docs/milestones/m8.md, Ground).
 const SLIP_DAMPING_NSM = 50;
 
+// The longest physics step at which every contact mode of the vehicle settles: each mode's rate
+// times the step at most 0.5 (docs/milestones/m8.md, Stability). The rates are of small motions on
+// the four feet, each foot armM / √2 from both body axes.
+export function maxContactStepS(params: QuadParams): number {
+  const { massKg: m, inertiaKgM2: inertia, armM, gearStiffnessNM: k, gearDampingNSM: d, gearHeightM: h } = params;
+  const b = SLIP_DAMPING_NSM;
+  // Σ y² about x, or Σ x² about y, over the feet.
+  const leverM2 = 2 * armM * armM;
+  const tiltKgM2 = Math.min(inertia.x, inertia.y);
+  const rates = [
+    // The bounce, √(4k/m), and its damping.
+    Math.sqrt((4 * k) / m),
+    (4 * d) / m,
+    // The rocking on the feet, and its damping.
+    Math.sqrt((k * leverM2) / tiltKgM2),
+    (d * leverM2) / tiltKgM2,
+    // Slip: the feet's velocity is the body's plus the tilt rate times the gear height, so their
+    // friction slows both.
+    4 * b * (1 / m + (h * h) / tiltKgM2),
+    // Yaw slip, the feet armM from the z axis.
+    (4 * b * armM * armM) / inertia.z,
+  ];
+  return 0.5 / Math.max(...rates);
+}
+
 // Body FRD, in QuadMotors' order: at the arm tips.
 function hubsM(params: QuadParams): Vec3[] {
   const d = params.armM / Math.SQRT2;

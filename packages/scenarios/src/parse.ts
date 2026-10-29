@@ -32,16 +32,22 @@ export function parseSensor<P>(value: unknown, path: string, parseParams: Parse<
   return { seed: finite(sensor.seed, `${path}.seed`), params: parseParams(sensor.params, `${path}.params`) };
 }
 
-export const parseImu = (value: unknown, path: string) => parseSensor(value, path, parseImuParams);
+// `frozen` came with M8. The quad format requires it from version 3; the axis format and older quad
+// files read without it as false.
+export type FrozenField = 'required' | 'optional';
+
+export const parseImu = (value: unknown, path: string, frozen: FrozenField = 'optional') =>
+  parseSensor(value, path, (params, at) => parseImuParams(params, at, frozen));
 
 export const XYZ = ['x', 'y', 'z'] as const;
 
-export function parseImuParams(value: unknown, path: string): ImuParams {
+export function parseImuParams(value: unknown, path: string, frozen: FrozenField = 'optional'): ImuParams {
   const params = object(value, path);
   return {
     ...numbers(params, path, ['gyroSigmaRadS', 'accelSigmaMS2']),
     gyroBiasRadS: numbers(params.gyroBiasRadS, `${path}.gyroBiasRadS`, XYZ),
     accelBiasMS2: numbers(params.accelBiasMS2, `${path}.accelBiasMS2`, XYZ),
+    frozen: frozen === 'optional' && params.frozen === undefined ? false : parseBoolean(params.frozen, `${path}.frozen`),
   };
 }
 

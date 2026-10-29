@@ -5,6 +5,7 @@ import {
   MESSAGE_TYPE_FLIGHT_OUTPUT,
   MESSAGE_TYPE_SENSOR_FRAME,
   MESSAGE_TYPE_SIM_TRUTH,
+  SIM_TRUTH_FLAG_CONTACT,
   SIM_TRUTH_FLAG_HELD,
   type ControlTarget,
   type FlightOutput,
@@ -50,7 +51,7 @@ function simTruth(sample: QuadSample, tick: number): SimTruth {
     thrustFrontRightN: thrustN.motorFrontRight,
     thrustRearRightN: thrustN.motorRearRight,
     thrustRearLeftN: thrustN.motorRearLeft,
-    flags: sample.held ? SIM_TRUTH_FLAG_HELD : 0,
+    flags: (sample.held ? SIM_TRUTH_FLAG_HELD : 0) | (sample.contact ? SIM_TRUTH_FLAG_CONTACT : 0),
   };
 }
 

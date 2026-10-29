@@ -41,6 +41,9 @@
 /* The vehicle was held at rest this tick, before its release. */
 #define SIM_TRUTH_FLAG_HELD (1u << 0)
 
+/* A point of the frame touched the ground this tick. */
+#define SIM_TRUTH_FLAG_CONTACT (1u << 1)
+
 /* A HEARTBEAT came within the last 500 ms. */
 #define DIAG_FLAG_HEARTBEAT_FRESH (1u << 0)
 
@@ -186,6 +189,10 @@ typedef uint32_t MarkerKind;
 #define MARKER_KIND_BARO 4u
 /* The magnetometer's params changed. */
 #define MARKER_KIND_MAG 5u
+/* The wind's params changed. */
+#define MARKER_KIND_WIND 6u
+/* The motors' thrust scales changed: a weak, dead or mended motor. */
+#define MARKER_KIND_MOTORS 7u
 
 /* What ARM arms. 0 is never a mode. */
 typedef uint32_t ArmMode;
@@ -774,7 +781,7 @@ typedef struct {
 _Static_assert(sizeof(HilTick) == 40u, "HilTick is not the contract's 40 bytes");
 
 /* FNV-1a 32 of the contract description, the bytes of firmware/flight-core/include/flight_core/contract_schema.h. */
-#define CONTRACT_HASH 0xc17ffb09u
+#define CONTRACT_HASH 0x3e1b6016u
 
 /* The message table, in schema order: X(type, payload size, item size, most items, reserved), the
    item size 1 for bytes. */

@@ -5,7 +5,9 @@ import {
   MARKER_KIND_IMU,
   MARKER_KIND_KICK,
   MARKER_KIND_MAG,
+  MARKER_KIND_MOTORS,
   MARKER_KIND_RELEASE,
+  MARKER_KIND_WIND,
   MESSAGE_TYPE_SIM_TRUTH,
   type Waypoint,
 } from '@dronelab/flight-wasm';
@@ -46,6 +48,8 @@ const MARKERS: Record<NonNullable<LogMarker['kind']>, Omit<TimelineMarker, 'time
   [MARKER_KIND_GPS]: { kind: 'sensor', label: 'GPS change' },
   [MARKER_KIND_BARO]: { kind: 'sensor', label: 'Barometer change' },
   [MARKER_KIND_MAG]: { kind: 'sensor', label: 'Magnetometer change' },
+  [MARKER_KIND_WIND]: { kind: 'sensor', label: 'Wind change' },
+  [MARKER_KIND_MOTORS]: { kind: 'sensor', label: 'Motors change' },
   arm: { kind: 'arm', label: 'ARM' },
   disarm: { kind: 'disarm', label: 'DISARM' },
 };
