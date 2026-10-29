@@ -168,15 +168,14 @@ function checkScenario(scenario: QuadScenario) {
   if (lastTick > MAX_TICKS) {
     throw new Error(`scenario.durationS / scenario.controlDtS must be at most ${MAX_TICKS}, got ${lastTick}`);
   }
-  // The sim draws every tick when it is made, so the jitter's work is bounded before.
-  const jitter = scenario.controlJitter;
-  if (jitter) {
-    const [, most] = jitterSteps(jitter, scenario.physicsDtS, 'scenario.controlJitter');
-    if (most > MAX_PHYSICS_STEPS_PER_TICK) {
-      throw new Error(`scenario.controlJitter.maxS / scenario.physicsDtS must be at most ${MAX_PHYSICS_STEPS_PER_TICK}, got ${most}`);
+  // The sim draws every tick when it is made, so the jitter's ticks are bounded before, at the
+  // shortest a tick can take. Its physics steps are the run's, already bounded above.
+  if (scenario.controlJitter) {
+    const [fewest] = jitterSteps(scenario.controlJitter, scenario.physicsDtS, 'scenario.controlJitter');
+    const ticks = Math.floor((lastTick * physicsSteps) / fewest);
+    if (ticks > MAX_TICKS) {
+      throw new Error(`scenario.durationS over the shortest jittered tick (${fewest} physics steps) must be at most ${MAX_TICKS} ticks, got ${ticks}`);
     }
-    const ticks = Math.floor(scenario.durationS / jitter.minS);
-    if (ticks > MAX_TICKS) throw new Error(`scenario.durationS / scenario.controlJitter.minS must be at most ${MAX_TICKS}, got ${ticks}`);
   }
 }
 

@@ -355,18 +355,6 @@ describe('parseQuadRecording', () => {
     ['one tick past the cap', 'scenario.durationS', 300.002, 'scenario.durationS / scenario.controlDtS must be at most 150000, got 150001'],
     ['a billion physics steps per tick', 'scenario.physicsDtS', 2e-12, 'scenario.controlDtS / scenario.physicsDtS must be at most 100, got 1000000000'],
     ['one physics step per tick past the cap', 'scenario.physicsDtS', 0.002 / 101, 'scenario.controlDtS / scenario.physicsDtS must be at most 100, got 101'],
-    [
-      'a jitter of one physics step a tick',
-      'scenario.controlJitter',
-      { seed: 0, minS: 1e-7, maxS: 0.0005 },
-      'scenario.durationS / scenario.controlJitter.minS must be at most 150000, got 200000',
-    ],
-    [
-      'a jitter tick past the physics steps cap',
-      'scenario.controlJitter',
-      { seed: 0, minS: 0.002, maxS: 0.0505 },
-      'scenario.controlJitter.maxS / scenario.physicsDtS must be at most 100, got 101',
-    ],
   ])('rejects a scenario asking for %s, so a small file cannot freeze the app', (_, path, value, message) => {
     expect(() => parseQuadRecording(tampered(path, value))).toThrow(new Error(message));
   });
@@ -378,6 +366,16 @@ describe('parseQuadRecording', () => {
     const read = parseQuadRecording(json(createQuadRecording(jittered, sim)));
     expect(read.scenario.controlJitter).toEqual(jittered.controlJitter);
     expect(replay(read, quadRecordingCore().core)).toEqual({ matches: true });
+  });
+
+  it('refuses a jitter whose shortest ticks run past the cap, and takes one below a physics step that stays within it', () => {
+    // 300 s is the cap at 2 ms; ticks of three 0.5 ms steps make 200000 of them.
+    const long = edit(json(recording), 'scenario.durationS', 300);
+    expect(() => parseQuadRecording(edit(long, 'scenario.controlJitter', { seed: 0, minS: 0.0015, maxS: 0.0015 }))).toThrow(
+      new Error('scenario.durationS over the shortest jittered tick (3 physics steps) must be at most 150000 ticks, got 200000'),
+    );
+    // Rounded up to one 0.5 ms step: 2000 ticks in 1 s, not 1e6.
+    expect(() => parseQuadRecording(edit(edit(json(recording), 'scenario.durationS', 1), 'scenario.controlJitter', { seed: 0, minS: 1e-6, maxS: 0.0005 }))).not.toThrow();
   });
 
   it('accepts a scenario at the caps', () => {
