@@ -241,6 +241,17 @@ it("shows the scenario's IMU again after a reset", async () => {
   expect([gyro.value, bias.value, gyro.getAttribute('aria-invalid')]).toEqual(['0.5', '1', 'false']);
 });
 
+it('freezes the IMU from the next tick with the rest of it kept, and a reset starts unfrozen', async () => {
+  const { bias } = await renderRunning();
+  type(bias, '4');
+  press(bias, 'Enter');
+  const tuned = { ...noisy, gyroBiasRadS: { ...noisy.gyroBiasRadS, x: 4 * RAD } };
+
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Freeze' }));
+  expect(live().events.at(-1)).toEqual({ tick: 5, event: { kind: 'imu', params: { ...tuned, frozen: true } } });
+  expect(keepTunedImu(live(), noisy)).toEqual([{ tick: 0, event: { kind: 'imu', params: tuned } }]);
+});
+
 describe('keepTunedImu', () => {
   it('hands a reset nothing while the run kept the scenario IMU', async () => {
     await renderRunning();

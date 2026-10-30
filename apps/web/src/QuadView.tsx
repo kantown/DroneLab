@@ -5,6 +5,7 @@ import { PerspectiveCamera, WebGLRenderer, type Camera, type Scene } from 'three
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 import { formatSigned } from './chart';
+import { airText, lastTouchdown } from './environment';
 import { headingDeg } from './heading';
 import { posed, poseAt, sceneNavigation, shownSample, type MapRun } from './map';
 import { createQuadScene, type Pose, type Preset, type QuadScene, type SceneColors, type SceneNavigation } from './scene';
@@ -71,17 +72,19 @@ export interface QuadViewProps {
   controlDtS: number;
   vehicle: QuadParams;
   initial: QuadInitial;
+  // World NED: where the scenario's ground lies, if it has one.
+  groundZM?: number;
   // For a run with a place: the waypoints, the route and the target are drawn as the map draws them.
   navigation?: Omit<MapRun, 'samples' | 'initial'>;
   createRenderer?: CreateRenderer;
 }
 
-export function QuadView({ samples, hoverS, controlDtS, vehicle, initial, navigation, createRenderer = webGlRenderer }: QuadViewProps) {
+export function QuadView({ samples, hoverS, controlDtS, vehicle, initial, groundZM, navigation, createRenderer = webGlRenderer }: QuadViewProps) {
   const container = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [stage, setStage] = useState<Stage | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const startAltitudeM = -initial.positionM.z;
+  const gridAltitudeM = groundZM === undefined ? -initial.positionM.z : -groundZM;
   const { armM } = vehicle;
 
   const at = useMemo(() => shownSample(samples, hoverS), [samples, hoverS]);
@@ -100,7 +103,7 @@ export function QuadView({ samples, hoverS, controlDtS, vehicle, initial, naviga
     }
     setError(null);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    const view = createQuadScene(armM, startAltitudeM, sceneColors(el));
+    const view = createQuadScene(armM, gridAltitudeM, sceneColors(el));
     const camera = new PerspectiveCamera(FOV_DEG, 16 / 9, 0.1, 100);
     const controls = new OrbitControls(camera, canvas.current);
     let measured = false;
@@ -173,7 +176,7 @@ export function QuadView({ samples, hoverS, controlDtS, vehicle, initial, naviga
       renderer.dispose();
       setStage(null);
     };
-  }, [createRenderer, armM, startAltitudeM]);
+  }, [createRenderer, armM, gridAltitudeM]);
 
   const flown = useMemo(() => navigation && sceneNavigation({ ...navigation, samples, initial }, at), [navigation, samples, initial, at]);
 
@@ -204,11 +207,17 @@ export function QuadView({ samples, hoverS, controlDtS, vehicle, initial, naviga
     shown && !posed(shown)
       ? 'no data'
       : `north ${formatSigned(pose.positionM.x, 2)} m, east ${formatSigned(pose.positionM.y, 2)} m, altitude ${formatSigned(altitudeM, 2)} m, heading ${headingDeg(pose)}°`;
+  const touchdown = useMemo(() => lastTouchdown(samples, at.index), [samples, at.index]);
+  const surroundings = shown && [
+    airText(shown.windMS),
+    groundZM !== undefined || shown.contact ? (shown.contact ? 'on the ground' : 'in the air') : null,
+    touchdown && `last touchdown ${touchdown.speedMS.toFixed(2)} m/s at ${touchdown.tS.toFixed(2)} s`,
+  ].filter((part) => part).join(', ');
 
   return (
     <div className="quad-view">
       <p className="pid-caption">
-        The quad at the latest sample, or at the time a chart is hovered, over a grid at its start altitude
+        The quad at the latest sample, or at the time a chart is hovered, over a grid {groundZM === undefined ? 'at its start altitude' : 'on the ground'}
       </p>
       <ul className="legend pid-legend">
         <li>
@@ -248,6 +257,7 @@ export function QuadView({ samples, hoverS, controlDtS, vehicle, initial, naviga
         {/* Not a live region: during a run it would announce every frame. */}
         <p className="view-readout">
           {readout} · {where}
+          {surroundings && ` · ${surroundings}`}
         </p>
         <div className="presets" role="group" aria-label="Camera">
           {PRESETS.map(({ preset, label }) => (

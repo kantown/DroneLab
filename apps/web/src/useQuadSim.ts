@@ -1,4 +1,5 @@
 import type { FlightCore, FlightParams } from '@dronelab/flight-wasm';
+import type { QuadParams, WindParams } from '@dronelab/physics';
 import type { BaroParams, GpsParams, ImuParams, MagParams } from '@dronelab/sim-sensors';
 import {
   createQuadSim,
@@ -24,6 +25,9 @@ interface Snapshot {
   gpsParams: GpsParams | undefined;
   baroParams: BaroParams | undefined;
   magParams: MagParams | undefined;
+  // As the run flies it: the motor scales the last motors event set, and the air the last wind event.
+  vehicle: QuadParams;
+  windParams: WindParams;
   target: QuadTarget;
   // The waypoints last loaded.
   mission: readonly QuadWaypoint[];
@@ -131,6 +135,8 @@ export function useQuadSim(scenario: QuadScenario, core: SimCore | null, schedul
         gpsParams: r.sim.gpsParams,
         baroParams: r.sim.baroParams,
         magParams: r.sim.magParams,
+        vehicle: r.sim.vehicle,
+        windParams: r.sim.windParams,
         target: r.sim.target,
         mission: r.sim.mission,
         held: r.sim.held,

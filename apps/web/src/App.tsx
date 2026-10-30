@@ -33,6 +33,7 @@ import { KickControl } from './KickControl';
 import { logRunOf, type LogRun } from './logRun';
 import { LogRunView } from './LogRunView';
 import { keepMission } from './map';
+import { keepTunedMotors, MotorsPanel } from './MotorsPanel';
 import { nextTask, replayJob, rerunJob, verdictText, wholeParams, type Rerun, type Schedule } from './openLoop';
 import { QuadCharts, type ChartCompare } from './QuadCharts';
 import { isAxisRecording } from './recordingFile';
@@ -50,6 +51,7 @@ import { useQuadSim, type BoardCore, type SimCore } from './useQuadSim';
 import { useReplay } from './useReplay';
 import { useTimeline } from './useTimeline';
 import { ViewBoundary } from './ViewBoundary';
+import { keepTunedWind, WindPanel } from './WindPanel';
 import './dashboard.css';
 import './run-tools.css';
 
@@ -281,6 +283,8 @@ export function App({
         ...keepTunedGains(retunedRun ? { ...from, params: retunedRun } : from, scenario.flight),
         ...keepTunedImu(from, scenario.imu.params),
         ...keepTunedSensors(from, scenario, schedule),
+        ...keepTunedWind(from, scenario, schedule),
+        ...keepTunedMotors(from, scenario, schedule),
         ...keepMission(from, scenario.mission ?? []),
         ...schedule,
       ],
@@ -568,6 +572,7 @@ export function App({
                                 controlDtS={scenario.controlDtS}
                                 vehicle={scenario.vehicle}
                                 initial={scenario.initial}
+                                groundZM={scenario.ground?.zM}
                                 navigation={navigation}
                               />
                             </Suspense>
@@ -593,6 +598,14 @@ export function App({
                       <SensorPanel live={live} scenario={scenario} replaying={replaying} />
                     </details>
                   )}
+                  <details className="more-controls">
+                    <summary>Wind</summary>
+                    <WindPanel live={live} scenario={scenario} replaying={replaying} />
+                  </details>
+                  <details className="more-controls">
+                    <summary>Motors</summary>
+                    <MotorsPanel live={live} scenario={scenario} replaying={replaying} />
+                  </details>
                 </aside>
               </div>
               <section className="card charts">
