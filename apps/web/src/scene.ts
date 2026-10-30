@@ -83,7 +83,7 @@ export interface QuadScene {
   waypoints: Group;
   route: Line;
   target: Mesh;
-  // The model to the pose, and the grid under it.
+  // The model to the pose, and the grid under it, at the ground's altitude or the start's.
   show(pose: Pose): void;
   setTrack(positions: readonly Vec3[]): void;
   setNavigation(navigation: SceneNavigation): void;
@@ -107,7 +107,7 @@ function gridGeometry() {
   return new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array(points), 3));
 }
 
-export function createQuadScene(armM: number, startAltitudeM: number, colors: SceneColors): QuadScene {
+export function createQuadScene(armM: number, gridAltitudeM: number, colors: SceneColors): QuadScene {
   const scene = new Scene();
   const materials = {
     clockwise: new MeshLambertMaterial(),
@@ -153,7 +153,7 @@ export function createQuadScene(armM: number, startAltitudeM: number, colors: Sc
 
   const grid = new LineSegments(gridGeometry(), materials.grid);
   grid.name = 'grid';
-  grid.position.y = startAltitudeM;
+  grid.position.y = gridAltitudeM;
 
   // As drawn close to; from afar, clip scales it up to MARKER_MIN_VIEW.
   const waypointRadiusM = armM * 0.6;

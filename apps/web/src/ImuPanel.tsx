@@ -49,9 +49,11 @@ const GROUPS = [
 ];
 
 // Reset keeps the IMU set in the run, like the gains. The seed stays the scenario's, so the same
-// settings give the same noise again.
+// settings give the same noise again. It starts unfrozen: frozen from tick 0 the IMU reads zero, so
+// the core would never align and the run never fly.
 export function keepTunedImu(live: LiveQuadSim, defaults: ImuParams): QuadEventAt[] {
-  return sameValues(live.imuParams, defaults) ? [] : [{ tick: 0, event: { kind: 'imu', params: live.imuParams } }];
+  const params = { ...live.imuParams, frozen: false };
+  return sameValues(params, defaults) ? [] : [{ tick: 0, event: { kind: 'imu', params } }];
 }
 
 // replaying: Reset then plays the recording again rather than keeping the IMU.
@@ -75,6 +77,10 @@ export function ImuPanel({ live, defaults, replaying = false }: { live: LiveQuad
           {GROUPS.map(({ legend, fields }) => (
             <FieldGroup key={legend} legend={legend} fields={fields} value={imuParams} disabled={done} onApply={apply} />
           ))}
+          <label className="outage">
+            <input type="checkbox" checked={imuParams.frozen} disabled={done} onChange={(e) => apply({ ...imuParams, frozen: e.target.checked })} />
+            Freeze
+          </label>
         </div>
         <div className="presets">
           <button type="button" className="restore-gains" disabled={done || sameValues(imuParams, defaults)} onClick={() => apply(defaults)}>
@@ -87,7 +93,7 @@ export function ImuPanel({ live, defaults, replaying = false }: { live: LiveQuad
         <p className="tuning-hint">
           {done
             ? `The run has ended; ${replaying ? 'Reset replays the recorded IMU too.' : 'Reset starts over with this IMU.'}`
-            : 'Enter or leaving a field sets the IMU from the next controller tick, whose estimate reads the gyro and the accelerometer. The noise seed stays the scenario’s.'}
+            : 'Enter or leaving a field sets the IMU from the next controller tick, whose estimate reads the gyro and the accelerometer. Freeze repeats its last reading, as a hung sensor would. The noise seed stays the scenario’s.'}
         </p>
       </div>
     </div>
