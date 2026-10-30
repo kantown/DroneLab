@@ -1,5 +1,5 @@
 import { FLIGHT_MODE_ALTITUDE, FLIGHT_MODE_MISSION, FLIGHT_MODE_POSITION, type FlightParams } from '@dronelab/flight-wasm';
-import { defaultQuadParams, geodeticFromNed, hoverCommand, type Geodetic } from '@dronelab/physics';
+import { defaultQuadParams, geodeticFromNed, hoverCommand, stillAir, type Geodetic, type QuadGround } from '@dronelab/physics';
 import { dipoleField, hmc5883lMagParams, idealImuParams, mpu6050ImuParams, ms5611BaroParams, neoM8GpsParams } from '@dronelab/sim-sensors';
 
 import { angleFlightParams, angleTarget, type AngleFlightParams, type QuadEvent, type QuadEventAt, type QuadScenario, type QuadTarget, type QuadWaypoint } from './quad';
@@ -297,4 +297,115 @@ export const quadFastLeg: QuadScenario = navigation({
     maxYawRateErrorRadS: 1 * DEG,
     maxEstimateErrorRad: 0.75 * DEG,
   }),
+});
+
+// Dry grass, zM below the origin, world NED.
+const grass = (zM: number): QuadGround => Object.freeze({ zM, friction: 0.6, groundEffect: true });
+// A metre below where the hand lets go.
+const OVER_THE_GROUND = grass(1);
+
+// The position hold in a steady 5 m/s from the west, turbulent at 1 m/s over 2 s. The navigation
+// leans into it on its integrators. Worst measured from 15 s: tilted 9.2 to 10.3 deg on average and up
+// to 18.0 deg in the turbulence, 5.50 m off, 0.35 m in altitude, a yaw rate of 0.47 deg/s.
+export const quadWind: QuadScenario = navigation({
+  name: 'wind',
+  durationS: 45,
+  target: holdTarget,
+  wind: Object.freeze({ seed: 4, params: deepFrozen({ meanMS: { x: 0, y: 5, z: 0 }, turbulenceSigmaMS: 1, turbulenceTimeS: 2 }) }),
+  criteria: Object.freeze({ ...quadPositionHold.criteria, maxTiltErrorRad: 20 * DEG, maxYawRateErrorRadS: 0.75 * DEG, maxAltitudeErrorM: 0.5 }),
+});
+
+// The position hold, still but for 10 m/s from the north from 20 s to 22 s. It is pushed 1.5 to 2.6 m
+// south and flies back; the tilt peaks as the gust stops, the integrators still leaning into it.
+// Worst measured from 15 s: a tilt of 22.4 deg, 5.84 m off, 0.08 m in altitude, a yaw rate of 0.45
+// deg/s.
+export const quadGust: QuadScenario = navigation({
+  name: 'gust',
+  durationS: 45,
+  target: holdTarget,
+  criteria: Object.freeze({ ...quadPositionHold.criteria, maxTiltErrorRad: 25 * DEG, maxYawRateErrorRadS: 0.75 * DEG }),
+});
+
+export const quadGustSchedule: readonly QuadEventAt[] = Object.freeze([
+  at(20, { kind: 'wind', params: { ...stillAir, meanMS: { x: -10, y: 0, z: 0 } } }),
+  at(22, { kind: 'wind', params: stillAir }),
+]);
+
+const altitudeHold: QuadTarget = Object.freeze({ ...quadHover.target, mode: FLIGHT_MODE_ALTITUDE });
+
+// Held with its feet on the ground at the origin, in ALTITUDE. Let go at hover thrust, the ground
+// effect lifts it 8.6 to 10.3 cm before the altitude hold takes it back. It climbs at the 2 m/s limit
+// from 2 s to 4.5 s, holds, and descends at the 1 m/s limit from 10 s until it is down. Worst measured:
+// a climb of 1.79 m/s to 4.95 to 5.02 m, touching down at 16.29 to 16.35 s at up to 0.96 m/s, a tilt
+// of 0.11 deg and a yaw rate of 0.04 deg/s.
+export const quadTakeoffAndLanding: QuadScenario = navigation({
+  name: 'takeoff and landing',
+  durationS: 20,
+  target: altitudeHold,
+  ground: grass(defaultQuadParams.gearHeightM),
+  criteria: Object.freeze({
+    settledFromS: 2,
+    maxTiltErrorRad: 0.5 * DEG,
+    maxYawRateErrorRadS: 0.5 * DEG,
+    maxClimbMS: navigationFlight.navigation.maxClimbMS,
+    maxAltitudeOvershootM: 0.15,
+    maxTouchdownSpeedMS: 1.2,
+  }),
+});
+
+export const quadTakeoffAndLandingSchedule: readonly QuadEventAt[] = Object.freeze([
+  at(2, { kind: 'setpoint', target: { ...altitudeHold, climbRateMS: navigationFlight.navigation.maxClimbMS } }),
+  at(4.5, { kind: 'setpoint', target: altitudeHold }),
+  at(10, { kind: 'setpoint', target: { ...altitudeHold, climbRateMS: -navigationFlight.navigation.maxDescentMS } }),
+]);
+
+// The position hold over the ground with the rear-right motor, the third (spec §7), at 70 % of its
+// thrust from 20 s. It yaws at up to 7.53 deg/s and tilts up to 6.52 deg while the loops take up the
+// loss, its yaw rate back under 0.5 deg/s by 20.92 s; the altitude dips by up to 0.33 m. From 25 s
+// it holds as the hold does, within 2.85 deg of level, 0.13 deg/s of yaw, 0.18 m of altitude and
+// 5.41 m of the target, the weak motor commanded at 0.70 against 0.49 for the others.
+export const quadMotorFailure: QuadScenario = navigation({
+  name: 'motor failure',
+  durationS: 45,
+  target: holdTarget,
+  ground: OVER_THE_GROUND,
+  criteria: Object.freeze({
+    ...quadPositionHold.criteria,
+    maxTiltErrorRad: 8 * DEG,
+    maxYawRateErrorRadS: 10 * DEG,
+    maxAltitudeErrorM: 0.4,
+    maxTouchdownSpeedMS: 1,
+  }),
+});
+
+export const quadMotorFailureSchedule: readonly QuadEventAt[] = Object.freeze([
+  at(20, { kind: 'motors', thrustScale: { ...defaultQuadParams.motorThrustScale, motorRearRight: 0.7 } }),
+]);
+
+// The position hold with the IMU frozen for 50 ms at 20 s (spec §7): 25 ticks of the same reading.
+// It passes the hold's checks, with the hold's worst from 15 s: 2.88 deg, 0.13 deg/s, 5.42 m and
+// 0.07 m. Against the same run without the freeze, the body rates differ by up to 0.97 deg/s, the tilt
+// by 0.08 deg and the position by 0.013 m.
+export const quadImuFreeze: QuadScenario = navigation({
+  name: 'IMU freeze',
+  durationS: 45,
+  target: holdTarget,
+  criteria: quadPositionHold.criteria,
+});
+
+export const quadImuFreezeSchedule: readonly QuadEventAt[] = Object.freeze([
+  at(20, { kind: 'imu', params: { ...mpu6050ImuParams, frozen: true } }),
+  at(20.05, { kind: 'imu', params: mpu6050ImuParams }),
+]);
+
+// The hover a metre over the ground with a gyro reading 20 deg/s of roll that is not there (spec §7),
+// from the start. The alignment seeds the bias estimate clamped at biasLimitRadS, 10 deg/s, and the
+// estimate then rolls away at the other 10 deg/s faster than the accelerometer pulls it back. The
+// quad rolls and sinks, touches down at 3.57 s at 0.99 m/s, tips over on the ground, and is at rest on
+// its back by 9.6 s, 178.5 deg from level. It does not pass.
+export const quadGyroBias: QuadScenario = Object.freeze({
+  ...quadHover,
+  name: 'gyro bias',
+  imu: Object.freeze({ seed: 0, params: deepFrozen({ ...idealImuParams, gyroBiasRadS: { x: 20 * DEG, y: 0, z: 0 } }) }),
+  ground: OVER_THE_GROUND,
 });

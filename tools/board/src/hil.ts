@@ -25,14 +25,24 @@ import {
   quadFastLeg,
   quadGpsOutage,
   quadGpsOutageSchedule,
+  quadGust,
+  quadGustSchedule,
+  quadGyroBias,
   quadHover,
+  quadImuFreeze,
+  quadImuFreezeSchedule,
   quadLongGpsOutage,
   quadLongGpsOutageSchedule,
+  quadMotorFailure,
+  quadMotorFailureSchedule,
   quadPositionHold,
   quadRollRecovery,
   quadRunToLog,
   quadSquareMission,
+  quadTakeoffAndLanding,
+  quadTakeoffAndLandingSchedule,
   quadUncalibratedCompass,
+  quadWind,
   type QuadEventAt,
   type QuadSample,
   type QuadScenario,
@@ -95,10 +105,26 @@ export const HIL_SCENARIOS: readonly HilScenario[] = [
   { scenario: quadFastLeg, schedule: NO_EVENTS, bounded: false },
   { scenario: quadLongGpsOutage, schedule: quadLongGpsOutageSchedule, bounded: false },
   { scenario: quadUncalibratedCompass, schedule: NO_EVENTS, bounded: false },
+  // Crashes, turbulence and a weak motor make the two builds' small differences grow.
+  { scenario: quadWind, schedule: NO_EVENTS, bounded: false },
+  { scenario: quadGust, schedule: quadGustSchedule, bounded: false },
+  { scenario: quadTakeoffAndLanding, schedule: quadTakeoffAndLandingSchedule, bounded: false },
+  { scenario: quadMotorFailure, schedule: quadMotorFailureSchedule, bounded: false },
+  { scenario: quadImuFreeze, schedule: quadImuFreezeSchedule, bounded: false },
+  { scenario: quadGyroBias, schedule: NO_EVENTS, bounded: false },
 ];
 
-// The bench suite: 175 s of flight. The longer ones run by name.
-export const HIL_SUITE: readonly string[] = ['hover', 'roll recovery', 'altitude step', 'position hold', 'square mission', 'GPS outage'];
+// The bench suite: 240 s of flight, the ground and the wind among it. The longer ones run by name.
+export const HIL_SUITE: readonly string[] = [
+  'hover',
+  'roll recovery',
+  'altitude step',
+  'position hold',
+  'square mission',
+  'GPS outage',
+  'takeoff and landing',
+  'gust',
+];
 
 // What real-time runs: their verdicts read the truth, the motors and the flags, which HIL_TICK carries.
 export const HIL_REAL_TIME: readonly string[] = ['hover', 'roll recovery', 'altitude step'];
