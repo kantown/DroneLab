@@ -38,6 +38,12 @@ const BUILT_IN = [
   'Long GPS outage',
   'Uncalibrated compass',
   'Fast leg',
+  'Wind',
+  'Gust',
+  'Takeoff and landing',
+  'Motor failure',
+  'IMU freeze',
+  'Gyro bias',
 ];
 
 // The built-in mission, cut short so a test runs it a few times.

@@ -2,13 +2,13 @@ import { stillAir, type WindParams } from '@dronelab/physics';
 import type { QuadEventAt, QuadScenario } from '@dronelab/scenarios';
 import { useMemo, useState } from 'react';
 
-import { windForm, windParams, type WindForm } from './environment';
+import { editWind, windForm, type WindForm } from './environment';
 import { FieldGroup, type Field } from './FieldGroup';
 import { parseInRange, parseNonNegative, parsePositive, parseSigned, sameValues } from './fields';
 import type { LiveQuadSim } from './useQuadSim';
 import './pid.css';
 
-const FIELDS: Field<WindForm>[] = [
+const MEAN: Field<WindForm>[] = [
   {
     key: 'speed',
     label: 'Speed',
@@ -28,9 +28,12 @@ const FIELDS: Field<WindForm>[] = [
     error: 'Enter 0 to 360',
   },
   { key: 'up', label: 'Rising', unit: 'm/s', get: (f) => f.upMS, set: (f, v) => ({ ...f, upMS: v }), parse: parseSigned, error: 'Enter a number' },
+];
+
+const TURBULENCE: Field<WindForm>[] = [
   {
     key: 'sigma',
-    label: 'Turbulence σ',
+    label: 'σ',
     unit: 'm/s',
     get: (f) => f.turbulenceSigmaMS,
     set: (f, v) => ({ ...f, turbulenceSigmaMS: v }),
@@ -39,13 +42,18 @@ const FIELDS: Field<WindForm>[] = [
   },
   {
     key: 'time',
-    label: 'Turbulence time',
+    label: 'Time',
     unit: 's',
     get: (f) => f.turbulenceTimeS,
     set: (f, v) => ({ ...f, turbulenceTimeS: v }),
     parse: parsePositive,
     error: 'Enter a number > 0',
   },
+];
+
+const GROUPS = [
+  { legend: 'Mean wind', fields: MEAN },
+  { legend: 'Turbulence', fields: TURBULENCE },
 ];
 
 type Air = Pick<QuadScenario, 'wind'>;
@@ -78,16 +86,19 @@ export function WindPanel({ live, scenario, replaying = false }: { live: LiveQua
     <div className="tuning">
       <div className="gain-sets">
         <div className="gain-groups">
-          <FieldGroup
-            legend="Wind"
-            fields={FIELDS}
-            value={form}
-            disabled={done}
-            onApply={(next) => {
-              setCalmFromDeg(next.fromDeg);
-              apply(windParams(next));
-            }}
-          />
+          {GROUPS.map(({ legend, fields }) => (
+            <FieldGroup
+              key={legend}
+              legend={legend}
+              fields={fields}
+              value={form}
+              disabled={done}
+              onApply={(next) => {
+                setCalmFromDeg(next.fromDeg);
+                apply(editWind(params, form, next));
+              }}
+            />
+          ))}
         </div>
         <div className="presets">
           <button type="button" className="restore-gains" disabled={done || sameValues(params, defaults)} onClick={() => apply(defaults)}>
@@ -100,7 +111,7 @@ export function WindPanel({ live, scenario, replaying = false }: { live: LiveQua
         <p className="tuning-hint">
           {done
             ? `The run has ended; ${replaying ? 'Reset replays the recorded wind too.' : 'Reset starts over in this wind.'}`
-            : 'Enter or leaving a field sets the wind from the next controller tick. The turbulence wanders around it on each axis by about σ, changing over about the turbulence time; its seed stays the scenario’s.'}
+            : 'Enter or leaving a field sets the wind from the next controller tick. The turbulence wanders around the mean on each axis by about σ, changing over about its time; its seed stays the scenario’s.'}
         </p>
       </div>
     </div>

@@ -1,8 +1,8 @@
 import { defaultQuadParams, type WindParams } from '@dronelab/physics';
-import type { QuadEventAt, QuadScenario } from '@dronelab/scenarios';
+import { quadWind, type QuadEventAt, type QuadScenario } from '@dronelab/scenarios';
 import { expect, it } from 'vitest';
 
-import { airText, lastTouchdown, windForm, windParams } from '../src/environment';
+import { airText, editWind, lastTouchdown, windForm, windParams } from '../src/environment';
 import { keepTunedMotors } from '../src/MotorsPanel';
 import { keepTunedWind } from '../src/WindPanel';
 import { quadSample } from './quad-samples';
@@ -28,6 +28,18 @@ it('turns a wind from a bearing in degrees into the NED velocity the air moves a
   expect(airText(calm.meanMS)).toBeNull();
 });
 
+it("keeps the scenario's mean wind itself when only σ is edited, there and back", () => {
+  const scenario = quadWind.wind!.params;
+  const sigma = (params: WindParams, turbulenceSigmaMS: number) => {
+    const form = windForm(params);
+    return editWind(params, form, { ...form, turbulenceSigmaMS });
+  };
+  const back = sigma(sigma(scenario, 2), scenario.turbulenceSigmaMS);
+
+  expect(Object.is(back.meanMS, scenario.meanMS)).toBe(true);
+  expect(keepTunedWind({ windParams: back, tick: 0 }, quadWind)).toEqual([]);
+});
+
 it("reads the last touchdown's downward speed from the samples up to the one shown", () => {
   const contacts = [false, false, true, true, false, false, true];
   const downMS = [0, 1.5, 0, 0, -0.5, 0.8, 0];
@@ -36,6 +48,16 @@ it("reads the last touchdown's downward speed from the samples up to the one sho
   expect(lastTouchdown(samples, 6)).toEqual({ tS: samples[6]!.tS, speedMS: 0.8 });
   expect(lastTouchdown(samples, 5)).toEqual({ tS: samples[2]!.tS, speedMS: 1.5 });
   expect(lastTouchdown(samples, 1)).toBeNull();
+});
+
+it("carries the contact across a log's ticks without truth, and counts no touchdown at their NaN", () => {
+  const lost = { contact: false, velocityMS: { x: NaN, y: NaN, z: NaN } };
+  const known = (contact: boolean, downMS: number) => ({ contact, velocityMS: { x: 0, y: 0, z: downMS } });
+  const ticks = [known(false, 1.2), known(true, 0), lost, known(true, 0), known(false, -0.3), lost, known(true, 0)];
+  const samples = ticks.map((change, i) => quadSample(i * 0.1, change));
+
+  expect(lastTouchdown(samples, 3)).toEqual({ tS: samples[1]!.tS, speedMS: 1.2 });
+  expect(lastTouchdown(samples, 6)).toEqual({ tS: samples[1]!.tS, speedMS: 1.2 });
 });
 
 it('hands a reset the wind and the motors set in the run, but not what its schedule had set by then', () => {

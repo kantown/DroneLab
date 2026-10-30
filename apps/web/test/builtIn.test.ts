@@ -6,12 +6,22 @@ import {
   quadFastLeg,
   quadGpsOutage,
   quadGpsOutageSchedule,
+  quadGust,
+  quadGustSchedule,
+  quadGyroBias,
+  quadImuFreeze,
+  quadImuFreezeSchedule,
   quadLongGpsOutage,
   quadLongGpsOutageSchedule,
+  quadMotorFailure,
+  quadMotorFailureSchedule,
   quadPositionHold,
   quadRollRecovery,
   quadSquareMission,
+  quadTakeoffAndLanding,
+  quadTakeoffAndLandingSchedule,
   quadUncalibratedCompass,
+  quadWind,
 } from '@dronelab/scenarios';
 import { expect, it } from 'vitest';
 
@@ -28,5 +38,11 @@ it('plays each built-in scenario’s own schedule, the one its bounds were measu
     [quadLongGpsOutage, quadLongGpsOutageSchedule],
     [quadUncalibratedCompass, []],
     [quadFastLeg, []],
+    [quadWind, []],
+    [quadGust, quadGustSchedule],
+    [quadTakeoffAndLanding, quadTakeoffAndLandingSchedule],
+    [quadMotorFailure, quadMotorFailureSchedule],
+    [quadImuFreeze, quadImuFreezeSchedule],
+    [quadGyroBias, []],
   ]);
 });

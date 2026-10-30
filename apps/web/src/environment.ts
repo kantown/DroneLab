@@ -32,17 +32,39 @@ export function windParams(form: WindForm): WindParams {
   };
 }
 
+// `params` with the one field `was` → `next` edited. Speed and bearing go through cos and sin and can
+// come back an ulp off, so the mean is rebuilt only from what changed: a scenario's wind stays its own
+// when only σ, τ or the rise is edited.
+export function editWind(params: WindParams, was: WindForm, next: WindForm): WindParams {
+  const horizontal = next.speedMS !== was.speedMS || next.fromDeg !== was.fromDeg;
+  const vertical = next.upMS !== was.upMS;
+  const built = windParams(next).meanMS;
+  const { x, y, z } = params.meanMS;
+  return {
+    meanMS: horizontal || vertical ? { x: horizontal ? built.x : x, y: horizontal ? built.y : y, z: vertical ? built.z : z } : params.meanMS,
+    turbulenceSigmaMS: next.turbulenceSigmaMS,
+    turbulenceTimeS: next.turbulenceTimeS,
+  };
+}
+
 export interface Touchdown {
   tS: number;
   // Downward.
   speedMS: number;
 }
 
+// A log's tick that lost its truth reads not in contact, at NaN velocity; it says nothing of the contact.
+const hasTruth = (sample: QuadSample) => Number.isFinite(sample.velocityMS.z);
+
 // The last touchdown up to samples[index], judged as the verdict judges one: the first sample in
-// contact after one that was not, at the downward velocity of the sample before it.
+// contact after one that was not, at the downward velocity of the sample before it. The contact
+// carries across ticks without truth, and a touchdown that falls among them has no speed, so none.
 export function lastTouchdown(samples: readonly QuadSample[], index: number): Touchdown | null {
-  for (let i = Math.min(index, samples.length - 1); i > 0; i--) {
-    if (samples[i]!.contact && !samples[i - 1]!.contact) return { tS: samples[i]!.tS, speedMS: samples[i - 1]!.velocityMS.z };
+  let after = -1;
+  for (let i = Math.min(index, samples.length - 1); i >= 0; i--) {
+    if (!hasTruth(samples[i]!)) continue;
+    if (after === i + 1 && samples[after]!.contact && !samples[i]!.contact) return { tS: samples[after]!.tS, speedMS: samples[i]!.velocityMS.z };
+    after = i;
   }
   return null;
 }
