@@ -29,7 +29,23 @@ const RECORDING_HASH = 0xfeedbeef;
 const FIRST_ALIGNED = 249;
 
 // The scenarios the page offers, as apps/web/src/builtIn.ts lists them.
-const BUILT_IN = ['roll recovery', 'position hold', 'altitude step', 'square mission', 'GPS outage', 'compass outage', 'long GPS outage', 'uncalibrated compass', 'fast leg'];
+const BUILT_IN = [
+  'roll recovery',
+  'position hold',
+  'altitude step',
+  'square mission',
+  'GPS outage',
+  'compass outage',
+  'long GPS outage',
+  'uncalibrated compass',
+  'fast leg',
+  'wind',
+  'gust',
+  'takeoff and landing',
+  'motor failure',
+  'IMU freeze',
+  'gyro bias',
+];
 
 function read(bytes: Uint8Array): LogModel {
   const result = readLog(bytes);

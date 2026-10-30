@@ -217,10 +217,10 @@ const f32 = ({ x, y, z }: Vec3): Vec3 => ({ x: Math.fround(x), y: Math.fround(y)
 const releaseOf = (sim: QuadSim) => sim.samples.findIndex((sample) => !sample.held);
 
 describe('the log is the core trace', () => {
-  it('the suite makes mission edits, param changes mid-run, outages and kicks', async () => {
+  it('the suite makes mission edits, param changes mid-run, outages, kicks, wind and a weak motor', async () => {
     const all = await Promise.all([...SUITE.values()].map(spiedRun));
     const midRun = all.flatMap(({ sim }) => sim.events.filter(({ tick }) => tick > 0).map(({ event }) => event.kind));
-    expect(new Set(midRun)).toEqual(new Set(['baro', 'gps', 'imu', 'kick', 'mag', 'mission', 'params', 'setpoint']));
+    expect(new Set(midRun)).toEqual(new Set(['baro', 'gps', 'imu', 'kick', 'mag', 'mission', 'motors', 'params', 'setpoint', 'wind']));
     const outages = all.flatMap(({ sim }) => sim.events.flatMap(({ event }) => ((event.kind === 'gps' || event.kind === 'mag') && event.params.outage ? [event.kind] : [])));
     expect(new Set(outages)).toEqual(new Set(['gps', 'mag']));
     const { calls, sim } = await spiedRun(EDITED);

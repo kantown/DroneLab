@@ -3,11 +3,11 @@ import { createRequire } from 'node:module';
 
 import { createFlightCore } from '@dronelab/flight-wasm';
 import { CORE_PLATFORM_STM32, FrameParser, LOG_SOURCE_HIL, MESSAGE_TYPE_CONTROL_TARGET } from '@dronelab/protocol';
-import { QUAD_SAMPLE_FIELDS, quadAltitudeStep, quadAltitudeStepSchedule, quadHover } from '@dronelab/scenarios';
+import { QUAD_SAMPLE_FIELDS, quadAltitudeStep, quadAltitudeStepSchedule, quadGust, quadGustSchedule, quadHover } from '@dronelab/scenarios';
 import { emptyReport, FakeHilBoard, ManualClock, MockTransport, readLog, type DeviceClock, type Transport } from '@dronelab/telemetry';
 import { describe, expect, it } from 'vitest';
 
-import { hil, type HilScenario } from '../src/hil';
+import { HIL_SCENARIOS, HIL_SUITE, hil, type HilScenario, type HilRun } from '../src/hil';
 
 const wasm = await readFile(createRequire(import.meta.url).resolve('@dronelab/flight-wasm/wasm/flight_core.wasm'));
 const wasmCore = () => createFlightCore(wasm);
@@ -16,6 +16,8 @@ const wasmCore = () => createFlightCore(wasm);
 const ALTITUDE_STEP: HilScenario = { scenario: quadAltitudeStep, schedule: quadAltitudeStepSchedule, bounded: true };
 // Settled from 2 s, so it fails on WASM as on the board.
 const SHORT_HOVER: HilScenario = { scenario: { ...quadHover, durationS: 1 }, schedule: [], bounded: true };
+// Cut a second after the gust from 20 s to 22 s.
+const GUST: HilScenario = { scenario: { ...quadGust, durationS: 23 }, schedule: quadGustSchedule, bounded: false };
 
 interface Bench {
   entry?: HilScenario;
@@ -59,14 +61,22 @@ const [completed] = whole.runs;
 // The setpoint at 5 s.
 const [failed] = (await bench({ lose: (type, before) => type === MESSAGE_TYPE_CONTROL_TARGET && before === 1 })).runs;
 const [short] = (await bench({ entry: SHORT_HOVER, stallMs: 700 })).runs;
+const [gust] = (await bench({ entry: GUST })).runs;
+
+const differing = (run: HilRun) => QUAD_SAMPLE_FIELDS.filter(([, get]) => run.hil.some((sample, tick) => !Object.is(get(sample), get(run.wasm[tick]!)))).map(([path]) => path);
 
 describe('a lockstep HIL run against FakeHilBoard', () => {
   it('equals the WASM run bit for bit, under the scenario with its schedule', () => {
     expect(completed!.checks.filter(({ ok }) => !ok)).toEqual([]);
     expect(completed!.hil).toHaveLength(completed!.wasm.length);
-    const differing = QUAD_SAMPLE_FIELDS.filter(([, get]) => completed!.hil.some((sample, tick) => !Object.is(get(sample), get(completed!.wasm[tick]!))));
-    expect(differing.map(([path]) => path)).toEqual([]);
+    expect(differing(completed!)).toEqual([]);
     expect(short!.checks.find(({ name }) => name === 'verdict')).toEqual({ name: 'verdict', ok: true, detail: 'fail (no samples at or after t=2 s), as on WASM' });
+  });
+
+  it('equals the WASM run bit for bit through a gust, the wind on the host', () => {
+    expect(gust!.checks.filter(({ ok }) => !ok)).toEqual([]);
+    expect(gust!.hil).toHaveLength(gust!.wasm.length);
+    expect(differing(gust!)).toEqual([]);
   });
 
   it("logs the run as HIL under the board's ids, a log that reads without faults and replays through WASM as a match", async () => {
@@ -96,4 +106,10 @@ describe('a lockstep HIL run against FakeHilBoard', () => {
   it('leaves the board disarmed when the run ends, also when it fails', () => {
     for (const { checks } of [completed!, failed!]) expect(checks.at(-1)).toEqual({ name: 'disarm', ok: true, detail: 'disarmed after the run' });
   });
+});
+
+it('the bench suite flies the ground and the wind', () => {
+  expect(HIL_SUITE).toEqual(expect.arrayContaining(['takeoff and landing', 'gust']));
+  const known = HIL_SCENARIOS.map(({ scenario }) => scenario.name);
+  expect(HIL_SUITE.filter((name) => !known.includes(name))).toEqual([]);
 });
