@@ -33,6 +33,7 @@ import {
   createQuadSim,
   evaluateQuadRun,
   quadHover,
+  quadJitteryRollRecovery,
   quadRollRecovery,
   runQuadScenario,
   tiltErrorRad,
@@ -185,6 +186,16 @@ it('roll recovery with MPU6050 noise passes for seeds 0 to 19, the estimate with
     expect(evaluateQuadRun(samples, quadRollRecovery.criteria), `seed ${seed}`).toEqual(passes);
     expect(maxEstimateErrorRad(samples), `seed ${seed}`).toBeLessThan(0.4 * DEG);
   }
+});
+
+it('jittery roll recovery: ticked 1.8 to 3.5 ms apart, it levels within the criteria', async () => {
+  const samples = await run(quadJitteryRollRecovery);
+  const gapsS = samples.slice(1).map((s, i) => s.tS - samples[i]!.tS);
+  expect(Math.min(...gapsS)).toBeGreaterThan(0.0018 - 1e-9);
+  expect(Math.max(...gapsS)).toBeLessThan(0.0035 + 1e-9);
+  // On the 2 ms clock every gap is the same.
+  expect(Math.max(...gapsS) - Math.min(...gapsS)).toBeGreaterThan(0.001);
+  expect(evaluateQuadRun(samples, quadJitteryRollRecovery.criteria)).toEqual(passes);
 });
 
 // Tilted, the quad accelerates, and until drag catches up over m / c = 3 s the accelerometer sees

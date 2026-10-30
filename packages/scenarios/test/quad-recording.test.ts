@@ -359,6 +359,25 @@ describe('parseQuadRecording', () => {
     expect(() => parseQuadRecording(tampered(path, value))).toThrow(new Error(message));
   });
 
+  it('keeps the control jitter, and a jittered run replays as a match', () => {
+    const jittered: QuadScenario = { ...scenario, durationS: 0.2, controlJitter: { seed: 1, minS: 0.0018, maxS: 0.0035 } };
+    const sim = createQuadSim(jittered, quadRecordingCore().core);
+    while (!sim.done) sim.step();
+    const read = parseQuadRecording(json(createQuadRecording(jittered, sim)));
+    expect(read.scenario.controlJitter).toEqual(jittered.controlJitter);
+    expect(replay(read, quadRecordingCore().core)).toEqual({ matches: true });
+  });
+
+  it('refuses a jitter whose shortest ticks run past the cap, and takes one below a physics step that stays within it', () => {
+    // 300 s is the cap at 2 ms; ticks of three 0.5 ms steps make 200000 of them.
+    const long = edit(json(recording), 'scenario.durationS', 300);
+    expect(() => parseQuadRecording(edit(long, 'scenario.controlJitter', { seed: 0, minS: 0.0015, maxS: 0.0015 }))).toThrow(
+      new Error('scenario.durationS over the shortest jittered tick (3 physics steps) must be at most 150000 ticks, got 200000'),
+    );
+    // Rounded up to one 0.5 ms step: 2000 ticks in 1 s, not 1e6.
+    expect(() => parseQuadRecording(edit(edit(json(recording), 'scenario.durationS', 1), 'scenario.controlJitter', { seed: 0, minS: 1e-6, maxS: 0.0005 }))).not.toThrow();
+  });
+
   it('accepts a scenario at the caps', () => {
     const atCaps = edit(edit(json(recording), 'scenario.durationS', 300), 'scenario.physicsDtS', 0.002 / 100);
     expect(() => parseQuadRecording(atCaps)).not.toThrow();

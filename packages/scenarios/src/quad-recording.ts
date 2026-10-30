@@ -23,6 +23,7 @@ import {
   angleFlightParams,
   angleTarget,
   createQuadSim,
+  jitterSteps,
   QUAD_SAMPLE_FIELDS,
   QUAD_V1_SAMPLE_FIELDS,
   QUAD_V2_SAMPLE_FIELDS,
@@ -167,6 +168,15 @@ function checkScenario(scenario: QuadScenario) {
   if (lastTick > MAX_TICKS) {
     throw new Error(`scenario.durationS / scenario.controlDtS must be at most ${MAX_TICKS}, got ${lastTick}`);
   }
+  // The sim draws every tick when it is made, so the jitter's ticks are bounded before, at the
+  // shortest a tick can take. Its physics steps are the run's, already bounded above.
+  if (scenario.controlJitter) {
+    const [fewest] = jitterSteps(scenario.controlJitter, scenario.physicsDtS, 'scenario.controlJitter');
+    const ticks = Math.floor((lastTick * physicsSteps) / fewest);
+    if (ticks > MAX_TICKS) {
+      throw new Error(`scenario.durationS over the shortest jittered tick (${fewest} physics steps) must be at most ${MAX_TICKS} ticks, got ${ticks}`);
+    }
+  }
 }
 
 // The sim's own checks on the scenario and the events (gains that overflow its float32 core, say),
@@ -249,6 +259,7 @@ function parseScenario(value: unknown, path: string, version: QuadRecordingVersi
   if (version === 2) return parsed;
   if (scenario.wind !== undefined) parsed.wind = parseSensor(scenario.wind, `${path}.wind`, parseWindParams);
   if (scenario.ground !== undefined) parsed.ground = parseGround(scenario.ground, `${path}.ground`);
+  if (scenario.controlJitter !== undefined) parsed.controlJitter = numbers(scenario.controlJitter, `${path}.controlJitter`, ['seed', 'minS', 'maxS']);
   return parsed;
 }
 

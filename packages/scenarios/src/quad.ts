@@ -52,6 +52,7 @@ import {
   createBarometer,
   createGps,
   createMagnetometer,
+  createRng,
   dipoleField,
   type BaroParams,
   type BaroReading,
@@ -236,6 +237,16 @@ export interface QuadScenario {
   // A plane under the quad; without one nothing stops a fall.
   ground?: QuadGround;
   criteria: QuadCriteria;
+  // Ticks a seeded whole number of physics steps apart, from minS to maxS, in place of controlDtS
+  // (docs/milestones/m8.md, Control-loop jitter). A schedule still names ticks, which are then not
+  // times.
+  controlJitter?: QuadControlJitter;
+}
+
+export interface QuadControlJitter {
+  seed: number;
+  minS: number;
+  maxS: number;
 }
 
 // The true state at tS, the target the core was given, what the sensors read there and what the
@@ -301,7 +312,7 @@ export interface CoreCall {
 }
 
 export interface QuadSim {
-  // Index of the next controller tick, at t = tick * controlDtS.
+  // Index of the next controller tick, at t = tick * controlDtS unless the loop jitters.
   readonly tick: number;
   readonly done: boolean;
   // Whether the next tick reads the vehicle held.
@@ -352,9 +363,11 @@ export function createQuadSim(scenario: QuadScenario, core: CoreControl, schedul
 export function createQuadSim(scenario: QuadScenario, core: CoreControl, schedule: readonly QuadEventAt[] = []): QuadSim {
   const { controlDtS, physicsDtS } = scenario;
   const physicsPerControl = wholeRatio(controlDtS, physicsDtS, 'scenario.controlDtS / scenario.physicsDtS');
-  const lastTick = wholeRatio(scenario.durationS, controlDtS, 'scenario.durationS / scenario.controlDtS');
+  const nominalLastTick = wholeRatio(scenario.durationS, controlDtS, 'scenario.durationS / scenario.controlDtS');
   if (!(scenario.releaseS > 0)) throw new Error(`scenario.releaseS must be > 0, got ${scenario.releaseS}`);
   const releaseTicks = wholeRatio(scenario.releaseS, controlDtS, 'scenario.releaseS / scenario.controlDtS');
+  const timing = controlTiming(scenario, physicsPerControl, nominalLastTick, releaseTicks);
+  const { lastTick } = timing;
   checkInitial(scenario.initial, 'scenario.initial');
   checkTarget(scenario.target, 'scenario.target');
   checkVehicle(scenario.vehicle, 'scenario.vehicle');
@@ -414,7 +427,7 @@ export function createQuadSim(scenario: QuadScenario, core: CoreControl, schedul
   let air: Vec3 | undefined;
   const nextAir = () => (air ??= wind.step(windParams, physicsDtS));
   const read = <P, R>(sensor: Sensor<P, R> | undefined, fresh: number) => {
-    if (!sensor || tick % sensor.every !== 0) return 0;
+    if (!sensor || !timing.due(tick, sensor.every)) return 0;
     const reading = sensor.sense(state, sensor.params);
     if (!reading) return 0;
     sensor.latest = reading;
@@ -483,7 +496,7 @@ export function createQuadSim(scenario: QuadScenario, core: CoreControl, schedul
     const frame = { gyroRadS: reading.gyroRadS, accelMS2: reading.accelMS2, magUt, pressurePa, gps: fix, fresh };
     const gpsFix = { latitudeRad: fromBinaryAngle(fix.latitudeBam), longitudeRad: fromBinaryAngle(fix.longitudeBam), velocityMS: fix.velocityMS };
     sensed = {
-      call: { sensors: frame, target: coreTarget(target), dtS: controlDtS },
+      call: { sensors: frame, target: coreTarget(target), dtS: timing.dtS(tick) },
       held,
       target,
       imu: reading,
@@ -499,13 +512,13 @@ export function createQuadSim(scenario: QuadScenario, core: CoreControl, schedul
     const { held, target: tickTarget, imu: reading, sensors: readings, windMS, contact } = sensed;
     sensed = undefined;
     const output = quadOutput(raw);
-    if (releaseTick === undefined && (output.flags & FLIGHT_FLAG_UNALIGNED) === 0) releaseTick = tick + releaseTicks;
-    const sample = { ...state, tS: tick * controlDtS, held, target: tickTarget, imu: reading, sensors: readings, output, windMS, contact };
+    if (releaseTick === undefined && (output.flags & FLIGHT_FLAG_UNALIGNED) === 0) releaseTick = timing.releaseTick(tick);
+    const sample = { ...state, tS: timing.timeS(tick), held, target: tickTarget, imu: reading, sensors: readings, output, windMS, contact };
     samples.push(sample);
 
     if (tick < lastTick) {
       // Zero-order hold: the motors keep this command until the next controller tick.
-      for (let i = 0; i < physicsPerControl; i++) {
+      for (let i = 0, steps = timing.stepsAfter(tick); i < steps; i++) {
         const environment = { windMS: nextAir(), ground };
         air = undefined;
         const stepped = stepQuad(state, output, vehicle, physicsDtS, environment);
@@ -574,6 +587,70 @@ export function createQuadSim(scenario: QuadScenario, core: CoreControl, schedul
       else deferred.push(frozenCopy(event));
     },
   };
+}
+
+// When each controller tick runs and the dt its update is given.
+interface ControlTiming {
+  readonly lastTick: number;
+  // Physics steps from the tick to the next.
+  stepsAfter(tick: number): number;
+  timeS(tick: number): number;
+  dtS(tick: number): number;
+  // Whether a sensor read every `every` built-in ticks falls due in the tick.
+  due(tick: number, every: number): boolean;
+  // The first tick no longer held, for a core that aligned in `aligned`.
+  releaseTick(aligned: number): number;
+}
+
+function controlTiming(scenario: QuadScenario, physicsPerControl: number, lastTick: number, releaseTicks: number): ControlTiming {
+  const { controlDtS, physicsDtS, controlJitter } = scenario;
+  if (!controlJitter) {
+    return {
+      lastTick,
+      stepsAfter: () => physicsPerControl,
+      timeS: (tick) => tick * controlDtS,
+      dtS: () => controlDtS,
+      due: (tick, every) => tick % every === 0,
+      releaseTick: (aligned) => aligned + releaseTicks,
+    };
+  }
+  const [fewest, most] = jitterSteps(controlJitter, physicsDtS, 'scenario.controlJitter');
+  const rng = seeded('scenario.controlJitter', () => createRng(controlJitter.seed));
+  // The physics step each tick runs at, all drawn here so that the last tick is known.
+  const at = [0];
+  for (let step = 0, end = lastTick * physicsPerControl; ; ) {
+    step += fewest + Math.floor(rng.uniform() * (most - fewest + 1));
+    if (step > end) break;
+    at.push(step);
+  }
+  const releaseSteps = releaseTicks * physicsPerControl;
+  const period = (every: number, tick: number) => Math.floor(at[tick]! / (every * physicsPerControl));
+  return {
+    lastTick: at.length - 1,
+    stepsAfter: (tick) => at[tick + 1]! - at[tick]!,
+    timeS: (tick) => at[tick]! * physicsDtS,
+    // The time since the last update, as a board measures it; the first has none before it.
+    dtS: (tick) => (tick === 0 ? controlDtS : (at[tick]! - at[tick - 1]!) * physicsDtS),
+    // At the first tick at or after each of its periods.
+    due: (tick, every) => tick === 0 || period(every, tick) > period(every, tick - 1),
+    releaseTick: (aligned) => {
+      let tick = aligned;
+      while (tick < at.length && at[tick]! < at[aligned]! + releaseSteps) tick++;
+      return tick;
+    },
+  };
+}
+
+// The fewest and most physics steps a tick may last, with wholeRatio's tolerance: 0.0029 / 0.0001
+// is 28.999999999999996.
+export function jitterSteps({ minS, maxS }: QuadControlJitter, physicsDtS: number, what: string): [number, number] {
+  if (!(minS > 0 && maxS >= minS && Number.isFinite(maxS))) {
+    throw new Error(`${what} must have 0 < minS <= maxS, both finite, got ${minS} and ${maxS}`);
+  }
+  const fewest = Math.ceil((minS / physicsDtS) * (1 - 1e-9));
+  const most = Math.floor((maxS / physicsDtS) * (1 + 1e-9));
+  if (fewest > most) throw new Error(`${what} must span a whole number of physics steps of ${physicsDtS} s, got ${minS} to ${maxS} s`);
+  return [fewest, most];
 }
 
 // One navigation sensor, read every `every` controller ticks; between readings the core is given
