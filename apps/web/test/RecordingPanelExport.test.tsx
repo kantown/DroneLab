@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 
 import { CORE_PLATFORM_NATIVE, CORE_PLATFORM_STM32, CORE_PLATFORM_UNKNOWN, createFlightCore } from '@dronelab/flight-wasm';
-import { createQuadRecording, createQuadSim, parseQuadRecording, quadRollRecovery, quadRunToLog, type QuadSample } from '@dronelab/scenarios';
+import { createQuadRecording, createQuadSim, parseQuadRecording, quadRollRecovery, quadRunToLog, type QuadEventAt, type QuadSample } from '@dronelab/scenarios';
 import { readLog } from '@dronelab/telemetry';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
@@ -45,7 +45,7 @@ afterEach(() => {
 });
 
 interface PanelProps {
-  live?: { done: boolean; events: []; samples: readonly QuadSample[] };
+  live?: { done: boolean; events: readonly QuadEventAt[]; samples: readonly QuadSample[] };
   core?: { coreId: number; sourceId: number; platform: number } | null;
   imported?: ImportedRecording | null;
 }
@@ -123,6 +123,17 @@ it('exports an imported recording as its own log, its session the hash of the fi
   await waitFor(async () => expect(await exported()).toBe(sha256Id(`${recordingFile} `)));
   pick(new File([recordingFile], 'again.json'));
   await waitFor(async () => expect(await exported()).toBe(sha256Id(recordingFile)));
+});
+
+it('exports a replay given an event of its own as the run flown, not as the recording', async () => {
+  const kicked = createQuadSim(SHORT, await createFlightCore(wasm), [{ tick: 3, event: { kind: 'kick', deltaBodyRateRadS: { x: 1, y: 0, z: 0 } } }]);
+  while (!kicked.done) kicked.step();
+  const { events, samples } = kicked;
+  renderPanel({ live: { done: true, events, samples } });
+  pick(new File([recordingFile], 'run.json'));
+  await screen.findByRole('button', { name: 'Close replay' });
+  fireEvent.click(exportLog());
+  expect(await savedBytes()).toEqual(quadRunToLog({ scenario: SHORT, events, samples, ...CORE, simId: 0 }));
 });
 
 it('says why a version 1 recording cannot become a log, until a log is exported', async () => {

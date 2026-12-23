@@ -156,6 +156,7 @@ export function RecordingPanel({
         <p className="tool-hint">Export is available once the run has finished.</p>
       ) : (
         replayed &&
+        !toLog &&
         recordingFileHash(replayed) === undefined && (
           <p className="tool-hint">Export log needs the hash of the recording’s file, which the browser works out only over https or on localhost.</p>
         )
