@@ -96,15 +96,8 @@ export function specificForceMS2(state: QuadState, params: QuadParams, environme
 // Semi-implicit Euler: the rates and the velocity advance under the forces of the current state,
 // then the attitude and the position with the new ones, so an oscillation does not gain energy.
 export function stepQuad(state: QuadState, motors: QuadMotors, params: QuadParams, dtS: number, environment?: QuadEnvironment): QuadState {
-  const { inertiaKgM2: i } = params;
-  const w = state.bodyRateRadS;
   const { accelMS2: a, torqueNm: torque } = loads(state, params, environment);
-  // Euler's equations for a diagonal inertia: I ω̇ = τ − ω × Iω.
-  const bodyRateRadS = {
-    x: w.x + ((torque.x - (i.z - i.y) * w.y * w.z) / i.x) * dtS,
-    y: w.y + ((torque.y - (i.x - i.z) * w.z * w.x) / i.y) * dtS,
-    z: w.z + ((torque.z - (i.y - i.x) * w.x * w.y) / i.z) * dtS,
-  };
+  const bodyRateRadS = turn(state.bodyRateRadS, torque, params.inertiaKgM2, dtS);
 
   const v = state.velocityMS;
   const velocityMS = {
@@ -166,12 +159,43 @@ function torqueNm(lift: QuadMotors, t: QuadMotors, params: QuadParams): Vec3 {
   };
 }
 
-// The exponential map of the body rate over the step, on the body side of the attitude.
-function advance(q: Quat, w: Vec3, dtS: number): Quat {
+// Euler's method makes a spinning body's wobble grow, by some 4 % a second here at the scenarios' step
+// and with the square of the rate above. Every built-in run stays slower, a crash's 11 rad/s included,
+// so those runs, and the recordings made of them, keep their bits.
+const FAST_SPIN_RAD_S = 15;
+
+// Euler's equations for a diagonal inertia: I ω̇ = τ − ω × Iω.
+function turn(w: Vec3, torque: Vec3, i: Vec3, dtS: number): Vec3 {
+  if (Math.hypot(w.x, w.y, w.z) > FAST_SPIN_RAD_S) return turnFast(w, torque, i, dtS);
+  return {
+    x: w.x + ((torque.x - (i.z - i.y) * w.y * w.z) / i.x) * dtS,
+    y: w.y + ((torque.y - (i.x - i.z) * w.z * w.x) / i.y) * dtS,
+    z: w.z + ((torque.z - (i.y - i.x) * w.x * w.y) / i.z) * dtS,
+  };
+}
+
+// The same equations as the angular momentum's: in the body it turns by the inverse of the body's own
+// rotation, here at the rate of the step's midpoint, between the two halves of the torque. A rotation
+// keeps its length, so only a torque adds to it and the rates stay bounded at any speed and step.
+function turnFast(w: Vec3, torque: Vec3, i: Vec3, dtS: number): Vec3 {
+  const pushed = (l: Vec3): Vec3 => ({ x: l.x + (torque.x * dtS) / 2, y: l.y + (torque.y * dtS) / 2, z: l.z + (torque.z * dtS) / 2 });
+  const rate = (l: Vec3): Vec3 => ({ x: l.x / i.x, y: l.y / i.y, z: l.z / i.z });
+  const momentum = pushed({ x: i.x * w.x, y: i.y * w.y, z: i.z * w.z });
+  const midpoint = rotateInverse(rotation(rate(momentum), dtS / 2), momentum);
+  return rate(pushed(rotateInverse(rotation(rate(midpoint), dtS), momentum)));
+}
+
+// The exponential map of the body rate over the step.
+function rotation(w: Vec3, dtS: number): Quat {
   const rateRadS = Math.hypot(w.x, w.y, w.z);
   const half = (rateRadS * dtS) / 2;
   const s = rateRadS > 0 ? Math.sin(half) / rateRadS : 0;
-  return normalize(multiply(q, { w: Math.cos(half), x: w.x * s, y: w.y * s, z: w.z * s }));
+  return { w: Math.cos(half), x: w.x * s, y: w.y * s, z: w.z * s };
+}
+
+// On the body side of the attitude.
+function advance(q: Quat, w: Vec3, dtS: number): Quat {
+  return normalize(multiply(q, rotation(w, dtS)));
 }
 
 // Exact for a command held over the step, so the lag does not depend on the step.

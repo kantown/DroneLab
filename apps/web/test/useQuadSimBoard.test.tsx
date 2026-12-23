@@ -12,7 +12,7 @@ import {
   MESSAGE_TYPE_SENSOR_FRAME,
   RESET_CAUSE_POWER,
 } from '@dronelab/flight-wasm';
-import { createQuadSim, quadRollRecovery } from '@dronelab/scenarios';
+import { createQuadSim, quadRollRecovery, quadSquareMission } from '@dronelab/scenarios';
 import { DeviceSession, FakeHilBoard, HilCore, ManualClock, MockTransport } from '@dronelab/telemetry';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
@@ -30,7 +30,7 @@ afterEach(cleanup);
 
 // The hook over a HIL board joined on a mock link, the board not armed; `frames` holds the
 // SENSOR_FRAME ticks as the board receives them. The timeline plays from the start.
-async function boardRun(answerDelayMs = 0) {
+async function boardRun(answerDelayMs = 0, flown = scenario) {
   const clock = new ManualClock();
   const [host, device] = MockTransport.pair();
   const frames: number[] = [];
@@ -51,8 +51,8 @@ async function boardRun(answerDelayMs = 0) {
   const hil = new HilCore(session, clock);
   const core = boardCore(session, hil);
   const view = renderHook(() => {
-    const { live } = useQuadSim(scenario, core);
-    return { live, timeline: useTimeline(live, scenario.controlDtS) };
+    const { live } = useQuadSim(flown, core);
+    return { live, timeline: useTimeline(live, flown.controlDtS) };
   });
   const live = () => view.result.current.live!;
   const timeline = () => view.result.current.timeline;
@@ -127,6 +127,14 @@ it('stops the run with the reason when an update fails, and on STOP ALL sends no
   expect(stopped.live().halted).toBe(STOP_ALL_REASON);
   expect(stopped.frames).toHaveLength(1);
   expect(stopped.live().tick).toBe(0);
+});
+
+it('stops the run with the reason when the sim itself fails', async () => {
+  // A drag the physics step cannot follow, which the scenario's checks take.
+  const { live, arm } = await boardRun(0, { ...quadSquareMission, vehicle: { ...quadSquareMission.vehicle, dragKgS: 1e4 } });
+  await arm();
+  await act(async () => live().step(1_000));
+  await waitFor(() => expect(live().halted).toBe('angle must be finite, got NaN'));
 });
 
 it('saves a log naming the STM32 core and hardware in the loop', async () => {

@@ -188,7 +188,13 @@ export function useQuadSim(scenario: QuadScenario, core: SimCore | null, schedul
         else r.owed = 0;
         return;
       }
-      const { sensors, target, dtS } = r.sim.sense();
+      let sensed;
+      try {
+        sensed = r.sim.sense();
+      } catch (e) {
+        return stop(r, reasonOf(e));
+      }
+      const { sensors, target, dtS } = sensed;
       updateOut.current = true;
       r.sent = true;
       const settled = () => {
@@ -233,17 +239,21 @@ export function useQuadSim(scenario: QuadScenario, core: SimCore | null, schedul
   const step = useCallback(
     (ticks: number) => {
       const r = run.current;
-      if (!r) return;
+      if (!r || r.halted !== undefined) return;
       if (r.board) {
-        if (r.halted !== undefined) return;
         r.owed = ticks;
         return pump();
       }
       const s = r.sim as QuadSim;
-      for (let i = 0; i < ticks && !s.done; i++) s.step();
+      try {
+        for (let i = 0; i < ticks && !s.done; i++) s.step();
+      } catch (e) {
+        // Thrown on, it would end the timeline's frames with the page still showing the run as playing.
+        return stop(r, reasonOf(e));
+      }
       publish();
     },
-    [publish, pump],
+    [publish, pump, stop],
   );
 
   const apply = useCallback(

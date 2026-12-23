@@ -188,6 +188,35 @@ it('torque-free, an asymmetric body keeps its world angular momentum and a unit 
   expect(Math.hypot(q.w, q.x, q.y, q.z)).toBeCloseTo(1, 12);
 });
 
+it('a fast torque-free spin keeps its energy and its world angular momentum', () => {
+  const i = params.inertiaKgM2;
+  const momentum = (s: QuadState) =>
+    rotate(s.attitude, { x: i.x * s.bodyRateRadS.x, y: i.y * s.bodyRateRadS.y, z: i.z * s.bodyRateRadS.z });
+  const energy = ({ bodyRateRadS: w }: QuadState) => (i.x * w.x ** 2 + i.y * w.y ** 2 + i.z * w.z ** 2) / 2;
+  // 3600 deg/s of yaw, the fastest kick, with a wobble that Euler's method blows up within seconds.
+  const start = quad({ bodyRateRadS: { x: 2, y: 0, z: 20 * Math.PI } });
+  const end = fly(start, off, 30);
+  expect(energy(end) / energy(start)).toBeCloseTo(1, 3);
+  const [from, to] = [momentum(start), momentum(end)];
+  expect(Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) / Math.hypot(from.x, from.y, from.z)).toBeLessThan(0.01);
+});
+
+it('a fast spin under a torque comes out as at a hundredth of the step', () => {
+  const pushed = { ...off, motorFrontLeft: 3, motorRearLeft: 3 };
+  const commands = { ...off, motorFrontLeft: 3 / params.maxThrustN, motorRearLeft: 3 / params.maxThrustN };
+  const start = quad({ bodyRateRadS: { x: 2, y: 15, z: 4 }, thrustN: pushed });
+  const fine = fly(start, commands, 0.25, params, dtS / 100);
+  expectClose(fly(start, commands, 0.25).bodyRateRadS, fine.bodyRateRadS, 1);
+});
+
+it('a spin stays bounded by its angular momentum however coarse the step', () => {
+  const end = fly(quad({ bodyRateRadS: { x: 300, y: 200, z: 400 } }), off, 60, params, 0.01);
+  const i = params.inertiaKgM2;
+  const momentum = Math.hypot(i.x * 300, i.y * 200, i.z * 400);
+  const w = end.bodyRateRadS;
+  expect(Math.hypot(i.x * w.x, i.y * w.y, i.z * w.z) / momentum).toBeCloseTo(1, 6);
+});
+
 it('an attitude a little off unit length comes back unit', () => {
   const q = about({ x: 0, y: 0.6, z: 0.8 }, 1);
   const scale = 1 + 1e-6;
