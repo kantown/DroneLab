@@ -225,7 +225,7 @@ it('replays a recording over a built-in that plays a schedule, playing only the 
 it('words the mission checks, and fails a mission it could not fly on them', async () => {
   render(<App scenario={square} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
-  expect(screen.getByText(/for t ∈ \[2, 3\] s, with each waypoint reached in turn, every leg within 18 s and no more than 2\.5 m past its waypoint\. Held/)).toBeTruthy();
+  expect(screen.getByText(/for t ∈ \[2, 3\] s, with each waypoint reached in turn, every leg within 18 s and overshooting its waypoint by no more than 2\.5 m\. Held/)).toBeTruthy();
   fireEvent.click(button('Run to end'));
   expect(within(screen.getByText('Fail').closest('details')!).getByRole('listitem').textContent).toBe('mission not completed');
 });
