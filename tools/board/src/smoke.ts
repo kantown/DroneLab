@@ -24,7 +24,6 @@ const MPU6050 = 0x68;
 const NO_ANSWER = 0xffffffff;
 const STATUS_HZ = 10;
 const IMU_RATE_HZ = 500;
-const WINDOW_MS = 10_000;
 const ANSWER_MS = 3000;
 const POLL_MS = 20;
 // On the host's clock (m6.md, Safety): the 500 ms timeout, up to one status period, a step and the
@@ -53,6 +52,10 @@ export interface SmokeOptions {
   servo?: boolean;
   // What is under way, for the steps that take seconds.
   progress?(step: string): void;
+  // How long the link and the loop are measured; 10 s unless given.
+  windowMs?: number;
+  // Gets the session as soon as it exists, so that its bytes can be saved once the run ends.
+  onSession?(session: DeviceSession): void;
 }
 
 export interface SmokeCheck {
@@ -78,7 +81,7 @@ const short = (value: number) => `0x${value.toString(16)}`;
 // The bench board's checks (m6.md, Tools), on a session over `transport`, which it closes at the
 // end. A check that leaves the rest meaningless ends the run.
 export async function smoke(transport: Transport, options: SmokeOptions): Promise<SmokeCheck[]> {
-  const { clock, wait } = options;
+  const { clock, wait, windowMs = 10_000 } = options;
   const progress = options.progress ?? (() => {});
   const checks: SmokeCheck[] = [];
   const check = (name: string, ok: boolean, detail: string) => {
@@ -117,6 +120,7 @@ export async function smoke(transport: Transport, options: SmokeOptions): Promis
     }),
   });
   const session = new DeviceSession(gated, { clock });
+  options.onSession?.(session);
   // Every field is there under this host's contract, the one the checks after identity run under.
   const status = () => session.status as DiagStatus | undefined;
   let statuses: DiagStatus[] = [];
@@ -154,19 +158,19 @@ export async function smoke(transport: Transport, options: SmokeOptions): Promis
 
     session.scan();
     session.imuRate(IMU_RATE_HZ);
-    progress(`measuring for ${WINDOW_MS / 1000} s`);
+    progress(`measuring for ${windowMs / 1000} s`);
     statusAtMs = [];
     statuses = [];
     const crcBefore = { host: session.report.badCrc, board: status()!.badCrc };
     const restartsBefore = session.restarts.length;
-    await wait(WINDOW_MS);
+    await wait(windowMs);
 
     const restarts = session.restarts.length - restartsBefore;
     const crc = { host: session.report.badCrc - crcBefore.host, board: (status()?.badCrc ?? 0) - crcBefore.board };
     check(
       'link',
       restarts === 0 && crc.host === 0 && crc.board === 0,
-      restarts > 0 ? `the board restarted, reset cause ${session.restarts.at(-1)!.resetCause ?? 'unknown'}` : `CRC errors in ${WINDOW_MS / 1000} s: ${crc.host} read here, ${crc.board} on the board`,
+      restarts > 0 ? `the board restarted, reset cause ${session.restarts.at(-1)!.resetCause ?? 'unknown'}` : `CRC errors in ${windowMs / 1000} s: ${crc.host} read here, ${crc.board} on the board`,
     );
 
     const statusHz = statusAtMs.length < 2 ? 0 : ((statusAtMs.length - 1) * 1000) / (statusAtMs.at(-1)! - statusAtMs[0]!);
@@ -181,7 +185,7 @@ export async function smoke(transport: Transport, options: SmokeOptions): Promis
       const overruns = statuses.at(-1)!.overruns - statuses[0]!.overruns;
       check(
         'loop rate',
-        within(loopHz, info.loopRateHz, 0.001),
+        overruns === 0 && within(loopHz, info.loopRateHz, 0.001),
         `${loopHz.toFixed(2)} Hz by the board's clock (${info.loopRateHz} Hz ± 0.1 %), period ${minUs.toFixed(1)} to ${maxUs.toFixed(1)} µs, busy up to ${busyUs.toFixed(0)} µs, ${overruns} overruns`,
       );
     }
@@ -203,6 +207,8 @@ export async function smoke(transport: Transport, options: SmokeOptions): Promis
 
     const read = samples.filter(({ sample }) => !(sample.flags & IMU_SAMPLE_FLAG_READ_FAILED)).map(({ sample }) => sample);
     const failed = samples.length - read.length;
+    // The samples kept are the last few seconds; the board counts its failed reads over the whole window.
+    const i2cErrors = statuses.length === 0 ? 0 : Math.max(...statuses.map((s) => s.i2cErrors)) - statuses[0]!.i2cErrors;
     if (read.length === 0) check('IMU at rest', false, samples.length === 0 ? 'no samples' : `all ${failed} samples failed to read`);
     else {
       const accelG = mean(read.map(({ accelMS2: { x, y, z } }) => Math.hypot(x, y, z))) / G;
@@ -210,8 +216,9 @@ export async function smoke(transport: Transport, options: SmokeOptions): Promis
       const gyro = gyroDegS.map((value) => value.toFixed(2)).join(', ');
       check(
         'IMU at rest',
-        failed === 0 && Math.abs(accelG - 1) <= ACCEL_TOLERANCE_G && gyroDegS.every((value) => Math.abs(value) < GYRO_OFFSET_LIMIT_DEG_S),
-        `|accel| ${accelG.toFixed(3)} g (1 ± ${ACCEL_TOLERANCE_G} g), gyro offsets ${gyro} °/s (under ${GYRO_OFFSET_LIMIT_DEG_S})` + (failed > 0 ? `, ${failed} of ${samples.length} samples failed to read` : ''),
+        failed === 0 && i2cErrors === 0 && Math.abs(accelG - 1) <= ACCEL_TOLERANCE_G && gyroDegS.every((value) => Math.abs(value) < GYRO_OFFSET_LIMIT_DEG_S),
+        `|accel| ${accelG.toFixed(3)} g (1 ± ${ACCEL_TOLERANCE_G} g), gyro offsets ${gyro} °/s (under ${GYRO_OFFSET_LIMIT_DEG_S})` + (failed > 0 ? `, ${failed} of the last ${samples.length} samples failed to read` : '') +
+          (i2cErrors > 0 ? `, ${i2cErrors} I²C errors in ${windowMs / 1000} s` : ''),
       );
     }
 
