@@ -5,8 +5,7 @@ import './run-tools.css';
 
 const RAD_PER_DEG = Math.PI / 180;
 // Well past the 2000 deg/s or so from which the loop cannot stop the drone before it flips over, so
-// a flip can be tried. One kick of three axes at the limit keeps the physics finite; a pile of them may
-// not, and the verdict then fails the run on finite values.
+// a flip can be tried. Kicks add up, and the physics stays finite under a pile of them too.
 const MAX_KICK_DEG_S = 3600;
 
 export function parseKickDegS(text: string): number | null {

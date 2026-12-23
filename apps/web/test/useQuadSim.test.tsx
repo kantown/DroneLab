@@ -116,6 +116,24 @@ it('matches the batch run when stepped to the end', async () => {
   expect(live().samples).toEqual(runQuadScenario(scenario, await createFlightCore(wasm)));
 });
 
+it('halts a run whose step throws, with its reason, and starts over on reset', async () => {
+  const { live, core } = await renderLive();
+  act(() => live().step(5));
+  const update = core.update.bind(core);
+  core.update = () => {
+    throw new Error('angle must be finite, got NaN');
+  };
+  act(() => live().step(3));
+  expect(live()).toMatchObject({ tick: 5, done: false, halted: 'angle must be finite, got NaN' });
+
+  core.update = update;
+  act(() => live().step(3));
+  expect(live().tick).toBe(5);
+  act(() => live().reset());
+  act(() => live().step(3));
+  expect(live()).toMatchObject({ tick: 3, halted: undefined });
+});
+
 it('publishes when the hand lets go', async () => {
   const { live } = await renderLive();
   stepToRelease(live);
