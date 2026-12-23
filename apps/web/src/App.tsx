@@ -99,7 +99,7 @@ function QuadSubtitle({ scenario }: { scenario: QuadScenario }) {
       {tiltText(tiltRad(scenario.initial.attitude))} → {tiltText(scenario.target)}, pass when {clauses.slice(0, -1).join(', ')} and {clauses.at(-1)} for t
       ∈ [{criteria.settledFromS}, {scenario.durationS}] s
       {criteria.mission &&
-        `, with each waypoint reached in turn, every leg within ${criteria.mission.maxLegS} s and no more than ${criteria.mission.maxOvershootM} m past its waypoint`}
+        `, with each waypoint reached in turn, every leg within ${criteria.mission.maxLegS} s and overshooting its waypoint by no more than ${criteria.mission.maxOvershootM} m`}
       . Held still until {scenario.releaseS} s after the core aligns.
     </p>
   );

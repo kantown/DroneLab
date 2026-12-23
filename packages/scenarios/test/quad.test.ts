@@ -323,6 +323,32 @@ describe('evaluateQuadRun', () => {
       expect(evaluateQuadRun(flying(along(8, [1, 1.02])), flown, { mission, flight })).toEqual(verdict(['mission overshoot violated at t=0.016 s']));
     });
 
+    it('takes the way the next leg leads on for no overshoot, whatever its turn', () => {
+      const turned = (north: number, east: number): QuadWaypoint[] => [mission[0]!, { ...place(north, east), altitudeM: 0 }];
+      const onto = (north: number, east: number) => ROUTE.map(([x, y], k) => (k < 4 ? ([x, 0] as const) : ([1 + (north - 1) * y, east * y] as const)));
+      const long = { ...flown, mission: { ...flown.mission!, maxLegS: 1 } };
+      for (const [north, east] of [[2, 0], [2, 1], [2, -1], [1, 1], [0, 1]] as const) {
+        expect(evaluateQuadRun(flying(onto(north, east)), long, { mission: turned(north, east), flight }), `to ${north}, ${east}`).toEqual(verdict([]));
+      }
+      // 0.3 m straight on past a turn of 45 degrees, where the leg has gone 0.15 m that way.
+      const wide = onto(2, 1).map((p, k) => (k === 5 ? ([1.3, 0] as const) : p));
+      expect(evaluateQuadRun(flying(wide), long, { mission: turned(2, 1), flight })).toEqual(verdict(['mission overshoot violated at t=0.010 s']));
+    });
+
+    it('takes a leg loaded mid-run past the last waypoint for no overshoot of it', () => {
+      const long = { ...flown, mission: { ...flown.mission!, maxLegS: 1 } };
+      const sent = [mission[0]!, { ...place(2, 0.5), altitudeM: 0 }];
+      const route = ROUTE.map(([x, y], k) => (k < 6 ? ([x, y] as const) : ([Math.min(1 + (k - 5) * 0.25, 2), 0.5] as const)));
+      expect(evaluateQuadRun(flying(route), long, { mission, flight, events: loaded(5, sent, 1) })).toEqual(verdict([]));
+    });
+
+    it('still counts the overshoot the quad had when a mission is loaded', () => {
+      const wide = ROUTE.map((p, k) => (k === 4 ? ([1.005, 0.2] as const) : k === 5 ? ([1.016, 0.5] as const) : p));
+      const violated = verdict(['mission overshoot violated at t=0.010 s']);
+      expect(evaluateQuadRun(flying(wide), flown, { mission, flight })).toEqual(violated);
+      expect(evaluateQuadRun(flying(wide), flown, { mission, flight, events: loaded(5, [...mission], 1) })).toEqual(violated);
+    });
+
     it('takes no overshoot past a leg shorter than the radius, which has no direction', () => {
       // The second waypoint straight above the first: the estimate climbs to it once over the first.
       const above: QuadWaypoint[] = [mission[0]!, { ...mission[0]!, altitudeM: 0.8 }];

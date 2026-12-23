@@ -149,8 +149,9 @@ export interface QuadCriteria {
 // Judged on the core's estimate, from home, as the core flies the waypoints: the index steps through
 // them in order and the last is reached within the acceptance radius. A leg runs from the release, or
 // from reaching the waypoint before. The overshoot is how far past a waypoint, along its leg, the
-// quad goes before it reaches the next. Each mission loaded starts the order and the leg anew, from
-// the waypoint it names and where the estimate is.
+// quad goes before it reaches the next, beyond where the leg it flies then takes it that way: a route
+// that goes straight on or turns by less than 90 degrees leads past the waypoint. Each mission loaded
+// starts the order and the leg anew, from the waypoint it names and where the estimate is.
 export interface QuadMissionCriteria {
   maxLegS: number;
   maxOvershootM: number;
@@ -898,7 +899,8 @@ function missionLoads(mission: readonly QuadWaypoint[], events: readonly QuadEve
 }
 
 // Per sample: the time into the leg being flown, up to the sample that reaches its waypoint and 0
-// after the last, and how far along the last leg completed the estimate is past its waypoint.
+// after the last, and how far along the last leg completed the estimate is past both its waypoint and
+// the nearest point of the leg being flown.
 function missionLegs(samples: readonly QuadSample[], loads: ReadonlyMap<number, MissionLoad>, radiusM: number) {
   const elapsedS = samples.map(() => 0);
   const overshootM = samples.map(() => Number.NEGATIVE_INFINITY);
@@ -907,8 +909,19 @@ function missionLegs(samples: readonly QuadSample[], loads: ReadonlyMap<number, 
   let load = loads.get(0)!;
   let leg = 0;
   let legStartS = 0;
+  // The leg being flown, its end the waypoint; both its start once there is none left.
   let from = ZERO;
+  let to = ZERO;
   let past: { waypoint: Vec3; along: Vec3 } | null = null;
+  // What the estimate was already past the waypoint where a mission loaded starts the leg: the quad's
+  // own overshoot, not the new leg's way on.
+  let ownM = 0;
+  const pastWaypointM = (p: Vec3): number => {
+    if (!past) return Number.NEGATIVE_INFINITY;
+    const { waypoint, along } = past;
+    const alongM = ({ x, y }: Vec3) => (x - waypoint.x) * along.x + (y - waypoint.y) * along.y;
+    return alongM(p) - Math.max(0, alongM(nearestOnLeg(p, from, to)) - ownM);
+  };
   let completed = false;
   for (let i = 0; i < samples.length; i++) {
     load = loads.get(i) ?? load;
@@ -918,27 +931,39 @@ function missionLegs(samples: readonly QuadSample[], loads: ReadonlyMap<number, 
     if (i === release || loads.has(i)) {
       leg = load.current;
       legStartS = s.tS;
+      ownM = Math.max(0, pastWaypointM(s.output.positionM));
       from = s.output.positionM;
+      to = from;
       completed = false;
     }
     if (!completed && mission.length > 0) {
       elapsedS[i] = s.tS - legStartS;
       const waypoint = fromHome(s, mission[leg]!);
+      to = waypoint;
       if (leg < mission.length - 1 ? s.output.missionIndex > leg : distance(s.output.positionM, waypoint) < radiusM) {
         const lengthM = horizontalM(waypoint, from);
         past = lengthM < radiusM ? null : { waypoint, along: { x: (waypoint.x - from.x) / lengthM, y: (waypoint.y - from.y) / lengthM, z: 0 } };
+        ownM = 0;
         from = waypoint;
         legStartS = s.tS;
         if (leg === mission.length - 1) completed = true;
-        else leg = Math.min(s.output.missionIndex, mission.length - 1);
+        else {
+          leg = Math.min(s.output.missionIndex, mission.length - 1);
+          to = fromHome(s, mission[leg]!);
+        }
       }
     }
-    if (past) {
-      const p = s.output.positionM;
-      overshootM[i] = (p.x - past.waypoint.x) * past.along.x + (p.y - past.waypoint.y) * past.along.y;
-    }
+    overshootM[i] = pastWaypointM(s.output.positionM);
   }
   return { elapsedS, overshootM, completed };
+}
+
+// Horizontally, on the straight line between a leg's ends.
+function nearestOnLeg(p: Vec3, from: Vec3, to: Vec3): Vec3 {
+  const [x, y] = [to.x - from.x, to.y - from.y];
+  const lengthSq = x * x + y * y;
+  const share = lengthSq > 0 ? Math.min(Math.max(((p.x - from.x) * x + (p.y - from.y) * y) / lengthSq, 0), 1) : 0;
+  return { x: from.x + share * x, y: from.y + share * y, z: 0 };
 }
 
 const distance = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);

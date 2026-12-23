@@ -213,7 +213,7 @@ export const quadAltitudeStepSchedule: readonly QuadEventAt[] = Object.freeze([
 
 // Four waypoints 20 m apart, 5 m above home, flown in MISSION from the release. In MISSION the
 // navigation sets the tilt and the yaw rate, so the checks bound them against level and 0. Worst
-// measured: the legs 14.0 s (the climb in it), 8.5, 8.5 and 9.3 s, all four by 37.2 s, 1.78 m past
+// measured: the legs 14.0 s (the climb in it), 8.5, 8.5 and 9.3 s, all four by 37.2 s, 1.21 m past
 // a waypoint, a tilt of 27.5 deg and a yaw rate of 60.8 deg/s.
 export const quadSquareMission: QuadScenario = navigation({
   name: 'square mission',
