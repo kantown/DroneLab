@@ -185,7 +185,7 @@ export async function smoke(transport: Transport, options: SmokeOptions): Promis
       const overruns = statuses.at(-1)!.overruns - statuses[0]!.overruns;
       check(
         'loop rate',
-        within(loopHz, info.loopRateHz, 0.001),
+        overruns === 0 && within(loopHz, info.loopRateHz, 0.001),
         `${loopHz.toFixed(2)} Hz by the board's clock (${info.loopRateHz} Hz ± 0.1 %), period ${minUs.toFixed(1)} to ${maxUs.toFixed(1)} µs, busy up to ${busyUs.toFixed(0)} µs, ${overruns} overruns`,
       );
     }
@@ -207,6 +207,8 @@ export async function smoke(transport: Transport, options: SmokeOptions): Promis
 
     const read = samples.filter(({ sample }) => !(sample.flags & IMU_SAMPLE_FLAG_READ_FAILED)).map(({ sample }) => sample);
     const failed = samples.length - read.length;
+    // The samples kept are the last few seconds; the board counts its failed reads over the whole window.
+    const i2cErrors = statuses.length === 0 ? 0 : Math.max(...statuses.map((s) => s.i2cErrors)) - statuses[0]!.i2cErrors;
     if (read.length === 0) check('IMU at rest', false, samples.length === 0 ? 'no samples' : `all ${failed} samples failed to read`);
     else {
       const accelG = mean(read.map(({ accelMS2: { x, y, z } }) => Math.hypot(x, y, z))) / G;
@@ -214,8 +216,9 @@ export async function smoke(transport: Transport, options: SmokeOptions): Promis
       const gyro = gyroDegS.map((value) => value.toFixed(2)).join(', ');
       check(
         'IMU at rest',
-        failed === 0 && Math.abs(accelG - 1) <= ACCEL_TOLERANCE_G && gyroDegS.every((value) => Math.abs(value) < GYRO_OFFSET_LIMIT_DEG_S),
-        `|accel| ${accelG.toFixed(3)} g (1 ± ${ACCEL_TOLERANCE_G} g), gyro offsets ${gyro} °/s (under ${GYRO_OFFSET_LIMIT_DEG_S})` + (failed > 0 ? `, ${failed} of ${samples.length} samples failed to read` : ''),
+        failed === 0 && i2cErrors === 0 && Math.abs(accelG - 1) <= ACCEL_TOLERANCE_G && gyroDegS.every((value) => Math.abs(value) < GYRO_OFFSET_LIMIT_DEG_S),
+        `|accel| ${accelG.toFixed(3)} g (1 ± ${ACCEL_TOLERANCE_G} g), gyro offsets ${gyro} °/s (under ${GYRO_OFFSET_LIMIT_DEG_S})` + (failed > 0 ? `, ${failed} of the last ${samples.length} samples failed to read` : '') +
+          (i2cErrors > 0 ? `, ${i2cErrors} I²C errors in ${windowMs / 1000} s` : ''),
       );
     }
 

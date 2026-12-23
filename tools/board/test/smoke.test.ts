@@ -40,6 +40,23 @@ describe('smoke', () => {
     ]);
   });
 
+  it('fails on an IMU that dropped out early in the window, its samples since then good', async () => {
+    const clock = new ManualClock();
+    const [host, device] = MockTransport.pair();
+    const board: FakeBoardOptions = { clock };
+    new FakeBoard(device, board);
+    const wait = async (ms: number) => {
+      if (ms < 60_000) return clock.advance(ms);
+      clock.advance(20_000);
+      board.imuDead = true;
+      clock.advance(20_000);
+      board.imuDead = false;
+      clock.advance(ms - 40_000);
+    };
+    const checks = await smoke(host, { clock, wait, windowMs: 60_000 });
+    expect(checks.filter(({ ok }) => !ok)).toEqual([{ name: 'IMU at rest', ok: false, detail: expect.stringMatching(/, \d+ I²C errors in 60 s$/) }]);
+  });
+
   it('fails on a board that never disarms', async () => {
     const { failed } = await run({ neverDisarms: true });
     expect(failed).toEqual([
