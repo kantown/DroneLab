@@ -53,6 +53,8 @@ export const HEARTBEAT_PERIOD_MS = 200;
 // No frame for this long reads as a lost link.
 export const LINK_LOST_MS = 1000;
 export const SAVE_CAP_BYTES = 64 * 2 ** 20;
+// Between two requests for a header copy, which holds the line for some 140 ms.
+export const HEADER_RETRY_MS = 1000;
 
 const U32 = 2 ** 32;
 // How many of the last frames sent an ERROR can still be matched to.
@@ -155,6 +157,9 @@ export class DeviceSession {
   private readonly startMs: number;
   private sequence = 0;
   private nextWireTick = 0;
+  // The link's repeats when the board last told its session or was asked to, and when it was last asked.
+  private repeatsSeen = 0;
+  private headerAskedMs = Number.NEGATIVE_INFINITY;
   private lastFrameMs: number | undefined;
   private started = false;
   private closed = false;
@@ -187,7 +192,7 @@ export class DeviceSession {
   start(): void {
     if (this.started || this.closed) return;
     this.started = true;
-    this.send({ type: MESSAGE_TYPE_HEADER_REQUEST });
+    this.askHeader();
     this.heartbeat();
     this.stops.push(
       this.clock.every(HEARTBEAT_PERIOD_MS, () => {
@@ -352,7 +357,23 @@ export class DeviceSession {
       this.framesReceived += frames;
       this.lastFrameMs = this.clock.now();
     }
+    this.checkBoot();
     this.notify();
+  }
+
+  // A board's sequence goes back only when it boots again. Its LOG_START says so, but when that
+  // frame is lost the link takes the new boot's frames for repeats of the old one's: the page would show
+  // the old state, armed or not, until the next periodic header copy, which an armed HIL board never
+  // sends.
+  private checkBoot() {
+    if (!this.started || this.link.report.repeats === this.repeatsSeen || this.clock.now() - this.headerAskedMs < HEADER_RETRY_MS) return;
+    this.askHeader();
+  }
+
+  private askHeader() {
+    this.headerAskedMs = this.clock.now();
+    this.repeatsSeen = this.link.report.repeats;
+    this.send({ type: MESSAGE_TYPE_HEADER_REQUEST });
   }
 
   private message(message: LogMessage, frame: LinkFrame) {
@@ -400,6 +421,7 @@ export class DeviceSession {
   private restart(header: LogStart) {
     const restart = { sessionId: header.sessionId, atMs: this.clock.now() };
     this.causeDue = restart;
+    this.repeatsSeen = this.link.report.repeats;
     this.restarts.push(restart);
     this.info = undefined;
     this.status = undefined;

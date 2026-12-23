@@ -20,6 +20,7 @@ import {
   MESSAGE_TYPE_I2C_SCAN,
   MESSAGE_TYPE_IMU_STREAM,
   MESSAGE_TYPE_LED_SET,
+  MESSAGE_TYPE_LOG_START,
   MESSAGE_TYPE_SERVO_SET,
   RESET_CAUSE_PIN,
   RESET_CAUSE_POWER,
@@ -73,7 +74,15 @@ function bench(options: Omit<FakeBoardOptions, 'clock'> = {}, connectAfterMs = 0
     },
   });
   const session = new DeviceSession(host, { clock });
-  return { clock, board, session, sent };
+  // Loses the next frames of a type the board sends, as corrupted ones would be.
+  const lose = (type: number, count: number) => {
+    const send = device.send.bind(device);
+    device.send = (bytes) => {
+      if (count === 0 || firstFrame(bytes).type !== type) return send(bytes);
+      count--;
+    };
+  };
+  return { clock, board, session, sent, lose };
 }
 
 const commands = (sent: Sent[]) => sent.map(({ message }) => message).filter(({ type }) => type !== MESSAGE_TYPE_HEARTBEAT && type !== MESSAGE_TYPE_HEADER_REQUEST);
@@ -215,6 +224,36 @@ describe('DeviceSession against FakeBoard', () => {
     expect(session.status).toMatchObject({ state: BENCH_STATE_DISARMED, disarmReason: DISARM_REASON_WATCHDOG_RESET });
     expect(session.scanResult).toBeUndefined();
     expect(session.imu()).toEqual([]);
+  });
+
+  it.each([1, 2])('asks for the header again, once a second, until it comes, when a reset’s first %i LOG_STARTs are lost', (lost) => {
+    const { clock, board, session, sent, lose } = bench();
+    session.start();
+    clock.advance(30_000);
+    session.arm();
+    clock.advance(300);
+    expect(session.armed).toBe(true);
+
+    lose(MESSAGE_TYPE_LOG_START, lost);
+    board.restart(RESET_CAUSE_PIN);
+    clock.advance(lost * 1_000);
+    expect(session.restarts).toEqual([{ sessionId: session.header!.sessionId, atMs: expect.any(Number) as number, resetCause: RESET_CAUSE_PIN }]);
+    expect(session.armed).toBe(false);
+
+    clock.advance(5_000);
+    expect(sent.filter(({ message }) => message.type === MESSAGE_TYPE_HEADER_REQUEST)).toHaveLength(1 + lost);
+  });
+
+  it('takes a silence longer than the clock can tell from a step back for no reset', () => {
+    const { clock, board, session, sent } = bench();
+    session.start();
+    clock.advance(1_000);
+    board.silence(true);
+    clock.advance(40 * 60_000);
+    board.silence(false);
+    clock.advance(5_000);
+    expect(session.linkState).toBe('live');
+    expect(sent.filter(({ message }) => message.type === MESSAGE_TYPE_HEADER_REQUEST)).toHaveLength(1);
   });
 
   it('turns read-only on a board of another contract, and still sends disarm', () => {
